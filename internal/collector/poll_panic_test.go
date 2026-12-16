@@ -489,8 +489,9 @@ func TestPostgresPanicLeavesNoConnectionBehind(t *testing.T) {
 }
 
 // TestMysqlSurvivesAMalformedServer: the audit's two-byte handshake packet
-// panics go-sql-driver/mysql in readHandshakePacket while it connects. The
-// poll fails alone and the connection is closed.
+// panicked go-sql-driver/mysql in readHandshakePacket while it connected,
+// until v1.11.0, which refuses it as a malformed packet. Either way the poll
+// fails alone, the connection is closed and the reason is logged.
 func TestMysqlSurvivesAMalformedServer(t *testing.T) {
 	logs := captureLog(t)
 	srv := startFakeDB(t, func(conn net.Conn) bool {
@@ -505,11 +506,14 @@ func TestMysqlSurvivesAMalformedServer(t *testing.T) {
 	}
 	srv.clientClosed(t)
 	if mc.session.conn != nil || mc.session.db != nil || mc.session.failures != 1 {
-		t.Fatalf("after the panic: connection kept %v, pool kept %v, failures %d",
+		t.Fatalf("after the malformed handshake: connection kept %v, pool kept %v, failures %d",
 			mc.session.conn != nil, mc.session.db != nil, mc.session.failures)
 	}
-	if got := logs.String(); !strings.Contains(got, `[mysql] poll panicked: "runtime error: slice bounds out of range`) ||
-		!strings.Contains(got, "github.com/go-sql-driver/mysql.(*mysqlConn).readHandshakePacket") {
-		t.Fatalf("the panic in readHandshakePacket was not logged:\n%s", got)
+	got := logs.String()
+	panicked := strings.Contains(got, `[mysql] poll panicked: "runtime error: slice bounds out of range`) &&
+		strings.Contains(got, "github.com/go-sql-driver/mysql.(*mysqlConn).readHandshakePacket")
+	refused := strings.Contains(got, "[mysql] cannot connect to ") && strings.Contains(got, "malformed packet")
+	if !panicked && !refused {
+		t.Fatalf("neither a panic in readHandshakePacket nor a refused handshake was logged:\n%s", got)
 	}
 }
