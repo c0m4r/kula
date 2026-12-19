@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"net/netip"
 	"net/url"
@@ -36,6 +37,10 @@ type AuthManager struct {
 	UserLimiter *RateLimiter
 	trustProxy  bool
 	security    config.SecurityConfig
+	// secureOnly makes LoadSessions drop a session whose cookie was issued
+	// without the Secure flag. Set with web.tls on, where every new session
+	// is issued over HTTPS.
+	secureOnly bool
 	// hashSlots is a counting semaphore bounding concurrent Argon2id
 	// computations process-wide; see acquireHashSlot.
 	hashSlots chan struct{}
@@ -144,8 +149,11 @@ type session struct {
 	// for (credentialFingerprint); a restart drops sessions whose account has
 	// since changed its password or salt.
 	credential string
-	createdAt  time.Time
-	expiresAt  time.Time
+	// secure records that the session's cookie was issued with the Secure
+	// flag: a browser sends that one over HTTPS only.
+	secure    bool
+	createdAt time.Time
+	expiresAt time.Time
 }
 
 // sessionDeadline returns the moment sess stops being valid however recently it
@@ -173,11 +181,14 @@ type sessionData struct {
 	CSRFToken string `json:"csrf_token,omitempty"`
 	// Credential is the session's credentialFingerprint. Sessions saved
 	// before it existed lack it and are not restored.
-	Credential string    `json:"credential,omitempty"`
-	IP         string    `json:"ip,omitempty"`
-	UserAgent  string    `json:"user_agent,omitempty"`
-	CreatedAt  time.Time `json:"created_at"`
-	ExpiresAt  time.Time `json:"expires_at"`
+	Credential string `json:"credential,omitempty"`
+	// Secure is the session's secure flag. Sessions saved before it existed
+	// lack it, and count as issued in the clear.
+	Secure    bool      `json:"secure,omitempty"`
+	IP        string    `json:"ip,omitempty"`
+	UserAgent string    `json:"user_agent,omitempty"`
+	CreatedAt time.Time `json:"created_at"`
+	ExpiresAt time.Time `json:"expires_at"`
 }
 
 func NewAuthManager(cfg config.AuthConfig, storageDir string, trustProxy bool, security config.SecurityConfig) *AuthManager {
@@ -416,6 +427,12 @@ func (a *AuthManager) ValidateCredentials(username, password string) bool {
 
 // CreateSession creates a new authenticated session.
 func (a *AuthManager) CreateSession(username string) (string, error) {
+	return a.CreateSessionFor(username, false)
+}
+
+// CreateSessionFor is CreateSession for a session whose cookie the caller
+// issues with (secure) or without the Secure flag.
+func (a *AuthManager) CreateSessionFor(username string, secure bool) (string, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 
@@ -434,6 +451,7 @@ func (a *AuthManager) CreateSession(username string) (string, error) {
 		username:   username,
 		csrfToken:  csrfToken,
 		credential: credential,
+		secure:     secure,
 		createdAt:  time.Now(),
 		expiresAt:  time.Now().Add(a.cfg.SessionTimeout),
 	}
@@ -622,8 +640,21 @@ func (a *AuthManager) LoadSessions() error {
 	}
 
 	now := time.Now()
+	inTheClear := 0
+	defer func() {
+		if inTheClear > 0 {
+			log.Printf("Dropped %d session(s) issued over plain HTTP, before web.tls was on: their cookies are sent in the clear, so their users sign in again", inTheClear)
+		}
+	}()
 	for _, sd := range saved {
 		if !now.Before(sd.ExpiresAt) {
+			continue
+		}
+		// A cookie issued without Secure is sent to http:// too, where the
+		// HTTPS port's redirect answers it: a session that travels in the
+		// clear is not one to keep behind TLS.
+		if a.secureOnly && !sd.Secure {
+			inTheClear++
 			continue
 		}
 		credential, ok := a.credentialFingerprint(sd.Username)
@@ -634,6 +665,7 @@ func (a *AuthManager) LoadSessions() error {
 			username:   sd.Username,
 			csrfToken:  sd.CSRFToken,
 			credential: credential,
+			secure:     sd.Secure,
 			createdAt:  sd.CreatedAt,
 			expiresAt:  sd.ExpiresAt,
 		}
@@ -673,6 +705,7 @@ func (a *AuthManager) SaveSessions() error {
 				Username:   sess.username,
 				CSRFToken:  sess.csrfToken,
 				Credential: sess.credential,
+				Secure:     sess.secure,
 				CreatedAt:  sess.createdAt,
 				ExpiresAt:  sess.expiresAt,
 			})
@@ -763,7 +796,7 @@ func (a *AuthManager) ValidateOrigin(r *http.Request) bool {
 		return false
 	}
 
-	if strings.EqualFold(u.Host, r.Host) {
+	if sameOrigin(u, r, a.trustProxy) {
 		return true
 	}
 
@@ -775,6 +808,25 @@ func (a *AuthManager) ValidateOrigin(r *http.Request) bool {
 		}
 	}
 	return false
+}
+
+// requestIsHTTPS reports whether r reached Kula over HTTPS: on its own TLS
+// listener, or through a proxy it is told to trust that says so.
+func requestIsHTTPS(r *http.Request, trustProxy bool) bool {
+	return r.TLS != nil || (trustProxy && r.Header.Get("X-Forwarded-Proto") == "https")
+}
+
+// sameOrigin reports whether origin, a request's parsed Origin or Referer,
+// is the origin the request itself was sent to: its host and port, and over
+// HTTPS its scheme too. A page loaded from http:// on the same host and port
+// is another origin there, and one that anybody on the network path can
+// serve. Over plain HTTP the scheme is not compared: a proxy Kula was not
+// told to trust may speak HTTPS to the browser.
+func sameOrigin(origin *url.URL, r *http.Request, trustProxy bool) bool {
+	if !strings.EqualFold(origin.Host, r.Host) {
+		return false
+	}
+	return !requestIsHTTPS(r, trustProxy) || strings.EqualFold(origin.Scheme, "https")
 }
 
 // CSRFMiddleware enforces origin validation and token matching for state-modifying requests.

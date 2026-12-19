@@ -127,6 +127,31 @@ web:
   # unix_socket: /run/kula/kula.sock
   # unix_socket_mode: "0660"  # octal permissions for the socket file (default: 0660)
 
+  # Serve HTTPS on the TCP listener above (default: off). TLS 1.3 only, with
+  # a post-quantum key exchange and HTTP/2; the protocol is not configurable.
+  # Not for unix_socket.
+  tls:
+    enabled: false
+
+    # PEM certificate chain (the server's certificate first) and its private
+    # key, as absolute paths. A renewed pair is presented without a restart.
+    # Keep them in a directory of their own: the sandbox opens all of it for
+    # reading. Weak pairs are refused, such as RSA under 2048 bits or SHA-1.
+    # Without both, Kula makes a self-signed certificate in
+    # <storage.directory>/tls, for kula.local and localhost, and logs its
+    # fingerprint: accept it in a browser only when that matches.
+    # cert: /etc/kula/tls/fullchain.pem
+    # key: /etc/kula/tls/privkey.pem
+
+    # Redirect a plain http:// GET or HEAD to the port to https:// (default:
+    # true). Other methods and requests with credentials are always refused.
+    redirect_http: true
+
+    # Send Strict-Transport-Security (default: false). Browsers that trust
+    # the certificate then insist on HTTPS for this host name, on every port
+    # and for its subdomains, for a year.
+    hsts: false
+
   # Compress HTTP responses and WebSockets (default: true)
   enable_compression: true
 

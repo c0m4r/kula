@@ -123,6 +123,7 @@ type WebConfig struct {
 	Port                   int                 `yaml:"port"`
 	UnixSocket             string              `yaml:"unix_socket"`      // if set, listen on this Unix socket and do not bind TCP
 	UnixSocketMode         string              `yaml:"unix_socket_mode"` // octal permissions for the socket file (default "0660")
+	TLS                    TLSConfig           `yaml:"tls"`
 	Auth                   AuthConfig          `yaml:"auth"`
 	PrometheusMetrics      MetricsConfig       `yaml:"prometheus_metrics"`
 	JoinMetrics            bool                `yaml:"join_metrics"`
@@ -147,6 +148,35 @@ type WebConfig struct {
 	// root unchanged. Normalized at load time: leading slash enforced, trailing
 	// slash stripped, "/" collapses to "".
 	BasePath string `yaml:"base_path"`
+}
+
+// TLSConfig makes the TCP listener an HTTPS one, served by Kula itself. The
+// protocol is not configurable: TLS 1.3 only, so no legacy version or cipher
+// suite can be enabled by a setting.
+type TLSConfig struct {
+	// Enabled serves HTTPS on web.listen and web.port. Default false. Kula
+	// does not start without a certificate it can present.
+	Enabled bool `yaml:"enabled"`
+	// Cert is the absolute path of the PEM certificate chain, the server's
+	// certificate first. Kula presents a renewed one without a restart.
+	// With neither Cert nor Key, Kula makes a self-signed certificate, keeps
+	// it in the storage directory and renews it itself.
+	Cert string `yaml:"cert"`
+	// Key is the absolute path of the certificate's PEM private key.
+	Key string `yaml:"key"`
+	// RedirectHTTP answers a plain HTTP request sent to the HTTPS port with
+	// a redirect to the same URL over https, for someone who follows an old
+	// link. Default true. A request that is not a GET or HEAD, or carries
+	// credentials, is refused instead. When false, no plain request is
+	// answered with anything but net/http's own 400, or a closed connection.
+	RedirectHTTP bool `yaml:"redirect_http"`
+	// HSTS sends Strict-Transport-Security on the HTTPS listener. Default
+	// false: a browser that trusts the certificate then insists on HTTPS for
+	// the host name, on every port and for its subdomains, for a year, which
+	// is the operator's to ask for. It does not change what Kula sends behind
+	// a trusted proxy (web.trust_proxy), where the header follows
+	// X-Forwarded-Proto as it did before web.tls.
+	HSTS bool `yaml:"hsts"`
 }
 
 // SecurityConfig groups HTTP security features that can be relaxed for
@@ -440,6 +470,7 @@ func DefaultConfig() *Config {
 			Port:           27960,
 			UnixSocket:     "",
 			UnixSocketMode: "0660",
+			TLS:            TLSConfig{RedirectHTTP: true},
 			PrometheusMetrics: MetricsConfig{
 				Enabled: false,
 			},
@@ -663,6 +694,10 @@ func load(path string, mustExist bool) (*Config, error) {
 	}
 
 	if err := cfg.validateWebLimits(); err != nil {
+		return nil, err
+	}
+
+	if err := cfg.validateWebTLS(); err != nil {
 		return nil, err
 	}
 
@@ -1047,6 +1082,35 @@ func (c *Config) validateWebLimits() error {
 	}
 	if c.Web.MaxWebsocketConnsPerIP < 1 {
 		return fmt.Errorf("web.max_websocket_conns_per_ip must be at least 1, got %d", c.Web.MaxWebsocketConnsPerIP)
+	}
+	return nil
+}
+
+// validateWebTLS refuses a web.tls that could not serve HTTPS as written: a
+// certificate without its key or a key without its certificate (with
+// neither, Kula makes a self-signed one), a relative path (the sandbox grants
+// the files by path, and a service's working directory is not the config's),
+// or a Unix socket, which is local and whose proxy speaks to it in the clear.
+// Kula must not fall back to plain HTTP for any of them. Whether the files
+// hold a usable certificate is checked when the listener starts.
+func (c *Config) validateWebTLS() error {
+	t := c.Web.TLS
+	if !t.Enabled || !c.Web.Enabled {
+		return nil
+	}
+	switch {
+	case t.Cert != "" && t.Key == "":
+		return fmt.Errorf("web.tls.cert needs web.tls.key, the certificate's PEM private key (leave both out for a self-signed certificate Kula makes itself)")
+	case t.Cert == "" && t.Key != "":
+		return fmt.Errorf("web.tls.key needs web.tls.cert, the PEM certificate chain (leave both out for a self-signed certificate Kula makes itself)")
+	}
+	for _, f := range []struct{ key, path string }{{"web.tls.cert", t.Cert}, {"web.tls.key", t.Key}} {
+		if f.path != "" && !filepath.IsAbs(f.path) {
+			return fmt.Errorf("%s must be an absolute path, got %q", f.key, f.path)
+		}
+	}
+	if c.Web.UnixSocket != "" {
+		return fmt.Errorf("web.tls.enabled applies to the TCP listener; a Unix socket (web.unix_socket) is local and needs no TLS (disable one of them)")
 	}
 	return nil
 }

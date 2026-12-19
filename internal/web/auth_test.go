@@ -1145,3 +1145,70 @@ func TestSessionsFileIsKulasOwn(t *testing.T) {
 		t.Fatal("LoadSessions blocked on a FIFO")
 	}
 }
+
+// TestLoadSessionsDropsThoseIssuedInTheClearBehindTLS: a cookie issued
+// without the Secure flag is sent to http:// too, where the HTTPS port
+// answers it with a redirect. With web.tls on, a restart keeps only the
+// sessions whose cookie is a Secure one, and says how many it dropped; a
+// session saved before the flag existed counts as issued in the clear.
+// Without web.tls every session is restored, as before.
+func TestLoadSessionsDropsThoseIssuedInTheClearBehindTLS(t *testing.T) {
+	tmpDir := t.TempDir()
+	params := config.Argon2Config{Time: 1, Memory: 8, Threads: 1}
+	cfg := config.AuthConfig{
+		Enabled: true, Username: "admin", PasswordHash: HashPassword("secret", "salt", params), PasswordSalt: "salt",
+		Argon2: params, SessionTimeout: time.Hour,
+	}
+	before := NewAuthManager(cfg, tmpDir, false, config.SecurityConfig{})
+	clear, err := before.CreateSession("admin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	secure, err := before.CreateSessionFor("admin", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := before.SaveSessions(); err != nil {
+		t.Fatal(err)
+	}
+
+	restored := func(secureOnly bool) *AuthManager {
+		t.Helper()
+		am := NewAuthManager(cfg, tmpDir, false, config.SecurityConfig{})
+		am.secureOnly = secureOnly
+		if err := am.LoadSessions(); err != nil {
+			t.Fatalf("LoadSessions: %v", err)
+		}
+		return am
+	}
+	if am := restored(false); !am.ValidateSession(clear) || !am.ValidateSession(secure) {
+		t.Error("without web.tls a restart dropped a session")
+	}
+	logs := captureLog(t)
+	am := restored(true)
+	if am.ValidateSession(clear) {
+		t.Error("with web.tls a restart kept a session issued in the clear")
+	}
+	if !am.ValidateSession(secure) {
+		t.Error("with web.tls a restart dropped a session issued over HTTPS")
+	}
+	if want := "Dropped 1 session(s) issued over plain HTTP"; !strings.Contains(logs.String(), want) {
+		t.Errorf("the log lacks %q:\n%s", want, logs.String())
+	}
+	// What is saved next keeps the flag.
+	if err := am.SaveSessions(); err != nil {
+		t.Fatal(err)
+	}
+	if again := restored(true); !again.ValidateSession(secure) {
+		t.Error("a session issued over HTTPS did not survive a second restart")
+	}
+
+	// A server with web.tls on is one that keeps only those.
+	srv := hostTestServer(t, func(cfg *config.WebConfig) { cfg.TLS.Enabled = true })
+	if !srv.auth.secureOnly {
+		t.Error("a server with web.tls on restores sessions issued in the clear")
+	}
+	if plain := hostTestServer(t, nil); plain.auth.secureOnly {
+		t.Error("a server without web.tls drops sessions issued in the clear")
+	}
+}

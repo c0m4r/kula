@@ -2,6 +2,7 @@ package web
 
 import (
 	"bufio"
+	"bytes"
 	"compress/gzip"
 	"context"
 	"crypto/rand"
@@ -49,6 +50,8 @@ type Server struct {
 	auth            *AuthManager
 	hub             *wsHub
 	httpSrv         *http.Server
+	redirectSrv     *http.Server // answers plain HTTP on the HTTPS port; nil without web.tls.redirect_http
+	storageDir      string
 	templates       *template.Template
 	sriHashes       map[string]string
 	etags           map[string]string // validator of each served static file by embedded path
@@ -95,6 +98,7 @@ func NewServer(cfg config.WebConfig, global config.GlobalConfig, c *collector.Co
 		collector:       c,
 		systemInfo:      sysinfo.New(sensorEvery, powerEvery),
 		store:           s,
+		storageDir:      storageDir,
 		auth:            NewAuthManager(cfg.Auth, storageDir, cfg.TrustProxy, cfg.Security),
 		hub:             newWSHub(),
 		sriHashes:       make(map[string]string),
@@ -107,10 +111,22 @@ func NewServer(cfg config.WebConfig, global config.GlobalConfig, c *collector.Co
 		// Created here, not in Start: Shutdown runs on another goroutine and
 		// may come first, and must then stop the server Start goes on to run.
 		httpSrv: &http.Server{
-			ReadTimeout:  30 * time.Second,
+			ReadTimeout:  30 * time.Second, // also the most a TLS handshake may take
 			WriteTimeout: 60 * time.Second, // allow longer for /api/history large payloads
 			IdleTimeout:  120 * time.Second,
+			// HTTP/2 is spoken behind web.tls only.
+			HTTP2: &http.HTTP2Config{MaxConcurrentStreams: http2MaxStreams},
 		},
+	}
+	if cfg.TLS.Enabled {
+		// Every session is issued over HTTPS from here on: one restored from
+		// before, whose cookie lacks Secure, is not kept.
+		srv.auth.secureOnly = true
+		debug := cfg.Logging.Enabled && cfg.Logging.Level == "debug"
+		srv.httpSrv.ErrorLog = log.New(serverErrorLog{handshakes: debug}, "", 0)
+		if cfg.TLS.RedirectHTTP {
+			srv.redirectSrv = newRedirectServer(cfg)
+		}
 	}
 	if cfg.UI && cfg.MinifyAssets {
 		srv.assets = minifiedStatic()
@@ -393,12 +409,26 @@ func (s *Server) securityMiddleware(next http.Handler) http.Handler {
 			w.Header().Set("Content-Security-Policy", s.contentSecurityPolicy(nonce, ""))
 			w.Header().Set("Referrer-Policy", "strict-origin-when-cross-origin")
 			w.Header().Set("Permissions-Policy", "geolocation=(), microphone=(), camera=()")
-			if r.TLS != nil || (s.cfg.TrustProxy && r.Header.Get("X-Forwarded-Proto") == "https") {
+			if s.sendsHSTS(r) {
 				w.Header().Set("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
 			}
 		}
 		next.ServeHTTP(w, r.WithContext(ctx))
 	})
+}
+
+// sendsHSTS reports whether the response to r carries
+// Strict-Transport-Security. On Kula's own HTTPS listener that is
+// web.tls.hsts, off unless asked for: a browser that trusts the certificate
+// then refuses plain HTTP for the host name, on every port and for its
+// subdomains, for a year, which Kula must not decide for a host that may
+// serve other things. Without web.tls, behind a proxy it is told to trust,
+// the header follows X-Forwarded-Proto as it always did.
+func (s *Server) sendsHSTS(r *http.Request) bool {
+	if s.cfg.TLS.Enabled {
+		return s.cfg.TLS.HSTS && r.TLS != nil
+	}
+	return requestIsHTTPS(r, s.cfg.TrustProxy)
 }
 
 // contentSecurityPolicy returns the policy for a response whose inline
@@ -501,11 +531,10 @@ func mountWithBasePath(inner http.Handler, basePath string) http.Handler {
 // Secure are both set, so we force them. Otherwise we use the default
 // SameSite=Strict and derive Secure from the TLS/proxy state of the request.
 func (s *Server) sessionCookieSameSite(r *http.Request) (http.SameSite, bool) {
-	tlsSecure := r.TLS != nil || (s.cfg.TrustProxy && r.Header.Get("X-Forwarded-Proto") == "https")
 	if len(s.cfg.Security.AllowedOrigins) > 0 {
 		return http.SameSiteNoneMode, true
 	}
-	return http.SameSiteStrictMode, tlsSecure
+	return http.SameSiteStrictMode, requestIsHTTPS(r, s.cfg.TrustProxy)
 }
 
 // noStore marks a response as not to be kept by a browser or proxy cache: API
@@ -644,8 +673,8 @@ func (s *Server) Start() error {
 
 	if len(s.cfg.Security.AllowedOrigins) > 0 {
 		log.Printf("Security Note: web.security.allowed_origins is set (%d origin(s)); session cookies will be issued with SameSite=None; Secure.", len(s.cfg.Security.AllowedOrigins))
-		if !s.cfg.TrustProxy {
-			log.Printf("Security Warning: allowed_origins requires HTTPS for cross-origin auth. Without TLS or trust_proxy, browsers will reject SameSite=None;Secure cookies and cross-origin login will silently fail.")
+		if !s.cfg.TrustProxy && !s.cfg.TLS.Enabled {
+			log.Printf("Security Warning: allowed_origins requires HTTPS for cross-origin auth. Without web.tls or trust_proxy, browsers will reject SameSite=None;Secure cookies and cross-origin login will silently fail.")
 		}
 		if !s.cfg.Security.OriginValidation && !s.cfg.Auth.Enabled {
 			log.Printf("Security Warning: allowed_origins is set, origin_validation is disabled, and auth is disabled. The API has no CSRF protection and will accept state-changing requests from any cross-origin page the browser loads.")
@@ -680,9 +709,42 @@ func (s *Server) Start() error {
 
 	s.httpSrv.Handler = s.buildHandler()
 
+	// With web.tls on, Kula serves HTTPS or does not start: a certificate
+	// that cannot be loaded never leaves the port answering in the clear.
+	var certs *certStore
+	if s.cfg.TLS.Enabled {
+		if s.cfg.UnixSocket != "" {
+			return errors.New("web.tls applies to the TCP listener, not to web.unix_socket")
+		}
+		var err error
+		if certs, err = s.openCertStore(); err != nil {
+			return err
+		}
+	}
+
 	listeners, err := s.createListeners()
 	if err != nil {
 		return err
+	}
+	scheme := "http"
+	var plain []net.Listener
+	if certs != nil {
+		scheme = "https"
+		listeners, plain = tlsListeners(listeners, newTLSConfig(certs), s.redirectSrv != nil)
+		leaf := certs.leaf()
+		log.Printf("TLS 1.3 only, with the certificate %s", describeCertificate(leaf))
+		if warning := validityWarning(leaf, time.Now()); warning != "" {
+			log.Printf("Security Warning: the TLS certificate is not valid now: %s. Clients will refuse it.", warning)
+		}
+		if certs.own != nil {
+			log.Printf("Security Note: web.tls names no certificate, so Kula presents one it made itself (%s), which names %s and not this host. Browsers warn about it: accept it only when they show the SHA-256 fingerprint %s. Set web.tls.cert and web.tls.key to present a certificate they trust.", certs.certPath, strings.Join(selfSignedNames, " and "), fingerprint(leaf))
+		}
+		if s.cfg.TLS.HSTS && s.cfg.Security.Headers {
+			log.Printf("Security Note: web.tls.hsts is on: a browser that trusts the certificate uses HTTPS only for this host name, on every port, and for its subdomains, for a year.")
+		}
+	}
+	for _, ln := range plain {
+		go func(ln net.Listener) { _ = s.redirectSrv.Serve(ln) }(ln)
 	}
 
 	errCh := make(chan error, len(listeners))
@@ -690,7 +752,7 @@ func (s *Server) Start() error {
 		if ln.Addr().Network() == "unix" {
 			log.Printf("Web UI listening on unix:%s%s", ln.Addr(), s.cfg.BasePath)
 		} else {
-			log.Printf("Web UI listening on http://%s%s", ln.Addr(), s.cfg.BasePath)
+			log.Printf("Web UI listening on %s://%s%s", scheme, ln.Addr(), s.cfg.BasePath)
 		}
 		go func(ln net.Listener) {
 			errCh <- s.httpSrv.Serve(ln)
@@ -703,8 +765,36 @@ func (s *Server) Start() error {
 	return nil
 }
 
+// openCertStore returns the store of the certificate web.tls presents: the
+// configured chain and key, or with neither, a self-signed certificate Kula
+// makes and keeps in its storage directory.
+func (s *Server) openCertStore() (*certStore, error) {
+	t := s.cfg.TLS
+	if t.Cert != "" || t.Key != "" {
+		if t.Cert == "" || t.Key == "" {
+			return nil, errors.New("web.tls needs web.tls.cert and web.tls.key, or neither")
+		}
+		return newCertStore(t.Cert, t.Key)
+	}
+	own := newSelfSigned(s.storageDir)
+	made, err := own.ensure(time.Now())
+	if err != nil {
+		return nil, fmt.Errorf("web.tls: making a self-signed certificate in %s: %w", filepath.Dir(own.certPath), err)
+	}
+	if made != "" {
+		log.Printf("Made a self-signed TLS certificate: %s", made)
+	}
+	certs, err := newCertStore(own.certPath, own.keyPath)
+	if err != nil {
+		return nil, err
+	}
+	certs.own = own
+	return certs, nil
+}
+
 // createListeners resolves the configured Listen address into one or two
-// net.Listeners according to the following rules:
+// net.Listeners according to the following rules. With web.tls on, Start
+// wraps each of them to speak TLS only.
 //
 //   - UnixSocket set → single Unix listener at the configured path; no TCP
 //   - ""             → dual-stack: one tcp4 on 0.0.0.0 + one tcp6 on [::]
@@ -843,6 +933,9 @@ func (s *Server) Shutdown(ctx context.Context) error {
 		log.Printf("Warning: failed to save sessions: %v", err)
 	}
 
+	if s.redirectSrv != nil {
+		_ = s.redirectSrv.Close()
+	}
 	if s.httpSrv != nil {
 		return s.httpSrv.Shutdown(ctx)
 	}
@@ -1143,13 +1236,13 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	token, err := s.auth.CreateSession(creds.Username)
+	sameSite, secure := s.sessionCookieSameSite(r)
+	token, err := s.auth.CreateSessionFor(creds.Username, secure)
 	if err != nil {
 		jsonError(w, "internal server error", http.StatusInternalServerError)
 		return
 	}
 
-	sameSite, secure := s.sessionCookieSameSite(r)
 	// Secure is set conditionally (above) so kula also works over plain HTTP on a LAN; not a hardcoded false.
 	// nosemgrep: cookie-missing-secure
 	http.SetCookie(w, &http.Cookie{
@@ -1597,8 +1690,17 @@ func (s *Server) renderTemplate(w http.ResponseWriter, r *http.Request, template
 	// The page carries this response's CSP nonce, which must never be served
 	// twice: neither the browser nor a shared cache may keep a copy.
 	w.Header().Set("Cache-Control", "no-store")
-	if err := s.templates.ExecuteTemplate(w, templateName, data); err != nil {
+	// Rendered whole before any of it is sent: a template that fails answers
+	// a 500 and nothing else, and a write that fails is not the template's
+	// fault. Written piece by piece, a HEAD over HTTP/2, whose response ends
+	// at its headers, failed the second write, and was logged as an error and
+	// a 500 after its 200 had gone out.
+	var page bytes.Buffer
+	if err := s.templates.ExecuteTemplate(&page, templateName, data); err != nil {
 		log.Printf("Template execution error: %v", err)
 		http.Error(w, "internal server error", http.StatusInternalServerError)
+		return
 	}
+	// html/template escaped the page; a client that has gone is no error.
+	_, _ = page.WriteTo(w)
 }

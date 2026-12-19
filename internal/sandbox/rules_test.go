@@ -233,6 +233,110 @@ func TestUnixSocketGrants(t *testing.T) {
 	}
 }
 
+// TestWebTLSGrants pins what the sandbox opens for the certificate and key of
+// web.tls: their directory when it is their own, so a renewed file renamed
+// into it is read; the directory a symlink leads into as well; and in a
+// directory other files share, the two files alone.
+func TestWebTLSGrants(t *testing.T) {
+	dir := t.TempDir()
+	mkdir := func(parts ...string) string {
+		t.Helper()
+		path := filepath.Join(append([]string{dir}, parts...)...)
+		if err := os.MkdirAll(path, 0o750); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	write := func(path string) string {
+		t.Helper()
+		if err := os.WriteFile(path, []byte("pem"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	link := func(target, path string) string {
+		t.Helper()
+		if err := os.Symlink(target, path); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+
+	own := mkdir("kula", "tls")
+	ownCert, ownKey := write(filepath.Join(own, "fullchain.pem")), write(filepath.Join(own, "privkey.pem"))
+
+	// certbot: live/<name> holds symlinks into archive/<name>.
+	live, archive := mkdir("letsencrypt", "live", "kula"), mkdir("letsencrypt", "archive", "kula")
+	write(filepath.Join(archive, "fullchain1.pem"))
+	write(filepath.Join(archive, "privkey1.pem"))
+	liveCert := link("../../archive/kula/fullchain1.pem", filepath.Join(live, "fullchain.pem"))
+	liveKey := link("../../archive/kula/privkey1.pem", filepath.Join(live, "privkey.pem"))
+
+	// A directory anyone may write to is nobody's own.
+	open := mkdir("open")
+	if err := os.Chmod(open, 0o1777); err != nil {
+		t.Fatal(err)
+	}
+	openCert, openKey := write(filepath.Join(open, "kula.crt")), write(filepath.Join(open, "kula.key"))
+
+	// The certificate in a directory of its own, the key in a shared one.
+	splitCert := write(filepath.Join(mkdir("certs"), "kula.crt"))
+
+	for _, tc := range []struct {
+		name      string
+		cert, key string
+		want      []string
+	}{
+		{"a directory of their own", ownCert, ownKey, []string{own + "/"}},
+		{"certbot's symlinks", liveCert, liveKey, []string{live + "/", archive + "/"}},
+		{"a shared directory", openCert, openKey, []string{openCert, openKey}},
+		{"one of each", splitCert, openKey, []string{filepath.Dir(splitCert) + "/", openKey}},
+		{"not written yet", filepath.Join(own, "later.pem"), filepath.Join(own, "later.key"), []string{own + "/"}},
+		{"in a directory that does not exist", filepath.Join(dir, "missing", "a.pem"), filepath.Join(dir, "missing", "a.key"), nil},
+		{"a system directory", "/etc/kula.pem", "/etc/kula.key", []string{"/etc/kula.pem", "/etc/kula.key"}},
+	} {
+		rs := &ruleset{}
+		got := rs.addWebTLS(config.TLSConfig{Enabled: true, Cert: tc.cert, Key: tc.key})
+		if !slices.Equal(got, tc.want) || len(rs.errs) > 0 {
+			t.Errorf("%s: addWebTLS grants %v, errors %v; want %v", tc.name, got, rs.errs, tc.want)
+		}
+	}
+
+	for d, want := range map[string]bool{
+		"/": false, "/etc": false, "/opt": false, "/srv": false, "/root": false, "/home/alice": false,
+		"/etc/ssl": false, "/etc/ssl/private": false, "/etc/pki/tls/private": false,
+		"/etc/letsencrypt/live": false, "/etc/letsencrypt/archive": false, "/tmp": false, "/var/lib": false,
+		own: true, live: true, archive: true, open: false, filepath.Join(dir, "missing"): true,
+	} {
+		if got := dedicatedCertDir(d); got != want {
+			t.Errorf("dedicatedCertDir(%s) = %v, want %v", d, got, want)
+		}
+	}
+
+	// The log line lists them after the storage directory, and only with
+	// web.tls on a TCP listener.
+	configPath, storage := write(filepath.Join(dir, "config.yaml")), filepath.Join(dir, "storage")
+	web := config.WebConfig{Enabled: true, Port: 27960, TLS: config.TLSConfig{Enabled: true, Cert: ownCert, Key: ownKey}}
+	base := "paths: /proc[ro] /sys[ro] " + configPath + "[ro] " + storage + "[rw]"
+	for _, tc := range []struct {
+		name string
+		edit func(*config.WebConfig)
+		want string
+	}{
+		{"on", func(*config.WebConfig) {}, base + " " + own + "/[ro], net: bind TCP/27960"},
+		{"off", func(w *config.WebConfig) { w.TLS.Enabled = false }, base + ", net: bind TCP/27960"},
+		{"the web server off", func(w *config.WebConfig) { w.Enabled = false }, base + ", net: disabled"},
+	} {
+		w := web
+		tc.edit(&w)
+		rs := &ruleset{}
+		got, err := rs.addServe(configPath, storage, w, config.ApplicationsConfig{}, config.OllamaConfig{})
+		if err != nil || got != tc.want || len(rs.errs) > 0 {
+			t.Errorf("serve with web.tls %s: %q, %v, errors %v; want %q", tc.name, got, err, rs.errs, tc.want)
+		}
+	}
+}
+
 // TestDNSGrant: name resolution is allowed only when a target is named by a
 // host name the resolver cannot answer from the hosts file, and the hosts
 // file answers only when nsswitch.conf has it consulted.

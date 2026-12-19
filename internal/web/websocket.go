@@ -66,8 +66,10 @@ func (s *Server) newUpgrader() websocket.Upgrader {
 				return false
 			}
 
-			// Same-host match: prevents Cross-Site WebSocket Hijacking (CSWSH).
-			if u.Host == r.Host {
+			// The request's own origin: prevents Cross-Site WebSocket
+			// Hijacking (CSWSH), from an http:// page of the same host too
+			// when the stream is asked for over HTTPS.
+			if sameOrigin(u, r, s.cfg.TrustProxy) {
 				return true
 			}
 
@@ -79,6 +81,11 @@ func (s *Server) newUpgrader() websocket.Upgrader {
 				}
 			}
 
+			if strings.EqualFold(u.Host, r.Host) {
+				// The host is the request's; only the scheme is not.
+				log.Printf("WebSocket upgrade blocked: Origin (%s) is not https, and the request came over HTTPS", origin)
+				return false
+			}
 			log.Printf("WebSocket upgrade blocked: Origin (%s) does not match Host (%s) and is not in allowed_origins", u.Host, r.Host)
 			return false
 		},

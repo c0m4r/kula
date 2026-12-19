@@ -6,6 +6,7 @@
 //   - config file: read-only
 //   - storage directory: read-write
 //   - web port: TCP bind only (or the web.unix_socket listener)
+//   - the certificate and key of web.tls: read-only
 //   - the TCP ports and pathname Unix sockets the enabled application
 //     collectors and the Ollama proxy connect to, and DNS only when one of
 //     them is named by a host name the hosts file does not answer
@@ -157,6 +158,81 @@ func (rs *ruleset) addReadOnly(key, path string, dirOK bool) {
 	default:
 		rs.add(landlock.PathAccess(accessRead&^llsyscall.AccessFSReadDir, path))
 	}
+}
+
+// addWebTLS allows reading the certificate chain and the key of web.tls, and
+// returns what it granted, as the log line lists it: a directory (with a
+// trailing slash) or a file.
+//
+// The server reads both again when they change, to present a renewed
+// certificate without a restart. A grant on a file follows that file, not its
+// path: one renamed over it, as certbot and most ACME clients replace a
+// certificate, is a new file the grant does not cover. So a file is granted
+// as it is now, and also through its directory when that is one of its own,
+// both where its path is and where a symlink there leads (certbot's
+// live/<name> points into archive/<name>; a mounted Kubernetes secret swaps a
+// directory behind a symlink). The grant on a directory covers everything
+// beneath it, and Kula cannot tell whose files those are: it only knows the
+// directories dedicatedCertDir refuses, where several services keep theirs.
+// There the file alone is granted, one renamed into place stays unreadable
+// until Kula restarts, and that is logged. Anywhere else the operator is told
+// to keep nothing but the two files in the directory.
+func (rs *ruleset) addWebTLS(t config.TLSConfig) []string {
+	var granted []string
+	for _, f := range []struct{ key, path string }{{"web.tls.cert", t.Cert}, {"web.tls.key", t.Key}} {
+		if f.path == "" {
+			continue
+		}
+		path := filepath.Clean(f.path)
+		rs.addReadOnly(f.key, path, false)
+
+		dirs := []string{filepath.Dir(path)}
+		if resolved, err := filepath.EvalSymlinks(dirs[0]); err == nil {
+			dirs[0] = resolved
+		}
+		if target, err := filepath.EvalSymlinks(path); err == nil && filepath.Dir(target) != dirs[0] {
+			dirs = append(dirs, filepath.Dir(target))
+		}
+		for _, dir := range dirs {
+			shown := strings.TrimSuffix(dir, "/") + "/"
+			info, err := os.Stat(dir)
+			switch {
+			case slices.Contains(granted, shown):
+			case err != nil || !info.IsDir():
+				// Nothing there to grant: the file cannot be read, sandbox or
+				// not, and Kula does not start without it.
+			case dedicatedCertDir(dir):
+				rs.add(landlock.PathAccess(accessRead&^llsyscall.AccessFSReadDir, dir).IgnoreIfMissing())
+				granted = append(granted, shown)
+			default:
+				log.Printf("Warning: sandbox: %s %s is in %s, a directory other files share, which the sandbox does not open: a renewed file renamed into place there is read only after Kula restarts. Keep the certificate and its key in a directory of their own, such as /etc/kula/tls", f.key, path, dir)
+				if !slices.Contains(granted, path) {
+					granted = append(granted, path)
+				}
+			}
+		}
+	}
+	return granted
+}
+
+// sharedCertDirs hold the certificates and keys of several services, besides
+// the directories sharedSocketDirs lists.
+var sharedCertDirs = []string{
+	"/etc/ssl", "/etc/ssl/private", "/etc/ssl/certs",
+	"/etc/pki", "/etc/pki/tls", "/etc/pki/tls/private", "/etc/pki/tls/certs",
+	"/etc/letsencrypt", "/etc/letsencrypt/live", "/etc/letsencrypt/archive",
+	"/usr/local/etc", "/usr/local/share", "/usr/share",
+}
+
+// dedicatedCertDir reports whether dir may be opened for reading with all
+// beneath it: not a top-level directory, not one of the directories known to
+// be shared, not a home directory and not world-writable. That is all Kula
+// can know of it; another directory several services keep keys in passes.
+func dedicatedCertDir(dir string) bool {
+	if strings.Count(dir, "/") < 2 || slices.Contains(sharedCertDirs, dir) {
+		return false
+	}
+	return dedicatedSocketDir(dir)
 }
 
 // addTCPConnect allows connecting to a TCP port.
@@ -510,6 +586,7 @@ func (rs *ruleset) coverage() (confined, missing []string) {
 //   - configPath (read-only)
 //   - storageDir (read-write; created first if missing)
 //   - the directory of web.UnixSocket (creating and removing the socket)
+//   - the certificate and key of web.TLS (read-only; see addWebTLS)
 //
 // It restricts network access to binding the web port (no TCP bind with
 // web.UnixSocket set) and to the connections of the enabled application
@@ -597,6 +674,12 @@ func (rs *ruleset) addServe(configPath string, storageDir string, webCfg config.
 			} else {
 				rs.add(landlock.BindTCP(uint16(webCfg.Port)))
 				webStatus = fmt.Sprintf(", net: bind TCP/%d", webCfg.Port)
+			}
+		}
+		// web.tls is served on the TCP listener only.
+		if webCfg.TLS.Enabled && webCfg.UnixSocket == "" {
+			for _, granted := range rs.addWebTLS(webCfg.TLS) {
+				paths = append(paths, granted+"[ro]")
 			}
 		}
 	}

@@ -1,0 +1,372 @@
+package web
+
+import (
+	"bytes"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rsa"
+	"crypto/tls"
+	"crypto/x509"
+	"fmt"
+	"io"
+	"log"
+	"net"
+	"os"
+	"slices"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"syscall"
+	"time"
+)
+
+// Kula's own HTTPS listener (web.tls).
+//
+// Its protocol is fixed, not configured. TLS 1.3 is the only version: each of
+// its cipher suites is an AEAD and every key exchange is ephemeral, so there
+// is no CBC, RC4, 3DES, static RSA, renegotiation or compression to turn off,
+// and no setting brings an older version back. A client that supports a
+// hybrid post-quantum key exchange gets one. HTTP/2 is offered beside
+// HTTP/1.1, which a WebSocket upgrade needs. The certificate is the
+// operator's, or one Kula makes for itself (selfsigned.go), and a plain HTTP
+// request to the port is redirected or refused (redirect.go).
+
+// tlsKeyExchanges are the key exchanges the listener agrees to: the hybrids
+// of ML-KEM with a curve, and the curves alone for a client that has none.
+// Go picks among them in its own order, a hybrid whenever the client supports
+// one, at the cost of a second round trip when it sent no share for it. Named
+// here, the set is not Go's default one. Built with Go 1.27 or later, it does
+// not follow GODEBUG either. Go 1.26 still applies GODEBUG to a set that is
+// named: with tlsmlkem=0 in the environment the listener agrees no hybrid,
+// and with tlssecpmlkem=0 only X25519MLKEM768, which kula-scan reports
+// (TLS-006).
+var tlsKeyExchanges = []tls.CurveID{
+	tls.X25519MLKEM768, tls.SecP256r1MLKEM768, tls.SecP384r1MLKEM1024,
+	tls.X25519, tls.CurveP256, tls.CurveP384,
+}
+
+// http2MaxStreams bounds the requests one HTTP/2 connection has in progress.
+// The dashboard loads a few dozen modules at once; Go's own default is 250.
+const http2MaxStreams = 100
+
+// newTLSConfig returns the configuration of the HTTPS listener, which
+// presents the certificate certs holds.
+func newTLSConfig(certs *certStore) *tls.Config {
+	return &tls.Config{
+		MinVersion:       tls.VersionTLS13,
+		CurvePreferences: slices.Clone(tlsKeyExchanges),
+		NextProtos:       []string{"h2", "http/1.1"},
+		GetCertificate:   certs.get,
+	}
+}
+
+// maxPEMFile is the most a certificate or key file may hold. A chain is a
+// few kilobytes; a path that names something endless must not be read whole.
+const maxPEMFile = 1 << 20
+
+// readPEMFile reads the file at path, which key names in an error. Only a
+// regular file is opened: a FIFO would hold the open, and with it the look
+// at the certificate, until somebody wrote to it.
+func readPEMFile(key, path string) ([]byte, error) {
+	// Without blocking, which only a FIFO's open would.
+	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", key, err)
+	}
+	defer func() { _ = f.Close() }()
+	if info, err := f.Stat(); err != nil {
+		return nil, fmt.Errorf("%s: %w", key, err)
+	} else if !info.Mode().IsRegular() {
+		return nil, fmt.Errorf("%s: %s is not a regular file", key, path)
+	}
+	data, err := io.ReadAll(io.LimitReader(f, maxPEMFile+1))
+	if err != nil {
+		return nil, fmt.Errorf("%s: reading %s: %w", key, path, err)
+	}
+	if len(data) > maxPEMFile {
+		return nil, fmt.Errorf("%s: %s is larger than %d bytes, not a certificate file", key, path, maxPEMFile)
+	}
+	return data, nil
+}
+
+// loadCertificate reads the certificate chain and its key, and refuses a
+// pair Kula must not present: one that does not parse or match, or a chain
+// with a weak certificate in it. Validity dates are not judged here: a
+// certificate out of them is still presented, with a warning, as a clock that
+// is wrong at boot must not keep Kula from starting.
+func loadCertificate(certPath, keyPath string) (*tls.Certificate, error) {
+	certPEM, err := readPEMFile("web.tls.cert", certPath)
+	if err != nil {
+		return nil, err
+	}
+	keyPEM, err := readPEMFile("web.tls.key", keyPath)
+	if err != nil {
+		return nil, err
+	}
+	cert, err := tls.X509KeyPair(certPEM, keyPEM)
+	if err != nil {
+		return nil, fmt.Errorf("web.tls.cert %s with web.tls.key %s: %w", certPath, keyPath, err)
+	}
+	chain := []*x509.Certificate{cert.Leaf}
+	for _, der := range cert.Certificate[1:] {
+		c, err := x509.ParseCertificate(der)
+		if err != nil {
+			return nil, fmt.Errorf("web.tls.cert %s: a certificate after the first: %w", certPath, err)
+		}
+		chain = append(chain, c)
+	}
+	if weak := weakChain(chain); weak != "" {
+		return nil, fmt.Errorf("web.tls.cert %s: %s", certPath, weak)
+	}
+	return &cert, nil
+}
+
+// weakChain says why chain is too weak to present, or returns "". The first
+// certificate is the server's. A self-signed root sent along is not judged:
+// clients trust their own copy of it, not this one.
+func weakChain(chain []*x509.Certificate) string {
+	for i, cert := range chain {
+		if i > 0 && bytes.Equal(cert.RawIssuer, cert.RawSubject) {
+			continue
+		}
+		which := "the certificate"
+		if i > 0 {
+			which = fmt.Sprintf("the intermediate %q", cert.Subject.CommonName)
+		}
+		switch key := cert.PublicKey.(type) {
+		case *rsa.PublicKey:
+			if key.N.BitLen() < 2048 {
+				return fmt.Sprintf("%s has a %d-bit RSA key; 2048 bits is the least Kula presents", which, key.N.BitLen())
+			}
+		case *ecdsa.PublicKey:
+			// The curves TLS 1.3 signs with.
+			if c := key.Curve; c != elliptic.P256() && c != elliptic.P384() && c != elliptic.P521() {
+				return fmt.Sprintf("%s has an ECDSA key on %s, a curve TLS 1.3 does not sign with (use P-256 or P-384)", which, c.Params().Name)
+			}
+		}
+		switch cert.SignatureAlgorithm {
+		case x509.MD2WithRSA, x509.MD5WithRSA, x509.SHA1WithRSA, x509.DSAWithSHA1, x509.ECDSAWithSHA1:
+			return fmt.Sprintf("%s is signed with %s; SHA-256 is the least Kula presents", which, cert.SignatureAlgorithm)
+		}
+	}
+	return ""
+}
+
+// describeCertificate names a certificate for the log: what it is for, its
+// key, who issued it and when it expires.
+func describeCertificate(leaf *x509.Certificate) string {
+	names := slices.Clone(leaf.DNSNames)
+	for _, ip := range leaf.IPAddresses {
+		names = append(names, ip.String())
+	}
+	if len(names) == 0 {
+		names = []string{fmt.Sprintf("%q", leaf.Subject.CommonName)}
+	}
+	var key string
+	switch k := leaf.PublicKey.(type) {
+	case *rsa.PublicKey:
+		key = fmt.Sprintf("%d-bit RSA", k.N.BitLen())
+	case *ecdsa.PublicKey:
+		key = "ECDSA " + k.Curve.Params().Name
+	default:
+		key = leaf.PublicKeyAlgorithm.String()
+	}
+	issuer := fmt.Sprintf("issued by %q", leaf.Issuer.CommonName)
+	if bytes.Equal(leaf.RawIssuer, leaf.RawSubject) {
+		issuer = "self-signed"
+	}
+	return fmt.Sprintf("for %s, %s key, %s, valid until %s",
+		strings.Join(names, ", "), key, issuer, leaf.NotAfter.Format("2006-01-02"))
+}
+
+// validityWarning says what is wrong with a certificate's dates at now, or
+// returns "".
+func validityWarning(leaf *x509.Certificate, now time.Time) string {
+	const day = "2006-01-02"
+	switch {
+	case now.After(leaf.NotAfter):
+		return "it expired on " + leaf.NotAfter.Format(day)
+	case now.Before(leaf.NotBefore):
+		return "it is not valid until " + leaf.NotBefore.Format(day)
+	}
+	return ""
+}
+
+// fileStamp is what tells a replaced or rewritten file from the one seen
+// before, without reading it.
+type fileStamp struct {
+	info os.FileInfo
+	// ctime changes with the file's mode and owner too, so a key made
+	// readable after a failed load is noticed.
+	ctime syscall.Timespec
+	err   string
+}
+
+func stampOf(path string) fileStamp {
+	info, err := os.Stat(path)
+	if err != nil {
+		return fileStamp{err: err.Error()}
+	}
+	st := fileStamp{info: info}
+	if sys, ok := info.Sys().(*syscall.Stat_t); ok {
+		st.ctime = sys.Ctim
+	}
+	return st
+}
+
+func (a fileStamp) same(b fileStamp) bool {
+	if a.info == nil || b.info == nil {
+		return a.info == nil && b.info == nil && a.err == b.err
+	}
+	return os.SameFile(a.info, b.info) && a.info.Size() == b.info.Size() &&
+		a.info.ModTime().Equal(b.info.ModTime()) && a.ctime == b.ctime
+}
+
+// certCheckInterval is the least time between two looks at the certificate
+// files: how long a renewed certificate may wait to be presented. A variable
+// so that tests need not wait for it.
+var certCheckInterval = 10 * time.Second
+
+// certStore holds the certificate the listener presents and replaces it when
+// its files change, so a renewal needs no restart.
+//
+// A handshake looks at the files, at most once in every interval: no
+// goroutine watches them. A pair that cannot be loaded (a certificate and a
+// key replaced one after the other do not match in between) leaves the
+// certificate in use where it is, is logged once, and is tried again at each
+// look until it loads.
+type certStore struct {
+	certPath, keyPath string
+	every             time.Duration
+
+	cert atomic.Pointer[tls.Certificate]
+
+	// own makes the certificate when it is Kula's self-signed one, and nil
+	// when the files are the operator's.
+	own *selfSigned
+
+	mu         sync.Mutex // one look at a time; guards the fields below
+	looked     time.Time
+	certFile   fileStamp // the files as they were before the last load
+	keyFile    fileStamp
+	failure    string // why the last load failed, "" when it did not
+	ownFailure string // why the self-signed certificate was not replaced
+}
+
+// newCertStore loads the pair, or returns why Kula cannot serve HTTPS.
+func newCertStore(certPath, keyPath string) (*certStore, error) {
+	c := &certStore{certPath: certPath, keyPath: keyPath, every: certCheckInterval}
+	// Stamped before the files are read: one replaced during the load then
+	// differs from its stamp, and is loaded again at the next look.
+	c.certFile, c.keyFile = stampOf(certPath), stampOf(keyPath)
+	cert, err := loadCertificate(certPath, keyPath)
+	if err != nil {
+		return nil, err
+	}
+	c.cert.Store(cert)
+	c.looked = time.Now()
+	return c, nil
+}
+
+// get is the listener's tls.Config.GetCertificate.
+func (c *certStore) get(*tls.ClientHelloInfo) (*tls.Certificate, error) {
+	c.refresh(time.Now())
+	return c.cert.Load(), nil
+}
+
+// leaf returns the server certificate now presented.
+func (c *certStore) leaf() *x509.Certificate {
+	return c.cert.Load().Leaf
+}
+
+// refresh loads the pair again when its files changed since the last load,
+// or when that load failed. A handshake that arrives during another's look
+// does not wait for it: it presents the certificate in use.
+func (c *certStore) refresh(now time.Time) {
+	if !c.mu.TryLock() {
+		return
+	}
+	defer c.mu.Unlock()
+	if since := now.Sub(c.looked); since >= 0 && since < c.every {
+		return
+	}
+	c.looked = now
+
+	// Kula's own certificate is replaced before it ends, by a new one in
+	// the same files, which the look that follows loads.
+	if leaf := c.leaf(); c.own != nil && now.After(leaf.NotAfter.Add(-selfSignedRenewBefore)) {
+		err := c.own.make(now)
+		switch {
+		case err == nil:
+			c.ownFailure = ""
+		case err.Error() != c.ownFailure:
+			c.ownFailure = err.Error()
+			log.Printf("Warning: the self-signed TLS certificate ends on %s and could not be replaced: %v", leaf.NotAfter.Format("2006-01-02"), err)
+		}
+	}
+
+	certFile, keyFile := stampOf(c.certPath), stampOf(c.keyPath)
+	if c.failure == "" && certFile.same(c.certFile) && keyFile.same(c.keyFile) {
+		return
+	}
+	c.certFile, c.keyFile = certFile, keyFile
+
+	cert, err := loadCertificate(c.certPath, c.keyPath)
+	if err != nil {
+		if msg := err.Error(); msg != c.failure {
+			c.failure = msg
+			log.Printf("Warning: TLS certificate not reloaded, the one loaded before stays in use: %v", err)
+		}
+		return
+	}
+	recovered := c.failure != ""
+	c.failure = ""
+	unchanged := slices.EqualFunc(c.cert.Load().Certificate, cert.Certificate, bytes.Equal)
+	c.cert.Store(cert)
+	if unchanged && !recovered {
+		// The same chain again, its files touched: nothing new to say.
+		return
+	}
+	log.Printf("TLS certificate reloaded: %s", describeCertificate(cert.Leaf))
+	if c.own != nil {
+		log.Printf("Security Note: Kula made a new self-signed certificate, which browsers warn about again: its SHA-256 fingerprint is %s", fingerprint(cert.Leaf))
+	}
+	if warning := validityWarning(cert.Leaf, now); warning != "" {
+		log.Printf("Warning: the reloaded TLS certificate is not valid now: %s. Clients will refuse it.", warning)
+	}
+}
+
+// tlsListeners wraps each TCP listener so that it speaks TLS only. With
+// split, a connection that does not begin a TLS handshake is not refused by
+// the handshake but set aside, on the listener returned in plain, for the
+// server that redirects it.
+func tlsListeners(listeners []net.Listener, cfg *tls.Config, split bool) (wrapped, plain []net.Listener) {
+	for _, ln := range listeners {
+		if split {
+			sides := newSplitListener(ln)
+			plain = append(plain, plainListener{sides})
+			ln = sides
+		}
+		wrapped = append(wrapped, tls.NewListener(ln, cfg))
+	}
+	return wrapped, plain
+}
+
+// handshakeErrorPrefix starts each line net/http logs for a TLS handshake
+// that did not complete.
+const handshakeErrorPrefix = "http: TLS handshake error"
+
+// serverErrorLog is the http.Server's error log behind the HTTPS listener.
+// Anyone who reaches the port can fail a handshake, and every scanner that
+// offers TLS 1.2 or plain HTTP does: those lines are logged at the debug
+// level only, and everything else as before.
+type serverErrorLog struct {
+	handshakes bool
+}
+
+func (l serverErrorLog) Write(line []byte) (int, error) {
+	if l.handshakes || !bytes.HasPrefix(line, []byte(handshakeErrorPrefix)) {
+		log.Print(string(bytes.TrimRight(line, "\n")))
+	}
+	return len(line), nil
+}

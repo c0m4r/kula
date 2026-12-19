@@ -3,10 +3,18 @@ package main
 import (
 	"bufio"
 	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/tls"
+	"crypto/x509"
+	"crypto/x509/pkix"
+	"encoding/pem"
 	"errors"
 	"flag"
 	"fmt"
 	"io"
+	"math/big"
 	"net"
 	"net/http"
 	"os"
@@ -155,19 +163,23 @@ func portOf(ln net.Listener) int { return ln.Addr().(*net.TCPAddr).Port }
 // directory of its own, and as a file in a shared directory), PostgreSQL and
 // MySQL over TCP and over a Unix socket, nginx and Apache2 status pages by IP
 // and by a hosts-file name, the custom-metrics socket, the web server on a
-// Unix socket and on TCP, /metrics, the Ollama proxy at localhost, tier
-// writes and the session file written at shutdown.
+// Unix socket, on TCP and over HTTPS (web.tls, with a certificate and key it
+// reads under the sandbox, and with the self-signed one it makes there; a
+// plain request to that port is redirected), /metrics, the Ollama proxy at
+// localhost, tier writes and the session file written at shutdown.
 func TestServeUnderTheSandbox(t *testing.T) {
 	if os.Getenv("KULA_TEST_SERVE_ARGS") != "" {
 		runServeMain()
 	}
 	if testing.Short() {
-		t.Skip("starts kula serve twice")
+		t.Skip("starts kula serve four times")
 	}
 
-	for _, variant := range []string{"web on a Unix socket", "web on TCP"} {
+	for _, variant := range []string{"web on a Unix socket", "web on TCP", "web over HTTPS", "web over HTTPS with its own certificate"} {
 		t.Run(variant, func(t *testing.T) {
 			unixWeb := variant == "web on a Unix socket"
+			selfSigned := variant == "web over HTTPS with its own certificate"
+			https := variant == "web over HTTPS" || selfSigned
 			dir := t.TempDir()
 			storageDir := filepath.Join(dir, "storage")
 			fakes := &fakeTargets{seen: map[string]string{}}
@@ -231,6 +243,26 @@ func TestServeUnderTheSandbox(t *testing.T) {
 				webListen = fmt.Sprintf("  listen: 127.0.0.1\n  port: %d\n", port)
 				client = &http.Client{Timeout: 5 * time.Second}
 				base = fmt.Sprintf("http://127.0.0.1:%d", port)
+			}
+			// The certificate is the test's, in a directory of its own that
+			// the sandbox grants, or one Kula makes in its storage directory.
+			tlsDir := filepath.Join(dir, "tls")
+			plainBase := base
+			// name is what the certificate is verified for, when that is not
+			// the address in the URL.
+			trusting := func(roots *x509.CertPool, name string) *http.Client {
+				return &http.Client{Timeout: 5 * time.Second, Transport: &http.Transport{
+					TLSClientConfig: &tls.Config{RootCAs: roots, ServerName: name, MinVersion: tls.VersionTLS13},
+				}}
+			}
+			if https {
+				webListen += "  tls:\n    enabled: true\n"
+				if !selfSigned {
+					certPath, keyPath, roots := writeTestCertificate(t, tlsDir)
+					webListen += fmt.Sprintf("    cert: %q\n    key: %q\n", certPath, keyPath)
+					client = trusting(roots, "")
+				}
+				base = "https" + strings.TrimPrefix(base, "http")
 			}
 
 			configPath := filepath.Join(dir, "config.yaml")
@@ -305,10 +337,39 @@ ollama:
 				}
 			}
 
+			if selfSigned {
+				// Kula writes its certificate under the sandbox, then serves.
+				waitFor("the self-signed certificate", func() bool {
+					data, err := os.ReadFile(filepath.Join(storageDir, "tls", "cert.pem"))
+					roots := x509.NewCertPool()
+					if err != nil || !roots.AppendCertsFromPEM(data) {
+						return false
+					}
+					// It names no address of the host: a client asks for
+					// the name it carries on every host.
+					client = trusting(roots, "kula.local")
+					return true
+				})
+			}
 			waitFor("the web server", func() bool {
 				code, _, err := get("/health")
 				return err == nil && code == http.StatusOK
 			})
+			if https {
+				// A plain request to the HTTPS port is sent on to https.
+				plain := &http.Client{Timeout: 5 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error {
+					return http.ErrUseLastResponse
+				}}
+				resp, err := plain.Get(plainBase + "/health")
+				if err != nil {
+					t.Fatalf("a plain request to the HTTPS port: %v\nlog:\n%s", err, readLog(t, logPath))
+				}
+				_ = resp.Body.Close()
+				if resp.StatusCode != http.StatusTemporaryRedirect || resp.Header.Get("Location") != base+"/health" {
+					t.Errorf("a plain request to the HTTPS port was answered %d, Location %q; want a redirect to %s/health",
+						resp.StatusCode, resp.Header.Get("Location"), base)
+				}
+			}
 			targets := []string{"containers", "postgres", "mysql", "nginx", "apache2"}
 			waitFor("every collector to reach its target", func() bool { return len(fakes.missing(targets)) == 0 })
 
@@ -349,6 +410,22 @@ ollama:
 			if abi, err := llsyscall.LandlockGetABIVersion(); err == nil && abi >= 1 && !strings.Contains(logText, "Landlock sandbox enforced") {
 				t.Errorf("the sandbox was not enforced:\n%s", logText)
 			}
+			// The certificate's directory is the one grant web.tls adds,
+			// and none for the certificate Kula keeps in its own storage.
+			if granted := strings.Contains(logText, " "+tlsDir+"/[ro]"); granted != (https && !selfSigned) {
+				t.Errorf("the certificate's directory is granted: %v, want %v:\n%s", granted, https && !selfSigned, logText)
+			}
+			if served := strings.Contains(logText, "TLS 1.3 only, with the certificate for "); served != https {
+				t.Errorf("HTTPS announced in the log: %v, want %v:\n%s", served, https, logText)
+			}
+			if made := strings.Contains(logText, "Made a self-signed TLS certificate: there was none"); made != selfSigned {
+				t.Errorf("a self-signed certificate made: %v, want %v:\n%s", made, selfSigned, logText)
+			}
+			if selfSigned {
+				if info, err := os.Stat(filepath.Join(storageDir, "tls", "key.pem")); err != nil || info.Mode().Perm() != 0o600 {
+					t.Errorf("the self-signed key: %v, mode %v; want 0600", err, info.Mode().Perm())
+				}
+			}
 			scanner := bufio.NewScanner(strings.NewReader(logText))
 			for scanner.Scan() {
 				if line := scanner.Text(); strings.Contains(line, "permission denied") || strings.Contains(line, "operation not permitted") {
@@ -365,6 +442,52 @@ ollama:
 			}
 		})
 	}
+}
+
+// writeTestCertificate writes a self-signed certificate for 127.0.0.1 and its
+// key into dir, and returns their paths and a pool that trusts it.
+func writeTestCertificate(t *testing.T, dir string) (certPath, keyPath string, roots *x509.CertPool) {
+	t.Helper()
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tmpl := &x509.Certificate{
+		SerialNumber: big.NewInt(1),
+		Subject:      pkix.Name{CommonName: "kula e2e"},
+		NotBefore:    time.Now().Add(-time.Hour),
+		NotAfter:     time.Now().Add(time.Hour),
+		KeyUsage:     x509.KeyUsageDigitalSignature,
+		ExtKeyUsage:  []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
+		IPAddresses:  []net.IP{net.ParseIP("127.0.0.1")},
+	}
+	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &key.PublicKey, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	keyDER, err := x509.MarshalPKCS8PrivateKey(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	certPath, keyPath = filepath.Join(dir, "fullchain.pem"), filepath.Join(dir, "privkey.pem")
+	for path, block := range map[string]*pem.Block{
+		certPath: {Type: "CERTIFICATE", Bytes: der},
+		keyPath:  {Type: "PRIVATE KEY", Bytes: keyDER},
+	} {
+		if err := os.WriteFile(path, pem.EncodeToMemory(block), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cert, err := x509.ParseCertificate(der)
+	if err != nil {
+		t.Fatal(err)
+	}
+	roots = x509.NewCertPool()
+	roots.AddCert(cert)
+	return certPath, keyPath, roots
 }
 
 // waitExit waits up to timeout for cmd to exit and returns its exit status,

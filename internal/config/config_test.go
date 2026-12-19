@@ -268,6 +268,82 @@ func TestLoadRejectsBrokenWebLimits(t *testing.T) {
 	}
 }
 
+// web.tls must serve HTTPS as written or stop Kula: a certificate without its
+// key, a key without its certificate, a path the sandbox could not grant, or
+// a Unix socket is refused, never served in the clear instead.
+func TestLoadValidatesWebTLS(t *testing.T) {
+	load := func(t *testing.T, web string) (*Config, error) {
+		t.Helper()
+		dir := t.TempDir()
+		path := filepath.Join(dir, "config.yaml")
+		yaml := fmt.Sprintf("storage:\n  directory: %s\nweb:\n%s", dir, web)
+		if err := os.WriteFile(path, []byte(yaml), 0644); err != nil {
+			t.Fatal(err)
+		}
+		return Load(path)
+	}
+	const pair = "    cert: /etc/kula/tls/fullchain.pem\n    key: /etc/kula/tls/privkey.pem\n"
+	for _, tc := range []struct{ name, yaml, want string }{
+		{"a key without its certificate", "  tls:\n    enabled: true\n    key: /etc/kula/tls/privkey.pem\n", "web.tls.key needs web.tls.cert"},
+		{"a certificate without its key", "  tls:\n    enabled: true\n    cert: /etc/kula/tls/fullchain.pem\n", "web.tls.cert needs web.tls.key"},
+		{"a relative certificate", "  tls:\n    enabled: true\n    cert: fullchain.pem\n    key: /etc/kula/tls/privkey.pem\n", "web.tls.cert must be an absolute path"},
+		{"a relative key", "  tls:\n    enabled: true\n    cert: /etc/kula/tls/fullchain.pem\n    key: tls/privkey.pem\n", "web.tls.key must be an absolute path"},
+		{"a Unix socket", "  unix_socket: /run/kula/kula.sock\n  tls:\n    enabled: true\n" + pair, "needs no TLS"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if _, err := load(t, tc.yaml); err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Errorf("Load() of\n%s returned %v, want a refusal saying %q", tc.yaml, err, tc.want)
+			}
+		})
+	}
+
+	t.Run("the socket from the environment", func(t *testing.T) {
+		t.Setenv("KULA_UNIX_SOCKET", "/run/kula/kula.sock")
+		if _, err := load(t, "  tls:\n    enabled: true\n"+pair); err == nil || !strings.Contains(err.Error(), "needs no TLS") {
+			t.Errorf("Load() with KULA_UNIX_SOCKET returned %v, want a refusal", err)
+		}
+	})
+
+	cfg, err := load(t, "  tls:\n    enabled: true\n"+pair)
+	if err != nil {
+		t.Fatalf("Load() of a complete web.tls: %v", err)
+	}
+	// The redirect of plain HTTP is on unless turned off.
+	if want := (TLSConfig{Enabled: true, Cert: "/etc/kula/tls/fullchain.pem", Key: "/etc/kula/tls/privkey.pem", RedirectHTTP: true}); cfg.Web.TLS != want {
+		t.Errorf("web.tls = %+v, want %+v", cfg.Web.TLS, want)
+	}
+	// With neither a certificate nor a key, Kula makes a self-signed one.
+	cfg, err = load(t, "  tls:\n    enabled: true\n    redirect_http: false\n")
+	if err != nil {
+		t.Fatalf("Load() of a web.tls without a certificate: %v", err)
+	}
+	if want := (TLSConfig{Enabled: true}); cfg.Web.TLS != want {
+		t.Errorf("web.tls = %+v, want %+v", cfg.Web.TLS, want)
+	}
+	// Strict-Transport-Security is sent only when asked for.
+	cfg, err = load(t, "  tls:\n    enabled: true\n    hsts: true\n")
+	if err != nil {
+		t.Fatalf("Load() of a web.tls with hsts: %v", err)
+	}
+	if want := (TLSConfig{Enabled: true, RedirectHTTP: true, HSTS: true}); cfg.Web.TLS != want {
+		t.Errorf("web.tls = %+v, want %+v", cfg.Web.TLS, want)
+	}
+
+	for _, tc := range []struct{ name, yaml string }{
+		{"paths kept while disabled", "  tls:\n    enabled: false\n    cert: fullchain.pem\n"},
+		{"the web server off", "  enabled: false\n  tls:\n    enabled: true\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if _, err := load(t, tc.yaml); err != nil {
+				t.Errorf("Load() refused a web.tls that is not in use:\n%s\n%v", tc.yaml, err)
+			}
+		})
+	}
+	if got := DefaultConfig().Web.TLS; got != (TLSConfig{RedirectHTTP: true}) {
+		t.Errorf("default web.tls = %+v, want it off, with the redirect of plain HTTP on and no HSTS", got)
+	}
+}
+
 // TestLoadRefusesUnknownSettings: a key the schema lacks stops startup with
 // its line, instead of being ignored. Ignored, a misspelled setting fails open:
 // `web.auth.enable: true` started Kula with authentication off.

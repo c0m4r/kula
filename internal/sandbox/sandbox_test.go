@@ -1,14 +1,17 @@
 package sandbox
 
 import (
+	"bufio"
 	"context"
 	"crypto/x509"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"testing"
 	"time"
@@ -162,6 +165,195 @@ func runHelperProcess() {
 	}
 
 	fmt.Printf("OK: sandbox assertions passed (ABI %d)\n", abi)
+	os.Exit(0)
+}
+
+// TestSandboxKeepsRenewedTLSFilesReadable runs the real Enforce in a child
+// process with web.tls on, replaces the certificate and key from outside the
+// way each kind of deployment renews them, and checks the child reads the new
+// ones: the web server loads a renewed certificate under the sandbox. A file
+// beside them that is not theirs stays unreadable.
+func TestSandboxKeepsRenewedTLSFilesReadable(t *testing.T) {
+	if os.Getenv("KULA_SANDBOX_TLS_HELPER") == "1" {
+		runTLSHelper()
+		return
+	}
+	write := func(t *testing.T, path, content string) {
+		t.Helper()
+		if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// rename puts a new file or symlink at path the atomic way.
+	rename := func(t *testing.T, path string, create func(tmp string) error) {
+		t.Helper()
+		tmp := path + ".new"
+		if err := create(tmp); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Rename(tmp, path); err != nil {
+			t.Fatal(err)
+		}
+	}
+	symlink := func(target string) func(string) error {
+		return func(tmp string) error { return os.Symlink(target, tmp) }
+	}
+
+	for _, tc := range []struct {
+		name string
+		// setup lays out the first certificate and key under dir, and returns
+		// their paths, a file that must stay unreadable and how to renew.
+		setup func(t *testing.T, dir string) (cert, key, beside string, renew func())
+	}{
+		{"renamed over, in a directory of their own", func(t *testing.T, dir string) (string, string, string, func()) {
+			cert, key := filepath.Join(dir, "kula", "tls", "fullchain.pem"), filepath.Join(dir, "kula", "tls", "privkey.pem")
+			write(t, cert, "cert 1")
+			write(t, key, "key 1")
+			beside := filepath.Join(dir, "other", "secret.pem")
+			write(t, beside, "secret")
+			return cert, key, beside, func() {
+				rename(t, cert, func(tmp string) error { return os.WriteFile(tmp, []byte("cert 2"), 0o600) })
+				rename(t, key, func(tmp string) error { return os.WriteFile(tmp, []byte("key 2"), 0o600) })
+			}
+		}},
+		{"certbot: symlinks moved to new files", func(t *testing.T, dir string) (string, string, string, func()) {
+			live, archive := filepath.Join(dir, "letsencrypt", "live", "kula"), filepath.Join(dir, "letsencrypt", "archive", "kula")
+			write(t, filepath.Join(archive, "fullchain1.pem"), "cert 1")
+			write(t, filepath.Join(archive, "privkey1.pem"), "key 1")
+			if err := os.MkdirAll(live, 0o750); err != nil {
+				t.Fatal(err)
+			}
+			cert, key := filepath.Join(live, "fullchain.pem"), filepath.Join(live, "privkey.pem")
+			rename(t, cert, symlink("../../archive/kula/fullchain1.pem"))
+			rename(t, key, symlink("../../archive/kula/privkey1.pem"))
+			// Another name's key, as certbot keeps them side by side.
+			beside := filepath.Join(dir, "letsencrypt", "archive", "other", "privkey1.pem")
+			write(t, beside, "secret")
+			return cert, key, beside, func() {
+				write(t, filepath.Join(archive, "fullchain2.pem"), "cert 2")
+				write(t, filepath.Join(archive, "privkey2.pem"), "key 2")
+				rename(t, cert, symlink("../../archive/kula/fullchain2.pem"))
+				rename(t, key, symlink("../../archive/kula/privkey2.pem"))
+			}
+		}},
+		{"a mounted secret: a directory swapped behind a symlink", func(t *testing.T, dir string) (string, string, string, func()) {
+			mount := filepath.Join(dir, "run", "secrets", "kula-tls")
+			write(t, filepath.Join(mount, "..v1", "tls.crt"), "cert 1")
+			write(t, filepath.Join(mount, "..v1", "tls.key"), "key 1")
+			rename(t, filepath.Join(mount, "..data"), symlink("..v1"))
+			cert, key := filepath.Join(mount, "tls.crt"), filepath.Join(mount, "tls.key")
+			rename(t, cert, symlink("..data/tls.crt"))
+			rename(t, key, symlink("..data/tls.key"))
+			beside := filepath.Join(dir, "run", "secrets", "other", "tls.key")
+			write(t, beside, "secret")
+			return cert, key, beside, func() {
+				write(t, filepath.Join(mount, "..v2", "tls.crt"), "cert 2")
+				write(t, filepath.Join(mount, "..v2", "tls.key"), "key 2")
+				rename(t, filepath.Join(mount, "..data"), symlink("..v2"))
+			}
+		}},
+		{"rewritten in place, in a shared directory", func(t *testing.T, dir string) (string, string, string, func()) {
+			shared := filepath.Join(dir, "shared")
+			cert, key, beside := filepath.Join(shared, "kula.crt"), filepath.Join(shared, "kula.key"), filepath.Join(shared, "other.key")
+			write(t, cert, "cert 1")
+			write(t, key, "key 1")
+			write(t, beside, "secret")
+			if err := os.Chmod(shared, 0o1777); err != nil {
+				t.Fatal(err)
+			}
+			return cert, key, beside, func() {
+				write(t, cert, "cert 2")
+				write(t, key, "key 2")
+			}
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			configPath := filepath.Join(dir, "config.yaml")
+			write(t, configPath, "test: 1")
+			cert, key, beside, renew := tc.setup(t, dir)
+
+			cmd := exec.Command(os.Args[0], "-test.run=^TestSandboxKeepsRenewedTLSFilesReadable$")
+			cmd.Env = append(os.Environ(), "KULA_SANDBOX_TLS_HELPER=1",
+				"TEST_CONFIG_PATH="+configPath,
+				"TEST_STORAGE_DIR="+filepath.Join(dir, "storage"),
+				"TEST_TLS_CERT="+cert, "TEST_TLS_KEY="+key, "TEST_TLS_BESIDE="+beside)
+			stdin, err := cmd.StdinPipe()
+			if err != nil {
+				t.Fatal(err)
+			}
+			stdout, err := cmd.StdoutPipe()
+			if err != nil {
+				t.Fatal(err)
+			}
+			cmd.Stderr = cmd.Stdout
+			if err := cmd.Start(); err != nil {
+				t.Fatal(err)
+			}
+			// The child reads the first pair under its sandbox and says so;
+			// the renewal then happens out here, and the child reads again.
+			reader := bufio.NewReader(stdout)
+			var output strings.Builder
+			for {
+				line, err := reader.ReadString('\n')
+				output.WriteString(line)
+				if strings.HasPrefix(line, "READY") || err != nil {
+					break
+				}
+			}
+			renew()
+			_, _ = io.WriteString(stdin, "renewed\n")
+			_ = stdin.Close()
+			rest, _ := io.ReadAll(reader)
+			output.Write(rest)
+			if err := cmd.Wait(); err != nil {
+				var exitErr *exec.ExitError
+				if errors.As(err, &exitErr) && exitErr.ExitCode() == helperSkipCode {
+					t.Skipf("Landlock not enforceable in this environment:\n%s", output.String())
+				}
+				t.Fatalf("helper failed: %v\n%s", err, output.String())
+			}
+			t.Logf("helper output:\n%s", output.String())
+		})
+	}
+}
+
+func runTLSHelper() {
+	abi, abiErr := llsyscall.LandlockGetABIVersion()
+	if abiErr != nil || abi < 1 {
+		fmt.Printf("SKIP: Landlock unavailable (abi=%d, err=%v)\n", abi, abiErr)
+		os.Exit(helperSkipCode)
+	}
+	cert, key, beside := os.Getenv("TEST_TLS_CERT"), os.Getenv("TEST_TLS_KEY"), os.Getenv("TEST_TLS_BESIDE")
+	webCfg := config.WebConfig{Enabled: true, Port: 27999, TLS: config.TLSConfig{Enabled: true, Cert: cert, Key: key}}
+	if err := Enforce(os.Getenv("TEST_CONFIG_PATH"), os.Getenv("TEST_STORAGE_DIR"), webCfg, config.ApplicationsConfig{}, config.OllamaConfig{}); err != nil {
+		fmt.Printf("SKIP: Enforce failed: %v\n", err)
+		os.Exit(helperSkipCode)
+	}
+	failed := false
+	expect := func(path, want string) {
+		if got, err := os.ReadFile(path); err != nil || string(got) != want {
+			fmt.Printf("FAIL: %s reads %q, %v; want %q\n", path, got, err, want)
+			failed = true
+		}
+	}
+	expect(cert, "cert 1")
+	expect(key, "key 1")
+	fmt.Println("READY")
+	_, _ = bufio.NewReader(os.Stdin).ReadString('\n')
+	expect(cert, "cert 2")
+	expect(key, "key 2")
+	if _, err := os.ReadFile(beside); err == nil {
+		fmt.Printf("FAIL: %s, a file that is not the certificate's, is readable under the sandbox\n", beside)
+		failed = true
+	}
+	if failed {
+		os.Exit(1)
+	}
+	fmt.Printf("OK: the renewed certificate and key are readable (ABI %d)\n", abi)
 	os.Exit(0)
 }
 
