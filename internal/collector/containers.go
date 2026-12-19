@@ -41,8 +41,9 @@ type containerCollector struct {
 	prevCPU   map[string]containerCPURaw
 	prevNet   map[string]containerNetRaw
 	prevDisk  map[string]containerDiskRaw
-	pids      map[string]int  // container ID → host PID from inspect (see containerTarget)
-	seen      map[string]bool // container IDs collected this cycle
+	pids      map[string]containerProc // container ID → what inspect said (see containerTarget)
+	hostNS    os.FileInfo              // the host's network namespace this cycle (see hostNetNS)
+	seen      map[string]bool          // container IDs collected this cycle
 	prevTime  time.Time
 	client    *http.Client
 	socket    string // resolved socket path
@@ -83,6 +84,14 @@ type ContainersCollectorConfig struct {
 	Containers []string
 	DebugLog   bool
 	Interval   time.Duration // collection interval, used for HTTP timeouts
+}
+
+// containerProc is what inspect says of a running container: the host PID of
+// its first process, and whether the runtime started it on the host's network
+// (--network host) instead of in a network namespace of its own.
+type containerProc struct {
+	pid     int
+	hostNet bool
 }
 
 type containerCPURaw struct {
@@ -311,6 +320,7 @@ func (cc *containerCollector) collect() {
 	cc.seen = make(map[string]bool)
 	switch cc.mode {
 	case containerModeSocket:
+		cc.hostNS = hostNetNS()
 		stats = cc.collectViaSocket(elapsed)
 	case containerModeCgroup:
 		stats = cc.collectViaCgroups(elapsed)
@@ -609,32 +619,36 @@ func (cc *containerCollector) matchFilter(id, name string) bool {
 	return false
 }
 
-// containerPid queries the runtime's Docker-compatible inspect endpoint for a
-// container's host PID. It returns 0 when inspect is unavailable.
-func (cc *containerCollector) containerPid(id string) int {
+// inspect queries the runtime's Docker-compatible inspect endpoint for a
+// container's host PID and network mode. The PID is 0 when inspect is
+// unavailable.
+func (cc *containerCollector) inspect(id string) containerProc {
 	if cc.client == nil {
-		return 0
+		return containerProc{}
 	}
 
 	resp, err := cc.client.Get(fmt.Sprintf("http://localhost/containers/%s/json", id))
 	if err != nil {
-		return 0
+		return containerProc{}
 	}
 	defer func() { _ = resp.Body.Close() }()
 
 	if resp.StatusCode != http.StatusOK {
-		return 0
+		return containerProc{}
 	}
 
 	var info struct {
 		State struct {
 			Pid int `json:"Pid"`
 		} `json:"State"`
+		HostConfig struct {
+			NetworkMode string `json:"NetworkMode"`
+		} `json:"HostConfig"`
 	}
 	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&info); err != nil {
-		return 0
+		return containerProc{}
 	}
-	return info.State.Pid
+	return containerProc{pid: info.State.Pid, hostNet: info.HostConfig.NetworkMode == "host"}
 }
 
 // containerCgroupPath trims a process cgroup path back to the container root.
@@ -717,28 +731,28 @@ func (cc *containerCollector) forgetUnseen() {
 	}
 }
 
-// containerTarget returns a container's host PID and cgroup directory. The
-// PID comes from inspect, an HTTP round trip to the runtime for each
-// container, so it is kept while /proc/<pid>/cgroup still places that process
-// in this container; a restart or a reused PID fails the check and inspects
-// again.
-func (cc *containerCollector) containerTarget(id string) (int, string) {
-	if pid := cc.pids[id]; pid > 0 {
-		if dir := cgroupDirFromPid(pid, id); dir != "" {
-			return pid, dir
+// containerTarget returns what inspect says of a container, and its cgroup
+// directory. Inspect is an HTTP round trip to the runtime for each container,
+// so its answer is kept while /proc/<pid>/cgroup still places that process in
+// this container; a restart or a reused PID fails the check and inspects
+// again. The network mode is fixed when a container is created.
+func (cc *containerCollector) containerTarget(id string) (containerProc, string) {
+	if proc := cc.pids[id]; proc.pid > 0 {
+		if dir := cgroupDirFromPid(proc.pid, id); dir != "" {
+			return proc, dir
 		}
 	}
-	pid := cc.containerPid(id)
-	dir := cgroupDirFromPid(pid, id)
+	proc := cc.inspect(id)
+	dir := cgroupDirFromPid(proc.pid, id)
 	if dir != "" {
 		if cc.pids == nil {
-			cc.pids = make(map[string]int)
+			cc.pids = make(map[string]containerProc)
 		}
-		cc.pids[id] = pid
+		cc.pids[id] = proc
 	} else {
 		delete(cc.pids, id)
 	}
-	return pid, dir
+	return proc, dir
 }
 
 // collectContainerMetrics gathers metrics for a container discovered via socket.
@@ -751,11 +765,11 @@ func (cc *containerCollector) collectContainerMetrics(id, name string, elapsed f
 	}
 	cc.markSeen(id)
 
-	pid, cgroupDir := cc.containerTarget(id)
+	proc, cgroupDir := cc.containerTarget(id)
 	if cgroupDir == "" {
 		cgroupDir = cc.findCgroupDir(id)
 	}
-	cc.debugf("[containers] id=%s name=%s pid=%d cgroupDir=%q", id, name, pid, cgroupDir)
+	cc.debugf("[containers] id=%s name=%s pid=%d hostNetwork=%t cgroupDir=%q", id, name, proc.pid, proc.hostNet, cgroupDir)
 	if cgroupDir == "" {
 		// Nothing was read this cycle, so the next counters must not be
 		// measured against older ones over a single interval.
@@ -775,9 +789,10 @@ func (cc *containerCollector) collectContainerMetrics(id, name string, elapsed f
 	}
 
 	// Network I/O requires the runtime PID; the other metrics remain available
-	// through direct cgroup fallback when inspect is unavailable.
-	if pid > 0 {
-		s.NetRxBPS, s.NetTxBPS = cc.readNetIO(pid, id, elapsed)
+	// through direct cgroup fallback when inspect is unavailable. A container
+	// on the host's network has no traffic of its own to read.
+	if proc.pid > 0 && !proc.hostNet {
+		s.NetRxBPS, s.NetTxBPS = cc.readNetIO(proc.pid, id, elapsed)
 	} else {
 		delete(cc.prevNet, id) // not read this cycle
 	}
@@ -868,11 +883,41 @@ func (cc *containerCollector) readCPUUsage(cgroupDir, id string, elapsed float64
 	return cpuPct
 }
 
-// readNetIO reads network I/O for a container from /proc/<pid>/net/dev.
+// hostNetNS identifies the host's network namespace by the net/dev file of
+// PID 1, or returns nil when that cannot be read.
+//
+// procfs keeps one net/dev file for each network namespace, so every process
+// in a namespace opens the same file, device and inode, and os.SameFile tells
+// whether two processes share one. The /proc/<pid>/ns/net link says the same,
+// but reading it takes ptrace access to the process, which Kula has neither
+// without root nor under Landlock.
+func hostNetNS() os.FileInfo {
+	info, err := os.Stat(filepath.Join(procPath, "1", "net/dev"))
+	if err != nil {
+		return nil
+	}
+	return info
+}
+
+// readNetIO reads network I/O for a container from /proc/<pid>/net/dev: the
+// interfaces of the network namespace its first process is in.
+//
+// A container started on the host's network (--network host) is in the host's
+// namespace, where the counters are those of the host's own interfaces and of
+// every bridge and veth of the other containers. None of that can be told
+// apart as this container's, so it reports no network I/O, as `docker stats`
+// does. The check is on the file that was read; the network mode inspect
+// reports (see collectContainerMetrics) also covers a runtime whose "host" is
+// not PID 1's namespace, such as rootless Docker.
 func (cc *containerCollector) readNetIO(pid int, id string, elapsed float64) (rxBPS, txBPS float64) {
-	data, err := readBoundedFile(filepath.Join(procPath, strconv.Itoa(pid), "net/dev"))
+	data, info, err := readBoundedFileInfo(filepath.Join(procPath, strconv.Itoa(pid), "net/dev"))
 	if err != nil {
 		delete(cc.prevNet, id) // no baseline across a failed read
+		return
+	}
+	if cc.hostNS != nil && os.SameFile(cc.hostNS, info) {
+		cc.debugf("[containers] id=%s is in the host's network namespace: no network I/O of its own", id)
+		delete(cc.prevNet, id)
 		return
 	}
 
@@ -1014,19 +1059,27 @@ const maxContainerFileBytes = 1 << 20
 // reads them as root: none may make Kula hang, follow a link out of cgroupfs
 // or /proc, or read without end.
 func readBoundedFile(path string) ([]byte, error) {
+	data, _, err := readBoundedFileInfo(path)
+	return data, err
+}
+
+// readBoundedFileInfo is readBoundedFile, also returning the description of
+// the file that was opened and read.
+func readBoundedFileInfo(path string) ([]byte, os.FileInfo, error) {
 	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	defer func() { _ = f.Close() }()
 	info, err := f.Stat()
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if !info.Mode().IsRegular() {
-		return nil, fmt.Errorf("%s is not a regular file", path)
+		return nil, nil, fmt.Errorf("%s is not a regular file", path)
 	}
-	return io.ReadAll(io.LimitReader(f, maxContainerFileBytes))
+	data, err := io.ReadAll(io.LimitReader(f, maxContainerFileBytes))
+	return data, info, err
 }
 
 func minInt(a, b int) int {

@@ -36,7 +36,7 @@ Lifecycle:
 | [`gpu_nvidia.go`](../../internal/collector/gpu_nvidia.go) | `nvidia.log` (CSV, atomic read; only a regular file, not a link or FIFO, up to 1 MiB) | NVIDIA temp/load/power/VRAM |
 | [`gpu_sysfs.go`](../../internal/collector/gpu_sysfs.go) | sysfs | AMD/Intel temp/power/VRAM/load |
 | [`psu.go`](../../internal/collector/psu.go) | `/sys/class/power_supply` ([`cadence.go`](../../internal/collector/cadence.go)) | battery/PSU status every `power_supply_interval` |
-| [`containers.go`](../../internal/collector/containers.go) | Docker/Podman socket + cgroups v2 | per-container CPU/mem/net/disk; a container is inspected for its PID once, kept while `/proc/<pid>/cgroup` still names it, and its state dropped when it leaves the list; the list is stream-decoded up to 64 MiB (about 25,000 containers), and a failure to read it is logged when it changes. See [Containers](#containers) |
+| [`containers.go`](../../internal/collector/containers.go) | Docker/Podman socket + cgroups v2 | per-container CPU/mem/net/disk; a container is inspected for its PID and network mode once, kept while `/proc/<pid>/cgroup` still names it, and its state dropped when it leaves the list; a container on the host's network reports no network I/O; the list is stream-decoded up to 64 MiB (about 25,000 containers), and a failure to read it is logged when it changes. See [Containers](#containers) |
 | [`nginx.go`](../../internal/collector/nginx.go) | stub_status | connections, accepts/handled/requests rates |
 | [`apache2.go`](../../internal/collector/apache2.go) | mod_status | workers, scoreboard, rates |
 | [`postgres.go`](../../internal/collector/postgres.go) | `lib/pq`, `pg_stat_*` | connections, txns, tuples, I/O, locks, size, replication; table health and size once a minute |
@@ -189,6 +189,16 @@ collector reads, and the TUI often runs it as root. So:
   the set stays stable, and the cut is logged when it changes.
 - **Files are read bounded** (`readBoundedFile`): at most 1 MiB, without following a final
   symbolic link or waiting on a FIFO, and only from a regular file.
+- **Network counters are read only from a namespace of the container's own.**
+  `/proc/<pid>/net/dev` lists the interfaces of whatever network namespace the process is in,
+  and for a container on the host's network that is the host's: its interfaces plus every
+  bridge and veth of the other containers, which charted a busy network for an idle container.
+  Such a container reports no network I/O, as `docker stats` does. It is recognized two ways:
+  the file read is the one PID 1 has (`hostNetNS`: procfs keeps one `net/dev` per namespace, so
+  `os.SameFile` compares namespaces without the ptrace access `/proc/<pid>/ns/net` takes, which
+  Kula has neither without root nor under Landlock), or inspect reports the network mode `host`,
+  which also covers a runtime whose host is not PID 1's namespace (rootless Docker).
+  `TestNetDevFileIdentifiesTheNetworkNamespace` checks the first against the running kernel.
 
 ## Auto-discovery overrides
 

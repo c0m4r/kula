@@ -22,6 +22,10 @@ Types of changes: Added, Changed, Deprecated, Removed, Fixed, Security
 - web: load the AI panel only when the assistant may be used
 - chartjs: update Chart.js to 4.6.1
 
+### Fixed
+
+- Containers on the host network (`network_mode: host`) no longer show the host's traffic as their own
+
 ## [0.22.0] - 2026-11-14
 
 ### Upgrade notes

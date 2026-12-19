@@ -99,12 +99,12 @@ applications:
   cgroups v2 for metrics; the cgroup is resolved through the container PID. Gives you container
   **names**, and handles plain Docker/Podman scopes as well as Podman Quadlet units, rootless
   services and custom slices.
-- **`cgroups`** — fallback when no socket is reachable; metrics only, no name mapping. Scans
-  Docker, Podman and Podman Quadlet cgroup layouts. A cgroup counts as a container only when it
-  is named after a full container ID (64 hex digits) and owned by root or by the user Kula runs
-  as: systemd gives every logged-in user a cgroup subtree of their own, where they can create
-  any directory, so another user's rootless containers are not counted, and no user can make
-  up containers to fill your history.
+- **`cgroups`** — fallback when no socket is reachable; CPU, memory and disk metrics only, no
+  network traffic and no name mapping. Scans Docker, Podman and Podman Quadlet cgroup layouts.
+  A cgroup counts as a container only when it is named after a full container ID (64 hex
+  digits) and owned by root or by the user Kula runs as: systemd gives every logged-in user a
+  cgroup subtree of their own, where they can create any directory, so another user's rootless
+  containers are not counted, and no user can make up containers to fill your history.
 - **`none`** — neither a runtime socket nor a cgroups v2 tree was found; container monitoring
   stays disabled.
 
@@ -124,9 +124,9 @@ is shortened to its start, `…` and a short hash.
 > rootful Podman's, can start a privileged container that mounts the host's filesystem. Adding
 > the `kula` user to the `docker` group, or running Kula as root, to get container names
 > therefore makes Kula root-equivalent: anyone who takes over Kula takes over the host. The
-> packages do not do it for you. If you can do without names, leave Kula without the socket:
-> `cgroups` mode needs no privilege and gives the same per-container metrics. A rootless
-> Podman socket is worth only its own user's privileges.
+> packages do not do it for you. If you can do without names and network traffic, leave Kula
+> without the socket: `cgroups` mode needs no privilege and gives the same CPU, memory and disk
+> metrics. A rootless Podman socket is worth only its own user's privileges.
 
 **Metrics:** per-container CPU%, memory used/limit/%, network RX/TX bytes/s, disk read/write
 bytes/s. Each metric type gets its own multi-series chart (CPU, memory, network RX, network TX,
@@ -134,6 +134,13 @@ disk read, disk write) with one series per container, plus an **Applications** f
 section header that shows or hides individual containers (the selection is remembered per
 browser). The memory chart plots usage only; the used/limit summary is shown in the card
 subtitle.
+
+Network traffic is that of the container's own network namespace, and needs `socket` mode.
+A container on the host's network (`--network host`, `network_mode: host`) has no interfaces
+of its own: its traffic leaves through the host's, mixed with everything else, so its network
+series stay at zero, as `docker stats` shows `0B / 0B` for it. The host's interfaces are in
+the Network section. Containers that share one namespace (`--network container:<name>`, a
+Podman pod) each show that namespace's whole traffic.
 
 ---
 

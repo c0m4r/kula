@@ -2,10 +2,12 @@ package collector
 
 import (
 	"fmt"
+	"io"
 	"log"
 	"net"
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -561,8 +563,8 @@ func TestContainerPIDsAreInspectedOncePerProcess(t *testing.T) {
 	pid.Store(5151)
 	cc.collect()
 	cc.collect()
-	if n := inspects.Load(); n != 2 || cc.pids[id] != 5151 {
-		t.Fatalf("after a restart: %d inspects, cached PID %d; want 2 and 5151", n, cc.pids[id])
+	if n := inspects.Load(); n != 2 || cc.pids[id].pid != 5151 {
+		t.Fatalf("after a restart: %d inspects, cached PID %d; want 2 and 5151", n, cc.pids[id].pid)
 	}
 
 	listed.Store(false)
@@ -806,5 +808,176 @@ func TestReadBoundedFile(t *testing.T) {
 	}
 	if data, err := readBoundedFile(big); err != nil || len(data) != maxContainerFileBytes {
 		t.Errorf("large file: read %d bytes, %v; want %d", len(data), err, maxContainerFileBytes)
+	}
+}
+
+// TestContainerOnTheHostNetworkReportsNoTraffic: a container started with
+// --network host is in the host's network namespace, whose counters are those
+// of the host's own interfaces and of every other container's bridge and
+// veth. Read as the container's they charted a busy network for a container
+// that sent nothing. It reports none, whether the kernel shows the shared
+// namespace (the net/dev file of PID 1) or only the runtime says "host", as
+// rootless Docker does of a namespace that is not PID 1's.
+func TestContainerOnTheHostNetworkReportsNoTraffic(t *testing.T) {
+	origRoot, origProc := cgroupRoot, procPath
+	cgroupRoot, procPath = t.TempDir(), t.TempDir()
+	defer func() { cgroupRoot, procPath = origRoot, origProc }()
+
+	netDev := func(pid int) string {
+		return filepath.Join(procPath, strconv.Itoa(pid), "net", "dev")
+	}
+	// Rewrites the file in place, as the kernel's counters change: a file
+	// linked to it reads the same.
+	setCounters := func(pid int, rx, tx int) {
+		t.Helper()
+		if err := os.MkdirAll(filepath.Dir(netDev(pid)), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		content := "Inter-|   Receive                |  Transmit\n" +
+			" face |bytes packets errs drop fifo frame compressed multicast|bytes packets errs drop fifo colls carrier compressed\n" +
+			"    lo: 900 9 0 0 0 0 0 0 900 9 0 0 0 0 0 0\n" +
+			fmt.Sprintf("  eth0: %d 1 0 0 0 0 0 0 %d 1 0 0 0 0 0 0\n", rx, tx)
+		if err := os.WriteFile(netDev(pid), []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	type container struct {
+		id, name, networkMode string
+		pid                   int
+	}
+	own := container{strings.Repeat("a1", 32), "own", "bridge", 100}
+	// In PID 1's namespace without the runtime saying "host": a member of a
+	// Podman pod on the host's network joins its infra container's.
+	shared := container{strings.Repeat("b2", 32), "shared", "container:" + strings.Repeat("d4", 32), 200}
+	declared := container{strings.Repeat("c3", 32), "declared", "host", 300}
+	containers := []container{own, shared, declared}
+
+	setCounters(1, 1_000_000, 2_000_000)
+	setCounters(own.pid, 1000, 2000)
+	setCounters(declared.pid, 5_000_000, 6_000_000)
+	if err := os.MkdirAll(filepath.Dir(netDev(shared.pid)), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Link(netDev(1), netDev(shared.pid)); err != nil {
+		t.Fatal(err)
+	}
+
+	mux := http.NewServeMux()
+	var list []string
+	for _, c := range containers {
+		scope := filepath.Join("system.slice", "docker-"+c.id+".scope")
+		if err := os.MkdirAll(filepath.Join(cgroupRoot, scope), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		cgroup := filepath.Join(procPath, strconv.Itoa(c.pid), "cgroup")
+		if err := os.WriteFile(cgroup, []byte("0::/"+scope+"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		list = append(list, fmt.Sprintf(`{"Id":%q,"Names":["/%s"],"State":"running"}`, c.id, c.name))
+		mux.HandleFunc("/containers/"+c.id+"/json", func(w http.ResponseWriter, r *http.Request) {
+			_, _ = fmt.Fprintf(w, `{"State":{"Pid":%d},"HostConfig":{"NetworkMode":%q}}`, c.pid, c.networkMode)
+		})
+	}
+	mux.HandleFunc("/containers/json", func(w http.ResponseWriter, r *http.Request) {
+		_, _ = fmt.Fprintf(w, "[%s]", strings.Join(list, ","))
+	})
+	sockPath := filepath.Join(t.TempDir(), "docker.sock")
+	listener, err := net.Listen("unix", sockPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	server := http.Server{Handler: mux}
+	go func() { _ = server.Serve(listener) }()
+	defer func() { _ = server.Close() }()
+
+	cc := newContainerCollector(ContainersCollectorConfig{Enabled: true, SocketPath: sockPath})
+	cc.socket = sockPath
+	cc.mode = containerModeSocket
+
+	cc.collect()
+	setCounters(1, 1_500_000, 2_500_000)
+	setCounters(own.pid, 3000, 5000)
+	setCounters(declared.pid, 5_500_000, 6_500_000)
+	cc.collect()
+
+	got := make(map[string]ContainerStats)
+	for _, s := range cc.Latest() {
+		got[s.Name] = s
+	}
+	if len(got) != len(containers) {
+		t.Fatalf("collected %+v, want %d containers", cc.Latest(), len(containers))
+	}
+	if s := got[own.name]; s.NetRxBPS <= 0 || s.NetTxBPS <= 0 {
+		t.Errorf("a container in a network namespace of its own: rx %v tx %v, want both above 0", s.NetRxBPS, s.NetTxBPS)
+	}
+	for _, c := range []container{shared, declared} {
+		if s := got[c.name]; s.NetRxBPS != 0 || s.NetTxBPS != 0 {
+			t.Errorf("container %q on the host's network: rx %v tx %v, want none", c.name, s.NetRxBPS, s.NetTxBPS)
+		}
+		if _, ok := cc.prevNet[c.id]; ok {
+			t.Errorf("container %q on the host's network kept a network baseline", c.name)
+		}
+	}
+}
+
+// TestNetDevFileIdentifiesTheNetworkNamespace checks against the running
+// kernel what hostNetNS relies on: every process in a network namespace
+// opens the same /proc/<pid>/net/dev, and a process in another namespace
+// opens another file.
+func TestNetDevFileIdentifiesTheNetworkNamespace(t *testing.T) {
+	if os.Getenv("KULA_NETNS_HELPER") == "1" {
+		_, _ = io.Copy(io.Discard, os.Stdin) // stay until the test is done
+		return
+	}
+
+	// start runs this test binary as a process that waits, in this network
+	// namespace or in a new one, and returns its net/dev file.
+	start := func(newNamespace bool) (os.FileInfo, error) {
+		cmd := exec.Command(os.Args[0], "-test.run=^TestNetDevFileIdentifiesTheNetworkNamespace$")
+		cmd.Env = append(os.Environ(), "KULA_NETNS_HELPER=1")
+		if newNamespace {
+			cmd.SysProcAttr = &syscall.SysProcAttr{Cloneflags: syscall.CLONE_NEWNET}
+			if os.Getuid() != 0 {
+				// Only root may make a network namespace, and a process is
+				// root in a user namespace of its own.
+				cmd.SysProcAttr.Cloneflags |= syscall.CLONE_NEWUSER
+				cmd.SysProcAttr.UidMappings = []syscall.SysProcIDMap{{ContainerID: 0, HostID: os.Getuid(), Size: 1}}
+				cmd.SysProcAttr.GidMappings = []syscall.SysProcIDMap{{ContainerID: 0, HostID: os.Getgid(), Size: 1}}
+			}
+		}
+		stdin, err := cmd.StdinPipe()
+		if err != nil {
+			return nil, err
+		}
+		if err := cmd.Start(); err != nil {
+			return nil, err
+		}
+		t.Cleanup(func() {
+			_ = cmd.Process.Kill()
+			_ = cmd.Wait()
+			_ = stdin.Close()
+		})
+		_, info, err := readBoundedFileInfo(filepath.Join("/proc", strconv.Itoa(cmd.Process.Pid), "net/dev"))
+		return info, err
+	}
+
+	self, err := os.Stat("/proc/self/net/dev")
+	if err != nil {
+		t.Skipf("no /proc/self/net/dev: %v", err)
+	}
+	same, err := start(false)
+	if err != nil {
+		t.Fatalf("a process in this network namespace: %v", err)
+	}
+	if !os.SameFile(self, same) {
+		t.Error("a process in this network namespace opens another net/dev file")
+	}
+	other, err := start(true)
+	if err != nil {
+		t.Skipf("cannot start a process in a new network namespace: %v", err)
+	}
+	if os.SameFile(self, other) {
+		t.Error("a process in another network namespace opens the same net/dev file")
 	}
 }
