@@ -3,6 +3,7 @@ package web
 import (
 	"bytes"
 	"crypto/ecdsa"
+	"crypto/ed25519"
 	"crypto/elliptic"
 	"crypto/rsa"
 	"crypto/tls"
@@ -107,18 +108,27 @@ func loadCertificate(certPath, keyPath string) (*tls.Certificate, error) {
 	if err != nil {
 		return nil, fmt.Errorf("web.tls.cert %s with web.tls.key %s: %w", certPath, keyPath, err)
 	}
-	chain := []*x509.Certificate{cert.Leaf}
-	for _, der := range cert.Certificate[1:] {
-		c, err := x509.ParseCertificate(der)
-		if err != nil {
-			return nil, fmt.Errorf("web.tls.cert %s: a certificate after the first: %w", certPath, err)
-		}
-		chain = append(chain, c)
+	chain, err := chainOf(&cert)
+	if err != nil {
+		return nil, fmt.Errorf("web.tls.cert %s: a certificate after the first: %w", certPath, err)
 	}
 	if weak := weakChain(chain); weak != "" {
 		return nil, fmt.Errorf("web.tls.cert %s: %s", certPath, weak)
 	}
 	return &cert, nil
+}
+
+// chainOf parses the certificates of a pair, the server's first.
+func chainOf(cert *tls.Certificate) ([]*x509.Certificate, error) {
+	chain := []*x509.Certificate{cert.Leaf}
+	for _, der := range cert.Certificate[1:] {
+		c, err := x509.ParseCertificate(der)
+		if err != nil {
+			return nil, err
+		}
+		chain = append(chain, c)
+	}
+	return chain, nil
 }
 
 // weakChain says why chain is too weak to present, or returns "". The first
@@ -152,6 +162,66 @@ func weakChain(chain []*x509.Certificate) string {
 	return ""
 }
 
+// browserRefusal names what in chain a browser does not accept, or returns "".
+// None of it is weak, and tools connect, so Kula presents the chain. It says
+// so in the log, because the browser does not: Chrome and the browsers built
+// on it sign a handshake with an RSA, P-256 or P-384 key only, and end one
+// with a P-521 or Ed25519 key as ERR_SSL_VERSION_OR_CIPHER_MISMATCH, as if
+// the protocol were at fault. Firefox takes a P-521 key and not an Ed25519
+// one, and neither verifies a certificate that is signed with Ed25519. A
+// P-521 key that signs from further up the chain is accepted by both.
+//
+// The post-quantum ML-DSA (a Kula built with Go 1.27 or later loads such a
+// key) is the other way round: Chrome accepts the key and the signature, from
+// a CA it was told to trust, and Firefox neither. So was it with Chromium 159
+// and Firefox 162; a later release that accepts more makes a line here wrong,
+// not dangerous.
+//
+// As in weakChain, a self-signed root sent along is not judged. kula-scan's
+// TLS-003 warns of the same chains (browserRefusals in checks_tls.go); change
+// them together.
+func browserRefusal(chain []*x509.Certificate) string {
+	for i, cert := range chain {
+		if i > 0 && bytes.Equal(cert.RawIssuer, cert.RawSubject) {
+			continue
+		}
+		which := "the certificate"
+		if i > 0 {
+			which = fmt.Sprintf("the intermediate %q", cert.Subject.CommonName)
+		}
+		if i == 0 {
+			// The key that signs the handshake.
+			switch key := cert.PublicKey.(type) {
+			case *ecdsa.PublicKey:
+				if key.Curve == elliptic.P521() {
+					return which + " has an ECDSA P-521 key, which Chrome and the browsers built on it do not accept (ERR_SSL_VERSION_OR_CIPHER_MISMATCH); " + toolsConnect
+				}
+			case ed25519.PublicKey:
+				return which + " has an Ed25519 key, which Chrome (ERR_SSL_VERSION_OR_CIPHER_MISMATCH) and Firefox do not accept; " + toolsConnect
+			}
+			if name := mldsaKey(cert); name != "" {
+				return which + " has an " + name + " key, a post-quantum one, which Firefox does not accept yet; " + mldsaClients
+			}
+		}
+		if cert.SignatureAlgorithm == x509.PureEd25519 {
+			return which + " is signed with Ed25519, which Chrome (ERR_CERT_INVALID) and Firefox do not verify; " + toolsConnect
+		}
+		if name := mldsaSignature(cert); name != "" {
+			return which + " is signed with " + name + ", a post-quantum signature, which Firefox does not verify yet; " + mldsaClients
+		}
+	}
+	return ""
+}
+
+// Who does connect, for the chains browserRefusal names.
+const (
+	toolsConnect = "tools such as curl and Prometheus connect all the same"
+	mldsaClients = "Chrome does, and so does a tool whose TLS library knows ML-DSA"
+)
+
+// browserAdvice ends the warning about a chain browserRefusal names.
+const browserAdvice = "Every browser accepts an RSA, P-256 or P-384 key in a chain signed with RSA or ECDSA."
+
 // describeCertificate names a certificate for the log: what it is for, its
 // key, who issued it and when it expires.
 func describeCertificate(leaf *x509.Certificate) string {
@@ -169,7 +239,9 @@ func describeCertificate(leaf *x509.Certificate) string {
 	case *ecdsa.PublicKey:
 		key = "ECDSA " + k.Curve.Params().Name
 	default:
-		key = leaf.PublicKeyAlgorithm.String()
+		if key = mldsaKey(leaf); key == "" {
+			key = leaf.PublicKeyAlgorithm.String()
+		}
 	}
 	issuer := fmt.Sprintf("issued by %q", leaf.Issuer.CommonName)
 	if bytes.Equal(leaf.RawIssuer, leaf.RawSubject) {
@@ -279,6 +351,13 @@ func (c *certStore) leaf() *x509.Certificate {
 	return c.cert.Load().Leaf
 }
 
+// chain returns the certificates now presented, the server's first.
+func (c *certStore) chain() []*x509.Certificate {
+	// They parsed when the pair was loaded.
+	chain, _ := chainOf(c.cert.Load())
+	return chain
+}
+
 // refresh loads the pair again when its files changed since the last load,
 // or when that load failed. A handshake that arrives during another's look
 // does not wait for it: it presents the certificate in use.
@@ -333,6 +412,9 @@ func (c *certStore) refresh(now time.Time) {
 	}
 	if warning := validityWarning(cert.Leaf, now); warning != "" {
 		log.Printf("Warning: the reloaded TLS certificate is not valid now: %s. Clients will refuse it.", warning)
+	}
+	if refusal := browserRefusal(c.chain()); refusal != "" {
+		log.Printf("Warning: not every browser opens the dashboard with the reloaded TLS certificate: %s. %s", refusal, browserAdvice)
 	}
 }
 

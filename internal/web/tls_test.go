@@ -6,6 +6,7 @@ import (
 	"context"
 	"crypto"
 	"crypto/ecdsa"
+	"crypto/ed25519"
 	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/rsa"
@@ -1082,6 +1083,111 @@ func TestWeakChain(t *testing.T) {
 		if (tc.want == "") != (got == "") || !strings.Contains(got, tc.want) {
 			t.Errorf("%s: weakChain = %q, want %q", tc.name, got, tc.want)
 		}
+	}
+}
+
+// TestBrowserRefusal: the chains a browser does not accept, as Chromium 159
+// and Firefox 162 were seen to treat them: a P-521 or Ed25519 key on the
+// server's certificate, and an Ed25519 signature anywhere below the root. A
+// P-521 key further up the chain is accepted by both.
+func TestBrowserRefusal(t *testing.T) {
+	p256 := &ecdsa.PublicKey{Curve: elliptic.P256()}
+	p521 := &ecdsa.PublicKey{Curve: elliptic.P521()}
+	edKey := ed25519.PublicKey(make([]byte, ed25519.PublicKeySize))
+	cert := func(cn, issuer string, key any, alg x509.SignatureAlgorithm) *x509.Certificate {
+		return &x509.Certificate{
+			Subject: pkix.Name{CommonName: cn}, RawSubject: []byte(cn), RawIssuer: []byte(issuer),
+			PublicKey: key, SignatureAlgorithm: alg,
+		}
+	}
+	for _, tc := range []struct {
+		name  string
+		chain []*x509.Certificate
+		want  string
+	}{
+		{"ECDSA P-256", []*x509.Certificate{cert("leaf", "ca", p256, x509.ECDSAWithSHA256)}, ""},
+		{"ECDSA P-384", []*x509.Certificate{cert("leaf", "ca", &ecdsa.PublicKey{Curve: elliptic.P384()}, x509.ECDSAWithSHA384)}, ""},
+		{"RSA", []*x509.Certificate{cert("leaf", "ca", &rsa.PublicKey{N: new(big.Int).Lsh(big.NewInt(1), 2047), E: 65537}, x509.SHA256WithRSA)}, ""},
+		{"ECDSA P-521", []*x509.Certificate{cert("leaf", "ca", p521, x509.ECDSAWithSHA256)}, "the certificate has an ECDSA P-521 key, which Chrome"},
+		{"Ed25519, self-signed", []*x509.Certificate{cert("leaf", "leaf", edKey, x509.PureEd25519)}, "the certificate has an Ed25519 key, which Chrome"},
+		{"signed with Ed25519", []*x509.Certificate{cert("leaf", "ca", p256, x509.PureEd25519)}, "the certificate is signed with Ed25519"},
+		{"signed by a P-521 key", []*x509.Certificate{
+			cert("leaf", "mid", p256, x509.ECDSAWithSHA512), cert("mid", "root", p521, x509.ECDSAWithSHA512),
+		}, ""},
+		{"an intermediate signed with Ed25519", []*x509.Certificate{
+			cert("leaf", "mid", p256, x509.ECDSAWithSHA256), cert("mid", "root", p256, x509.PureEd25519),
+		}, `the intermediate "mid" is signed with Ed25519`},
+		{"a root sent along", []*x509.Certificate{
+			cert("leaf", "root", p256, x509.ECDSAWithSHA256), cert("root", "root", edKey, x509.PureEd25519),
+		}, ""},
+	} {
+		got := browserRefusal(tc.chain)
+		if (tc.want == "") != (got == "") || !strings.Contains(got, tc.want) {
+			t.Errorf("%s: browserRefusal = %q, want %q", tc.name, got, tc.want)
+		}
+	}
+}
+
+// TestCertificateBrowsersRefuseIsServedWithAWarning: a P-521 or Ed25519 key
+// is not weak and tools connect to it, so Kula serves it, and the log says
+// which browsers do not: at startup, and when such a certificate is loaded
+// while Kula runs.
+func TestCertificateBrowsersRefuseIsServedWithAWarning(t *testing.T) {
+	old := certCheckInterval
+	certCheckInterval = 0
+	t.Cleanup(func() { certCheckInterval = old })
+	logs := captureLog(t)
+
+	ca := newTestCA(t)
+	p521, err := ecdsa.GenerateKey(elliptic.P521(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	certPEM, keyPEM := ca.issue(t, "p521.test", p521, time.Now().Add(-time.Hour), time.Now().Add(time.Hour))
+	certPath, keyPath := writePair(t, certPEM, keyPEM)
+	ts := startTLSServer(t, func(cfg *config.WebConfig) { cfg.TLS.Cert, cfg.TLS.Key = certPath, keyPath })
+
+	presented := func() string {
+		t.Helper()
+		st, err := ts.handshake(&tls.Config{RootCAs: ca.pool, ServerName: "localhost"})
+		if err != nil {
+			t.Fatalf("handshake: %v", err)
+		}
+		return st.PeerCertificates[0].Subject.CommonName
+	}
+	if got := presented(); got != "p521.test" {
+		t.Fatalf("presented %q, want p521.test", got)
+	}
+	const atStart = "Warning: not every browser opens the dashboard with the TLS certificate: the certificate has an ECDSA P-521 key"
+	if !strings.Contains(logs.String(), atStart) {
+		t.Errorf("a P-521 key was served without the warning:\n%s", logs.String())
+	}
+
+	_, edKey, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	certPEM, keyPEM = ca.issue(t, "ed25519.test", edKey, time.Now().Add(-time.Hour), time.Now().Add(time.Hour))
+	renameInto(t, certPath, certPEM)
+	renameInto(t, keyPath, keyPEM)
+	if got := presented(); got != "ed25519.test" {
+		t.Fatalf("presented %q after the files were replaced, want ed25519.test", got)
+	}
+	const atReload = "Warning: not every browser opens the dashboard with the reloaded TLS certificate: the certificate has an Ed25519 key"
+	if !strings.Contains(logs.String(), atReload) {
+		t.Errorf("an Ed25519 key was loaded without the warning:\n%s", logs.String())
+	}
+
+	// A key every browser accepts is loaded without one.
+	before := strings.Count(logs.String(), "not every browser")
+	certPEM, keyPEM = ca.valid(t, "p256.test")
+	renameInto(t, certPath, certPEM)
+	renameInto(t, keyPath, keyPEM)
+	if got := presented(); got != "p256.test" {
+		t.Fatalf("presented %q after the files were replaced, want p256.test", got)
+	}
+	if n := strings.Count(logs.String(), "not every browser"); n != before {
+		t.Errorf("a P-256 key was loaded with the warning:\n%s", logs.String())
 	}
 }
 

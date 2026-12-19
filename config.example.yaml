@@ -137,6 +137,9 @@ web:
     # key, as absolute paths. A renewed pair is presented without a restart.
     # Keep them in a directory of their own: the sandbox opens all of it for
     # reading. Weak pairs are refused, such as RSA under 2048 bits or SHA-1.
+    # Browsers want an RSA, P-256 or P-384 key (P-384 is the recommended one):
+    # Chrome does not accept P-521 or Ed25519, which Kula serves with a warning
+    # in the log.
     # Without both, Kula makes a self-signed certificate in
     # <storage.directory>/tls, for kula.local and localhost, and logs its
     # fingerprint: accept it in a browser only when that matches.
