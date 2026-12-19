@@ -1,8 +1,8 @@
 # The builder runs on the build machine's platform and cross-compiles for the
 # target with GOARCH below: the Go image need not exist for every platform the
-# push scripts build (this pin has no linux/riscv64), and nothing in this stage
-# runs under emulation.
-FROM --platform=$BUILDPLATFORM golang:1.26.11-trixie@sha256:fa340cb59ebeb1d53ac1cccfc334201d938fe5f3458003cccb767096d8e032b8 AS builder
+# push scripts build (the 1.26.11 pin had no linux/riscv64), and nothing in
+# this stage runs under emulation.
+FROM --platform=$BUILDPLATFORM golang:1.26.12-trixie@sha256:b2c8c53becd3d01a624909c470eb30447fd04bbdd6785b24dfc6ec9842f73045 AS builder
 
 WORKDIR /app
 

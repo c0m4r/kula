@@ -119,11 +119,11 @@ service running. A first install enables and starts the service.
 
 The image is a two-stage build ([`addons/docker/Dockerfile`](../../addons/docker/Dockerfile)):
 
-- **Builder:** pinned `golang:1.26.11-trixie` (by digest), `CGO_ENABLED=0`,
+- **Builder:** pinned `golang:1.26.12-trixie` (by digest), `CGO_ENABLED=0`,
   `-trimpath -ldflags="-s -w" -buildvcs=false`, building only `./cmd/kula/`. It runs on the
   build machine's platform (`--platform=$BUILDPLATFORM`) and cross-compiles with
-  `GOARCH=$TARGETARCH`, so the Go image does not need a variant for every target (the pinned
-  one has no `linux/riscv64`) and no Go runs under emulation. The runtime stage still runs
+  `GOARCH=$TARGETARCH`, so the Go image does not need a variant for every target (the
+  1.26.11 pin had no `linux/riscv64`) and no Go runs under emulation. The runtime stage still runs
   `RUN` steps for the target, so a multi-arch push needs QEMU binfmt handlers on the builder
   host.
 - **Runtime:** pinned `alpine:3.24.4` (by digest) with an unprivileged `kula:kula` user. Its uid

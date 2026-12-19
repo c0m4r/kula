@@ -1,7 +1,7 @@
 # kula-scan for ./showcase.sh test, built from this checkout as
 # kula-scan:showcase. An image of its own: the scanner never enters Kula's.
 # Build context: the repository root, as for ../../Dockerfile.
-FROM --platform=$BUILDPLATFORM golang:1.26.11-trixie@sha256:fa340cb59ebeb1d53ac1cccfc334201d938fe5f3458003cccb767096d8e032b8 AS builder
+FROM --platform=$BUILDPLATFORM golang:1.26.12-trixie@sha256:b2c8c53becd3d01a624909c470eb30447fd04bbdd6785b24dfc6ec9842f73045 AS builder
 
 WORKDIR /src
 
