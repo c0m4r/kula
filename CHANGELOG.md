@@ -8,30 +8,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 Types of changes: Added, Changed, Deprecated, Removed, Fixed, Security
 (a release that needs action when upgrading opens with Upgrade notes)
 
-## [0.22.1] - Unreleased
+## [Unreleased]
 
 ### Added
 
-- Native HTTPS with `web.tls`: TLS 1.3 only, post-quantum key exchange, HTTP/2, certificate renewal without a restart (turning it on signs everyone in again once)
+- Native HTTPS with `web.tls`: TLS 1.3 only, post-quantum key exchange and HTTP/2
 - Self-signed certificate for `kula.local` and `localhost` when `web.tls` names no `cert` and `key`
 - Plain HTTP on the HTTPS port is redirected to `https://` (`web.tls.redirect_http`); HSTS is opt-in with `web.tls.hsts`
-- Docs: making your own self-signed certificate, and a CSR for one from a CA
-- kula-scan: `TLS-005` to `TLS-008`, `CSRF-005`, `WS-003`, `DOS-SILENT`, `DOS-PLAINSLOW`, `DOS-PLAINBOMB` and `-expect tls13,pq` judge the HTTPS listener
 
 ### Changed
 
 - ai: rework the assistant panel
 - web: load the AI panel only when the assistant may be used
 - chartjs: update Chart.js to 4.6.1
-- kula-scan: `TLS-001` passes only on a refused version, `TLS-003` fails ECDSA keys on unusual curves, and an `http://` URL of an HTTPS port says to scan `https://`
-
-### Fixed
-
-- kula-scan: a status under 100, or only `1xx` responses, count as no answer
-
-### Security
-
-- Over HTTPS, an `http://` page of the same host is refused as another origin
 
 ## [0.22.0] - 2026-11-14
 
