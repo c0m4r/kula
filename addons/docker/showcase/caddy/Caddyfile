@@ -8,7 +8,11 @@
 
 https://localhost:27971, https://127.0.0.1:27971 {
 	bind 127.0.0.1
-	tls internal
+	# TLS 1.3 only, as Kula's own listener is: Caddy accepts 1.2 by default,
+	# and kula-scan's TLS-005 warns of it.
+	tls internal {
+		protocols tls1.3
+	}
 
 	redir / /kula/
 
