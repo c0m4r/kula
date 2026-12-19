@@ -55,6 +55,14 @@ web:
 
 You'll now get a login screen before the dashboard loads.
 
+> **Serve it over HTTPS.** Over plain HTTP the password, and after it the session token, cross
+> the network in clear text. Unless you reach Kula only on `localhost`, serve it over HTTPS:
+> by Kula itself with [`web.tls`](13-reverse-proxy.md#native-https), or behind a
+> [reverse proxy](13-reverse-proxy.md#tls-termination-at-a-proxy). With Kula's
+> [self-signed certificate](13-reverse-proxy.md#self-signed-certificate), compare its
+> fingerprint before you accept it: one accepted unchecked may belong to a machine in the
+> middle, which then reads the password.
+
 > **Upgrading from 0.21.x or earlier?** Before 0.22.0, `/api/login` accepted any username and
 > password while auth was disabled and issued a real session that stayed valid once auth was
 > turned on. Current versions refuse login while auth is disabled, clear stored sessions on any
@@ -114,9 +122,11 @@ Generate each user's hash with `./kula hash-password`.
 ### Cookie flags
 
 Session cookies are `HttpOnly` and `SameSite=Strict`. The `Secure` flag is set automatically
-when the connection is TLS, or when `trust_proxy` is enabled and the proxy sends
-`X-Forwarded-Proto: https`. (With `allowed_origins` configured for cross-origin access,
-cookies switch to `SameSite=None; Secure`.)
+when Kula serves HTTPS itself ([`web.tls`](04-configuration.md#webtls)), or when `trust_proxy`
+is enabled and the proxy sends `X-Forwarded-Proto: https`. (With `allowed_origins` configured
+for cross-origin access, cookies switch to `SameSite=None; Secure`.) The restart that turns
+`web.tls` on drops the sessions signed in before, over plain HTTP, whose cookies lack `Secure`:
+everyone signs in once more ([details](13-reverse-proxy.md#native-https)).
 
 ## Bearer token API access
 
@@ -154,12 +164,19 @@ checked no password, so it does not count against either limit.
 > rightmost (most-trusted) IP in `X-Forwarded-For`, which the proxy must set. A misconfigured
 > `trust_proxy` can let a client spoof its IP to evade the login limiter —
 > [`kula-scan`](../../cmd/kula-scan/README.md)'s `BYPASS-XFF` check (with `-aggressive`) tests for
-> exactly this. See [Reverse Proxy & TLS](13-reverse-proxy.md).
+> exactly this. See [HTTPS & Reverse Proxy](13-reverse-proxy.md).
 
 ## CSRF protection
 
 When auth is on, state-changing requests require a CSRF synchronizer token (sent in the
 `X-CSRF-Token` header) and a matching `Origin`/`Referer`. The dashboard handles this
 automatically. See the developer [Security Model](../dev/08-security.md) for details.
+
+Over HTTPS ([`web.tls`](04-configuration.md#webtls), or `trust_proxy` with
+`X-Forwarded-Proto: https`), with `origin_validation` on (the default) and auth on or off, a
+matching `Origin` or `Referer` also says `https`: a page served from `http://` on the same host
+and port is another origin, one that anybody on the network path can serve. A state-changing
+request from it gets `403 {"error":"invalid origin"}`, and its upgrade of the live stream a
+`403`. Over plain HTTP the scheme is not compared.
 
 Next: [Application Monitoring](08-application-monitoring.md).

@@ -18,6 +18,8 @@ The endpoint is then available at:
 http://localhost:27960/metrics
 ```
 
+(`https://` when Kula serves HTTPS itself, see [Scraping over HTTPS](#scraping-over-https).)
+
 It works even with `web.ui: false` — you can run Kula purely as an exporter with no dashboard.
 
 ## Authentication (optional)
@@ -55,6 +57,54 @@ Without a token, `/metrics` answers only local `Host` names, whether or not web 
 a web page cannot read it by pointing its own domain at your server. A scrape target that is a
 regular DNS name, such as `kula.example.com:27960`, therefore gets `403` until the name is
 listed in `allowed_hosts`. With a bearer token set, `/metrics` answers any `Host`.
+
+## Scraping over HTTPS
+
+With [`web.tls`](04-configuration.md#webtls) on, `/metrics` is served over HTTPS like every other
+route, never in the clear. A plain `http://` scrape that sends a bearer token gets `400`, and
+Prometheus marks the target down. The `400` comes after the token has crossed the network in
+the clear, and Prometheus scrapes a down target again at every interval, sending it each time.
+A scrape without a token gets a `307` redirect to `https://`, which Prometheus follows
+(`follow_redirects` is on by default) when it trusts the certificate, but each scrape then
+still sends its first request in the clear. Set `scheme: https`, and replace a token that was
+ever sent to `http://`:
+
+```yaml
+scrape_configs:
+  - job_name: kula
+    scheme: https
+    authorization:
+      type: Bearer
+      credentials: "a-long-random-secret"
+    static_configs:
+      - targets: ["kula.example.com:27960"]
+```
+
+Prometheus is written in Go and speaks TLS 1.3, which is all Kula accepts. The bearer token
+then crosses the network encrypted. For a
+[self-signed certificate](13-reverse-proxy.md#self-signed-certificate), give Prometheus a copy
+of it to trust in the job's `tls_config`:
+
+```yaml
+scrape_configs:
+  - job_name: kula
+    scheme: https
+    authorization:
+      type: Bearer
+      credentials: "a-long-random-secret"
+    tls_config:
+      ca_file: /etc/prometheus/kula.pem
+      server_name: kula.local   # for the certificate Kula makes; leave out for one that names the target
+    static_configs:
+      - targets: ["192.0.2.10:27960"]
+```
+
+For the certificate Kula makes itself, that copy is `tls/cert.pem` from Kula's storage
+directory (`/var/lib/kula/tls/cert.pem` with the packages), never `key.pem` beside it. It names
+only `kula.local` and `localhost`, never the host, so Prometheus verifies it as `kula.local`
+(`server_name`) whatever address or name the target has. Copy the certificate again whenever
+Kula makes a new one, as it says in its log: 30 days before the 730 days of the last one are
+up, or when its files were deleted.
 
 ## Exposed metrics
 

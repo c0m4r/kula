@@ -151,7 +151,8 @@ The image expects host PID/network and read-only `/proc` at runtime — see the 
 [Installation → Docker](../user/02-installation.md#docker) section. The compose file runs it
 with `cap_drop: [ALL]`, `no-new-privileges` and a read-only root filesystem, and needs no tmpfs:
 Kula writes only to the data volume (tier files, their seek indexes, `sessions.json`, backups,
-the custom-metrics socket). With `pid: host`, uid 100 is shared with any host account of that
+the custom-metrics socket, and with `web.tls` but no certificate given, its self-signed one in
+`tls/`). With `pid: host`, uid 100 is shared with any host account of that
 uid.
 
 ## Snap specifics

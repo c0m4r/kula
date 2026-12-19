@@ -62,6 +62,9 @@ Monitoring NVIDIA GPUs might require additional setup — see [GPU troubleshooti
 - **[Prometheus exporter][prometheus]** — scrape Kula into an existing observability stack.
 - **[AI assistant][ai]** — optional chat about your metrics, powered by a local Ollama model.
 - **[Authentication][auth]** — optional Argon2id login, with multiple users.
+- **[Native HTTPS][https]** — optional, TLS 1.3 only with a post-quantum key exchange and
+  HTTP/2, with your certificate (a renewed one is picked up without a restart) or a self-signed
+  one Kula makes. A reverse proxy works too.
 - **[Backups][backups]** — scheduled snapshots of the storage tiers.
 - **Secure by default** — strict headers, CSRF protection, rate limits, DNS rebinding
   protection, and a [Landlock sandbox][sandbox] that confines file and network access. See the
@@ -275,6 +278,23 @@ See: [Prometheus metrics](https://github.com/c0m4r/kula/wiki/Prometheus-metrics)
 # Add the output to config.yaml under web.auth
 ```
 
+### HTTPS (Optional)
+
+```yaml
+web:
+  tls:
+    enabled: true
+    cert: /etc/kula/tls/fullchain.pem
+    key: /etc/kula/tls/privkey.pem
+```
+
+Kula then serves HTTPS only, TLS 1.3 with a hybrid post-quantum key exchange, redirects a
+browser's `http://` request on the same port to `https://`, and presents a renewed certificate
+without a restart. Without `cert` and `key`, it makes a self-signed certificate for
+`kula.local` and `localhost`, which names nothing of the host, and keeps it. HSTS is sent only
+with `hsts: true`. Let's Encrypt, self-signed, CA-issued and Docker setups:
+[HTTPS & reverse proxy][https].
+
 ## ⚙️ Configuration
 
 All settings live in `config.yaml`. [`config.example.yaml`](config.example.yaml) lists every
@@ -291,7 +311,7 @@ The [documentation][docs] has a user guide and a developer guide:
   [Troubleshooting][troubleshooting]
 - **Integrate:** [Application monitoring][apps] · [Custom metrics][custom] ·
   [Prometheus][prometheus] · [AI assistant][ai]
-- **Operate:** [Authentication][auth] · [Backups][backups] · [Reverse proxy & TLS][proxy] ·
+- **Operate:** [Authentication][auth] · [Backups][backups] · [HTTPS & reverse proxy][proxy] ·
   [Service management][service]
 - **Develop:** [Architecture][arch] · [Building][building] · [Testing][testing] ·
   [Adding a metric][metrics] · [Packaging][packaging] · [Contributing][contributing]
@@ -349,6 +369,7 @@ Kula is built for privacy-conscious infrastructure. It is a completely self-cont
 [prometheus]: https://github.com/c0m4r/kula/blob/main/docs/user/11-prometheus.md
 [backups]: https://github.com/c0m4r/kula/blob/main/docs/user/12-backups.md
 [proxy]: https://github.com/c0m4r/kula/blob/main/docs/user/13-reverse-proxy.md
+[https]: https://github.com/c0m4r/kula/blob/main/docs/user/13-reverse-proxy.md#native-https
 [cli]: https://github.com/c0m4r/kula/blob/main/docs/user/14-cli-reference.md
 [service]: https://github.com/c0m4r/kula/blob/main/docs/user/15-service-management.md
 [troubleshooting]: https://github.com/c0m4r/kula/blob/main/docs/user/16-troubleshooting.md

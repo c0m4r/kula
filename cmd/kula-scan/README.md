@@ -47,6 +47,13 @@ kula-scan -username admin https://mon.example.com
 # A CI gate: the posture this deployment must have, a SARIF artifact, the text report in the log
 kula-scan -expect auth,tls,hsts -username admin -format sarif -o kula-scan.sarif https://mon.example.com
 
+# A Kula that serves HTTPS itself (web.tls): TLS 1.3 only, with a post-quantum key exchange;
+# add hsts to -expect once web.tls.hsts is on
+kula-scan -expect auth,tls,tls13,pq -username admin https://mon.example.com:27960
+
+# One that presents the certificate it made itself: see "A self-signed Kula" below
+kula-scan -insecure -expect auth,tls13,pq -username admin https://10.0.0.5:27960
+
 # Disruptive probes and fault injection (staging, or accept the side effects below)
 kula-scan -aggressive -fuzz -username admin http://localhost:27960
 ```
@@ -69,7 +76,7 @@ the base path Kula is mounted under (`http://10.0.0.5:27960/kula`).
 | `-unix PATH` | Connect over this Unix socket (`web.unix_socket`); the URL still gives the `Host` header and base path. |
 | `-H 'Name: value'` | A header sent on every request, for a gateway in front of Kula. Repeatable; values are never printed. See [Reaching the target](#reaching-the-target). |
 | `-timeout D` | Per-request timeout (default `10s`). |
-| `-insecure` | Skip TLS certificate verification in the handshake; `TLS-004` then verifies the chain itself. |
+| `-insecure` | Skip TLS certificate verification in the handshake; `TLS-004` then verifies the chain itself. The scan no longer knows whom it speaks to: the password, the `-metrics-token` and every `-H` value go to whoever answers at the address. See [A self-signed Kula](#a-self-signed-kula) for a way without it. |
 
 **Credentials**
 
@@ -126,16 +133,18 @@ An unknown flag, category, finding ID, `-expect` key, `-format` or `-fail-on` va
 |--------|---------|
 | `PASS` | The safeguard is present and the target's answer shows it. |
 | `FAIL` | The safeguard is missing or bypassable. Only a FAIL at or above `-fail-on` (or one that contradicts `-expect`) changes the exit status. |
-| `WARN` | An operator choice or a weak posture: auth off, origin validation off, `/metrics` without a token, an HSTS max-age under 180 days. `-expect` turns the ones it names into FAILs. |
+| `WARN` | An operator choice or a weak posture: auth off, origin validation off, `/metrics` without a token, no HSTS or a max-age under 180 days, a proxy that still speaks TLS 1.2, agrees no post-quantum key exchange, redirects a plain request that carries credentials or a body, or allows over 1000 HTTP/2 requests at once. `-expect` turns the ones it names into FAILs. |
 | `SKIP` | Not applicable, with the reason: the feature is off, no UI or API at the address, no credentials, an aggressive or fuzz check without its flag, a limiter already spent, a store too young to show the history cap. |
 | `ERROR` | The probe could not judge: some of its requests failed or went unanswered, the credentials were refused, `/api/auth/status` could not be read, the answers say nothing of the safeguard. An ERROR is never a pass; it makes the run inconclusive (exit 3). |
 
 A check passes only when every request it sent was answered. One that found nothing wrong in
 the answers it got, while some requests got none, is an ERROR that names them; a FAIL or WARN
 found in the answers stands, and names them too. Over a raw socket, a close or reset without a
-response refuses the request, but a request the target neither answers nor closes within
-`-timeout` got no answer: the traversal probes (`TRAV-000`–`TRAV-002`), `HOST-001` and
-`FUZZ-SMUGGLE` are then an ERROR, not a pass.
+response refuses the request, and so does an answer that is not HTTP: a status line that does
+not parse, or whose code is under 100. Informational (1xx) answers are read past to the final
+one. A request the target neither answers nor closes within `-timeout`, or answers with
+informational ones alone, got no answer: the traversal probes (`TRAV-000`–`TRAV-002`),
+`HOST-001`, `FUZZ-SMUGGLE` and `TLS-007` are then an ERROR, not a pass.
 
 A FAIL or WARN carries a severity (`INFO` to `CRITICAL`), shown in brackets in the text report,
 and usually a `fix:` line. An ID that does not apply may be left out rather than skipped, for
@@ -177,15 +186,21 @@ becomes a FAIL that exits 1 whatever `-fail-on` is, and the text report marks it
 |-----|------------------|----------|
 | `auth` | have `web.auth` enabled | `AUTH-000` |
 | `tls` | be served over HTTPS with a certificate clients trust | `DISC-002`, `TLS-001`, `TLS-004` |
-| `hsts` | be served over HTTPS with `Strict-Transport-Security` | `HDR-008` |
-| `origin-validation` | refuse a state change without an `Origin` or from a foreign one, and a cross-origin WebSocket upgrade | `CSRF-001`, `CSRF-002`, `WS-002` |
+| `tls13` | speak TLS 1.3 only, as Kula's own listener (`web.tls`) does | `TLS-005` |
+| `pq` | agree a hybrid post-quantum key exchange with a client that offers one, as `web.tls` does | `TLS-006` |
+| `hsts` | be served over HTTPS with `Strict-Transport-Security` (Kula's own listener: `web.tls.hsts`) | `HDR-008` |
+| `origin-validation` | refuse a state change without an `Origin` or from a foreign one, and a cross-origin WebSocket upgrade; over HTTPS, the target's own host over `http://` is a foreign origin | `CSRF-001`, `CSRF-002`, `CSRF-005`, `WS-002`, `WS-003` |
 | `frame-protection` | forbid framing (`web.security.frame_protection`) | `HDR-002`, `HDR-007` |
 | `metrics-token` | require a bearer token on `/metrics` | `PROM-001` |
 | `host-check` | refuse `Host` names a public DNS server could answer for | `HOST-001` |
 
 Each key is judged by the findings in its row and by no other. Over plain HTTP, `-expect tls`
-fails `TLS-001` and `-expect hsts` fails `HDR-008`, which are otherwise SKIPs. `-expect hsts`
-fails a missing, invalid or zero `max-age`, and one under 180 days.
+fails `TLS-001`, `-expect tls13` `TLS-005`, `-expect pq` `TLS-006` and `-expect hsts` `HDR-008`,
+which are otherwise SKIPs. `-expect hsts` fails a missing, invalid or zero `max-age`, and one
+under 180 days. `tls13` and `pq` hold for Kula's own HTTPS listener whatever its configuration;
+`hsts` only with `web.tls.hsts: true`, which is off by default because a browser then keeps to
+HTTPS for every port of the host and its subdomains for a year. Behind a proxy they hold only
+when the proxy is set up for them (see `TLS-005` and `TLS-006` below).
 
 A key the run cannot judge would pass unexamined, so it is refused:
 
@@ -235,6 +250,35 @@ kula-scan -skip HDR-009 -ignore PROM-001 http://10.0.0.5:27960
   `kula_session` (the scanner's session comes from `-username`). Values are never printed: not in
   the `-v` log, a finding or a report; the JSON report lists the names.
 
+### A self-signed Kula
+
+With `web.tls` on and neither `cert` nor `key`, Kula presents a certificate it made itself,
+which leads to no root a client trusts, so the handshake refuses it. It names `kula.local` and
+`localhost`, and no address. Either:
+
+- Scan with `-insecure`. `TLS-004` is then a MEDIUM WARN, "it does not lead to a trusted root:
+  self-signed, or from a private CA", which `-expect tls` turns into a FAIL: leave `tls` out of
+  `-expect`, or `-ignore TLS-004`. Every other finding judges the listener as with any
+  certificate. With `-username`, the scan sends the password to whatever answers at the
+  address: do this only over a network path you trust.
+- Or trust that certificate for the scan, once its SHA-256 fingerprint matches the one Kula
+  logs at every start. It is `tls/cert.pem` in Kula's storage directory (`/var/lib/kula` with
+  the packages), which only Kula's user can read: copy the certificate out, never `key.pem`
+  beside it. Then name the host as the certificate does, `localhost` on Kula's own machine or
+  `kula.local` with `-connect` to its address, and point both of Go's root settings at it, the
+  directory at an empty one, so that the scanner trusts that certificate and no system root:
+
+  ```bash
+  sudo cat /var/lib/kula/tls/cert.pem > kula-cert.pem
+  mkdir -p empty-roots
+  SSL_CERT_FILE=kula-cert.pem SSL_CERT_DIR=empty-roots \
+    kula-scan -connect 10.0.0.5:27960 -username admin https://kula.local:27960
+  ```
+
+  `TLS-004` then passes, without `-insecure`. `SSL_CERT_FILE` alone adds the system roots of
+  `/etc/ssl/certs`. On macOS and Windows a scanner built with Go before 1.27 ignores both
+  settings and asks the system, which does not trust the certificate.
+
 ### When Kula refuses the scanner's `Host` name
 
 With auth off, Kula answers only local `Host` names (addresses, `localhost`, single-label names,
@@ -243,8 +287,8 @@ local-only domains, the machine's names, and the names in `web.security.allowed_
 that check's 403 on every route but `/health`, `/status` and a `/metrics` that asks for a bearer
 token. Discovery recognises it and reports `DISC-003` as an ERROR (exit 3).
 Only the checks that still judge something run (headers, auth, TLS, `HOST-001`, `DOS-SLOWLORIS`,
-`DOS-CONNFLOOD`); the rest are SKIPs that say why, since they would read the refusal as their own
-safeguard holding. Rescan by address, or with `-connect <ip:port>` and a URL naming a host Kula
+`DOS-CONNFLOOD`, `DOS-SILENT`, `DOS-PLAINSLOW`, `DOS-PLAINBOMB`); the rest are SKIPs that say
+why, since they would read the refusal as their own safeguard holding. Rescan by address, or with `-connect <ip:port>` and a URL naming a host Kula
 allows, or add the name to `web.security.allowed_hosts`.
 
 ### When Kula serves no UI or API, or its auth posture cannot be read
@@ -263,7 +307,7 @@ unknown, never taken for auth off, and `DISC-001`'s detail says which of two cas
 
 The checks that still run need neither the UI nor the API, nor the auth posture: the `tls` and
 `metrics` categories, `REDIR-001`, `DOS-SLOWLORIS`, `DOS-HEADERBOMB`, `DOS-CONNFLOOD`,
-`FUZZ-PATH` and `FUZZ-LIVENESS`. A finding of a declared `-expect` key that is skipped this way,
+`DOS-SILENT`, `DOS-PLAINSLOW`, `DOS-PLAINBOMB`, `FUZZ-PATH` and `FUZZ-LIVENESS`. A finding of a declared `-expect` key that is skipped this way,
 `AUTH-000` under `-expect auth` among them, is an ERROR, never a FAIL. The JSON report's
 `target_info.auth_enabled` is `null` while the posture is unknown.
 
@@ -333,7 +377,9 @@ does not answer, or is not Kula, is a `DISC-001` ERROR and the scan stops (exit 
 suggests the base path). An `/api/auth/status` that carries no `auth_required` and is not the
 `Host` check's refusal leaves the auth posture unknown
 ([above](#when-kula-serves-no-ui-or-api-or-its-auth-posture-cannot-be-read)), and `DISC-001`'s
-detail says why.
+detail says why. An `http://` URL of a port that speaks HTTPS, which redirects plain HTTP to
+`https://` or refuses it as Kula's own listener does, is a `DISC-001` ERROR that names the
+`https://` URL to scan.
 `DISC-002` warns when auth is on over plain HTTP (`-expect tls`). `DISC-003` is the refused
 `Host` name above.
 
@@ -344,20 +390,20 @@ detail says why.
 | `headers` | default | `GET /`, `/style.css` and `/api/auth/status`. `nosniff` on all three (`HDR-001`); `X-Frame-Options: DENY` (`HDR-002`); the CSP judged by directive (below); a different nonce on a second `GET /` (`HDR-004`); `Referrer-Policy`, `Permissions-Policy`; over HTTPS, HSTS with a `max-age` of at least 180 days (`HDR-008`); no `Server` banner (`HDR-009`); `Cache-Control: no-store` on every 2xx of `/`, `/api/auth/status` and, when reachable, `/api/config` (`HDR-010`). | `securityMiddleware`, `contentSecurityPolicy`, `noStore` (`internal/web/server.go`) |
 | `auth` | default | With auth off, only `AUTH-000` (a WARN, `-expect auth`). With auth on: the protected routes without a session answer 401 (`AUTH-001`); five forged session cookies and a bogus bearer token are refused (`AUTH-002`, `AUTH-003`); `GET /api/login` answers 405 (`AUTH-004`); the supplied credentials log in (`AUTH-005`); the session cookie is `HttpOnly`, has `SameSite` and, over HTTPS, `Secure` (`AUTH-007`–`009`); after the run's closing logout the old cookie answers 401 (`AUTH-010`). | `AuthMiddleware` (`auth.go`), `handleLogin`, `handleLogout` |
 | `auth` | aggressive | `AUTH-006`: a wrong password for the supplied username and for an unknown one must answer the same status and body. | `ValidateCredentials` |
-| `csrf` | default | `POST /api/login` without `Origin` or `Referer` (`CSRF-001`); with a foreign `Origin`, and `POST /api/logout` with only a foreign `Referer` (`CSRF-002`): 403, else a WARN (`-expect origin-validation`). With a session, a same-origin `POST /api/logout` without `X-CSRF-Token` (`CSRF-003`) and with a token wrong in its last character (`CSRF-004`): 403. One that is accepted fails and has ended the scan's session, so later checks that need one skip. | `CSRFMiddleware`, `ValidateOrigin` (`auth.go`) |
+| `csrf` | default | `POST /api/login` without `Origin` or `Referer` (`CSRF-001`); with a foreign `Origin`, and `POST /api/logout` with only a foreign `Referer` (`CSRF-002`): 403, else a WARN (`-expect origin-validation`). With a session, a same-origin `POST /api/logout` without `X-CSRF-Token` (`CSRF-003`) and with a token wrong in its last character (`CSRF-004`): 403. One that is accepted fails and has ended the scan's session, so later checks that need one skip. Over HTTPS, `POST /api/logout` without a session, from the target's own host over `http://`, named in `Origin` and then in `Referer` alone: 403, else a MEDIUM WARN (`CSRF-005`, `-expect origin-validation`); the same from its `https://` origin must not be refused (the control). | `CSRFMiddleware`, `ValidateOrigin`, `sameOrigin` (`auth.go`) |
 | `cors` | default | A preflight `OPTIONS /api/current` from a random foreign origin gets no grant (`CORS-001`): reflecting it, or a wildcard with credentials, is critical; a wildcard without credentials is a FAIL with auth off (any site reads the API) and a WARN with auth on. `Vary: Origin` whenever `Access-Control-Allow-Origin` is sent (`CORS-002`). `null`, trailing-dot, userinfo and look-alike forms of the target's own origin are never reflected, even when it allow-lists itself (`CORS-003`). | `corsMiddleware`, `isAllowedOrigin` (`server.go`) |
 | `host` | default | `HOST-001`: raw `GET /api/config` (auth off) or a token-less `/metrics` (auth on) under a random `*.example.com` name, with a port, a trailing dot, in mixed case and behind a `localhost.` label. Kula's 403, a proxy's refusal, or a close or reset without a response passes; Kula's data under any of them is a WARN (`-expect host-check`); no answer within `-timeout`, under the scanner's own name or any foreign one, is an ERROR. SKIP on a Unix socket, and with auth on when `/metrics` asks for a token or is off. | `hostCheckMiddleware` (`host_check.go`) |
 | `traversal` | default | Over a raw socket, so nothing normalises the path: `/style.css` must answer 200 (`TRAV-000`); eight encoded, dot-dot and backslash payloads must return no file content from outside the static directory (`TRAV-001`); `/js/` and `/fonts/` no directory listing (`TRAV-002`). | `handleStatic` |
 | `metrics` | default | `/metrics` without a token: 401 passes (`PROM-001`), 200 is a WARN (`-expect metrics-token`), 404 a SKIP. A wrong bearer token answers 401 (`PROM-002`). With `-metrics-token`, the right one answers 200 with a Prometheus exposition (`PROM-003`); a refused token is an ERROR. | `handleMetrics` (`prometheus.go`) |
-| `ws` | default | With auth on, an upgrade without a session answers 401 (`WS-001`). An upgrade from a foreign `Origin` (with the session behind auth) answers 403 (`WS-002`); one that succeeds is a FAIL with auth off, and with auth on is judged by the session cookie: `SameSite=Strict` or `Lax` keeps other sites out, a WARN (`-expect origin-validation`); `None` or no attribute is a FAIL. A same-origin upgrade succeeds (`WS-000`, the control). | `handleWebSocket`, `newUpgrader` (`websocket.go`) |
+| `ws` | default | With auth on, an upgrade without a session answers 401 (`WS-001`). An upgrade from a foreign `Origin` (with the session behind auth) answers 403 (`WS-002`); one that succeeds is a FAIL with auth off, and with auth on is judged by the session cookie: `SameSite=Strict` or `Lax` keeps other sites out, a WARN (`-expect origin-validation`); `None` or no attribute is a FAIL. A same-origin upgrade succeeds (`WS-000`, the control). Over HTTPS, an upgrade from the target's own host over `http://` answers 403; one that succeeds is a MEDIUM WARN (`WS-003`, `-expect origin-validation`). | `handleWebSocket`, `newUpgrader` (`websocket.go`) |
 | `ws` | aggressive | `WS-FLOOD`: 12 upgrades must start answering 429, naming the per-address or global cap that answered. `WS-MSGBOMB`: a well-formed 64 KiB JSON command (a resume command padded with whitespace), then a ping. The connection closed passes (Kula's read limit is 4 KiB). A pong with the connection still open 1 s later (or `-timeout`, if shorter) shows the message was read, a HIGH FAIL; neither within `-timeout` is a WARN. | `max_websocket_conns(_per_ip)`, `SetReadLimit` |
 | `input` | default | Needs the API (auth off, or a session). `/api/history` answers 400 to a malformed `from` or `to`, an inverted or over-31-day range, a negative or non-numeric `tier` and an unknown section (`INPUT-001`). `points=999999999` over the last two hours returns at most 5000 samples, counted as they stream, once those hours hold more than 5000 stored records (`INPUT-002`; below). `/api/i18n` with traversal and junk `lang` values reads no file (`INPUT-003`). | `handleHistory`, `validateHistoryRange`, `parseHistorySections`, `handleI18n` |
 | `input` | aggressive | `INPUT-AGG`: an 8 KiB login body is refused (400/413) by the 4 KiB cap; SKIP with auth off. `INPUT-CHAT`: a 320 KiB chat body over a raw socket, its last bytes held back, must be refused before it is complete (Kula reads 32 KiB); an answer only after the whole body is a WARN (no cap, or a proxy that buffers bodies). | `MaxBytesReader` in `handleLogin`, `handleOllamaChat` |
 | `redirect` | default | `REDIR-001`: eleven crafted paths (`//evil.example/`, `/%2f%2f…`, `/%5c%5c…`, `https:/…`, and two around the base path when there is one) must not produce a 3xx whose `Location`, read as a browser reads it (control characters stripped, backslashes as slashes), names another host. | base-path redirect (`mountWithBasePath`) |
 | `integrity` | default | `SRI-001`: every script and `modulepreload` of the UI page is same-origin with a sha256/384/512 `integrity`, and every inline script carries the CSP nonce. `SRI-002`: each such script, fetched and content-decoded as a browser does, hashes to its strongest listed hash; a mismatch names whether the page's hash or the script changed (from Kula's `ETag`). Catches a proxy or CDN that rewrites or injects scripts. SKIP when the UI is off. | `calculateSRIs` (`server.go`) |
-| `tls` | default | HTTPS only; SKIP over HTTP. Handshakes capped at TLS 1.1 and at TLS 1.0 must be refused, by an alert or a close or reset after the ClientHello; an answer that is not TLS is no refusal (`TLS-001`). A TLS 1.2 handshake offering only the suites Go lists as insecure, of those the scanner's client offers (below), must be refused; each accepted suite is named, RC4 or 3DES a FAIL, the rest a WARN (`TLS-002`). The leaf is valid now and for 14 more days, with no RSA key under 2048 bits and no SHA-1 signature in the chain (`TLS-003`). The chain leads to a system root and names the host (`TLS-004`; with `-insecure` the scanner verifies it itself, a failure is a WARN for `-expect tls`). | the TLS terminator (Kula itself only serves HTTP) |
+| `tls` | default | HTTPS only; SKIP over HTTP. Handshakes capped at TLS 1.1 and at TLS 1.0 must be refused with the `protocol_version` alert; another alert, or a close or reset after the ClientHello, is an ERROR (below), and an answer that is not TLS no refusal (`TLS-001`). A TLS 1.2 handshake offering only the suites Go lists as insecure, of those the scanner's client offers (below), must be refused; each accepted suite is named, RC4 or 3DES a FAIL, the rest a WARN (`TLS-002`). The leaf is valid now and for 14 more days, with no RSA key under 2048 bits, no ECDSA key on a curve other than P-256, P-384 or P-521, and no SHA-1 signature in the chain (`TLS-003`). The chain leads to a system root and names the host (`TLS-004`; with `-insecure` the scanner verifies it itself, a failure is a WARN for `-expect tls`). A handshake capped at TLS 1.2, offering every suite Go implements for it, must be refused with the `protocol_version` alert; one completed is a LOW WARN naming the suite (`TLS-005`, `-expect tls13`). A client offering the three hybrid post-quantum key exchanges beside X25519, P-256, P-384 and P-521 must agree a hybrid; a classical one, or TLS 1.2, is a LOW WARN (`TLS-006`, `-expect pq`). Plain HTTP sent to the HTTPS port must be refused, or, for a browser's request, redirected to `https://` on the host it names; a 2xx, or a redirect to `http://` or another host, is a HIGH FAIL, and a request with a made-up `Authorization` header or a body that is redirected, not refused, a LOW WARN (`TLS-007`; below). An HTTP/2 connection must announce `SETTINGS_MAX_CONCURRENT_STREAMS`: none is a MEDIUM WARN, over 1000 a LOW WARN, and a server that does not offer HTTP/2 a SKIP (`TLS-008`). | Kula's own listener (`web.tls`: `newTLSConfig`, `loadCertificate` in `tls.go`; `redirectToHTTPS` in `redirect.go`; `http2MaxStreams`), or the TLS terminator in front |
 | `rate` | aggressive | `RATE-LOGIN`: 8 failed logins for one account must meet a 429; all reaching the credential check is a FAIL. `RATE-OLLAMA`: 70 `GET /api/ollama/models` must meet a 429 (60 a minute). `RATE-CHAT`: up to 14 chat requests whose bodies never decode must meet a 429 (10 a minute). The AI probes use the session behind auth and SKIP when the assistant is off. | `RateLimiter` (`auth.go`), `chatRateLimiter` (`ollama.go`) |
-| `dos` | aggressive | `DOS-SLOWLORIS`: 12 half-open requests; `/health`, asked on a new connection, must keep answering and all must be dropped within `-dos-wait`. `DOS-HEADERBOMB`: a 2 MiB header block must be refused: 431, the 400 or 413 a proxy answers, or the connection closed; 408, 429 and 503 refuse it for another reason, an ERROR; any other answer (2xx, 3xx, 404, 5xx) was given after the whole block was read, a HIGH FAIL. `DOS-CONNFLOOD`: 64 idle connections; `/health`, on a new connection, must answer and all must be dropped within `-dos-wait`. `DOS-HISTORY`: 8 concurrent 31-day, 5000-point history requests must each be answered with data or deferred with 503 and `Retry-After`, none hanging, while `/health` keeps answering; a burst not wholly sent is an ERROR. | `ReadTimeout`, `IdleTimeout`, `MaxHeaderBytes`, history slots (`history_response.go`) |
+| `dos` | aggressive | `DOS-SLOWLORIS`: 12 half-open requests; `/health`, asked on a new connection, must keep answering and all must be dropped within `-dos-wait`. `DOS-HEADERBOMB`: a 2 MiB header block must be refused: 431, the 400 or 413 a proxy answers, or the connection closed; 408, 429 and 503 refuse it for another reason, an ERROR; any other answer (2xx, 3xx, 404, 5xx) was given after the whole block was read, a HIGH FAIL. `DOS-CONNFLOOD`: 64 idle connections; `/health`, on a new connection, must answer and all must be dropped within `-dos-wait`. `DOS-HISTORY`: 8 concurrent 31-day, 5000-point history requests must each be answered with data or deferred with 503 and `Retry-After`, none hanging, while `/health` keeps answering; a burst not wholly sent is an ERROR. Over HTTPS only, three probes speak to the TLS port without TLS, as the others do not: `DOS-SILENT`, 8 connections that never send a byte, and `DOS-PLAINSLOW`, 8 plain HTTP requests whose headers never end, must all be dropped within `-dos-wait` while `/health`, on a new connection, keeps answering; `DOS-PLAINBOMB`, a plain HTTP request with a 64 KiB header block, must be refused as `DOS-HEADERBOMB`'s is, or by a close or an answer that is not HTTP, and any other answer is a MEDIUM WARN. | `ReadTimeout`, `IdleTimeout`, `MaxHeaderBytes`, history slots (`history_response.go`); on the TLS port `splitListener` and `newRedirectServer` (`redirect.go`) |
 | `bypass` | aggressive | `BYPASS-XFF`: 12 failed logins, each with a different spoofed `X-Forwarded-For`, must still be throttled (429); 11 or more reaching the credential check means the limiter trusts the header (`trust_proxy` on without a proxy). | `getClientIP` (`server.go`) |
 | `fuzz` | fuzz | Blind fault injection; see [Fuzzing](#fuzzing--fuzz). | the whole surface |
 
@@ -395,7 +441,7 @@ last two hours hold 5000 records or fewer, and a SKIP too when the samples carry
 of collection. A longer window would not help: Kula reads it from a coarser tier and answers
 fewer points than the cap either way (31 days: 10-minute buckets, at most 4465).
 
-Every WebSocket probe but `WS-FLOOD` (`WS-000`–`WS-002`, `WS-MSGBOMB`, `FUZZ-WS`) ends each
+Every WebSocket probe but `WS-FLOOD` (`WS-000`–`WS-003`, `WS-MSGBOMB`, `FUZZ-WS`) ends each
 connection with a close frame and waits up to 2 s (or `-timeout`, if shorter) for the target to
 end it, by which time Kula has freed the connection's place under
 `web.max_websocket_conns_per_ip`; an upgrade refused with 429 is tried once more after 500 ms.
@@ -411,13 +457,71 @@ the rest. In FIPS 140 mode (`GODEBUG=fips140`) that client builds no handshake b
 offers only approved suites: a probe it cannot make asks the target nothing, so `TLS-001` and
 `TLS-002` are an ERROR whose detail names the mode.
 
-The slow-connection probes (`DOS-SLOWLORIS`, `DOS-CONNFLOOD`) judge whoever holds the socket.
-When connections outlive `-dos-wait` and the responses carry `Server` or `Via` (Kula sends
-neither), the finding says a reverse proxy likely answers, whose own timeouts apply (nginx and
-Caddy wait 60 s by default), and suggests a longer `-dos-wait` such as `75s`. A `DOS-SLOWLORIS`
-that saw none of its half-open requests dropped is then a MEDIUM WARN, not a HIGH FAIL, while
-`-dos-wait` is under 75 s: rerun with `-dos-wait 75s` or scan Kula directly (`-connect` to its
-own address).
+Kula's own HTTPS listener (`web.tls`) speaks TLS 1.3 only and agrees a hybrid post-quantum key
+exchange with every client that offers one, whatever its configuration, so `TLS-005` and
+`TLS-006` pass against it. (A Kula built with Go 1.26 and run with `GODEBUG=tlsmlkem=0` agrees
+none, which `TLS-006` reports.) A reverse proxy may still speak TLS 1.2, which is sound with the
+suites `TLS-002` accepts, or have no hybrid key exchange yet (nginx needs OpenSSL 3.5 or later
+for `X25519MLKEM768`): each is a LOW WARN, which `-expect tls13` and `-expect pq` turn into a
+FAIL. A modern client that negotiates TLS 1.2 already shows the first, without a probe.
+
+`TLS-001` and `TLS-005` pass only on the `protocol_version` alert, which a server sends when it
+speaks none of the versions offered, as Go, OpenSSL (nginx) and Caddy do. A server that speaks
+the version only with cipher suites Go's client does not offer, DHE ones for one, ends the
+handshake too, with `handshake_failure` or a close: the scanner cannot tell the two apart, so
+any other alert, a close or a reset is an ERROR that names it. `TLS-005` passes on a refusal
+only when the scanner's client offered every TLS 1.2 suite Go implements; in FIPS 140 mode it
+offers only the approved ones, so a refusal is an ERROR there, while a completed handshake
+still warns.
+
+`TLS-006` names its key exchanges in its own configuration and reads the offer back from its
+ClientHello. Built with Go 1.27 or later, the scanner's environment cannot change that offer.
+Built with Go 1.26, Go still applies `GODEBUG` to it: `tlsmlkem=0` takes every hybrid out, and
+`tlssecpmlkem=0` all but `X25519MLKEM768`; run it without them. A client that offers no hybrid,
+so, or under a FIPS policy that allows only the classical curves, learns nothing from the
+server's choice: an ERROR, which names `GODEBUG=tlsmlkem=0`, and asks the target nothing. The
+detail names the key exchange agreed, and the evidence what was offered.
+
+`TLS-007` sends four plain HTTP requests to the HTTPS port, each on a connection of its own:
+`GET /health` and `GET /` under the base path, with the URL's `Host`, `GET /health` again with
+a made-up `Authorization: Bearer` token, and `POST /health` with the JSON body `{}`. They cross
+the wire in the clear, so none carries a `-H` header, the session or a real credential. A
+refusal passes: any answer but a 2xx or a redirect (Kula with `web.tls.redirect_http: false`,
+nginx and Caddy all answer 400), or the connection closed, reset or answered with a TLS alert
+or anything else that is not HTTP. So does a redirect to `https://` on the host the request
+named, with or without a port: Kula's own (`web.tls.redirect_http`, on by default) is a 307 to
+the same URL over HTTPS, under the `Host` the request sent. A 2xx serves Kula in the clear, and
+a redirect to `http://`, to a relative URL (which stays on plain HTTP) or to another host, read
+as a browser reads it, sends the browser where it should not go: each is a HIGH FAIL. The
+request with credentials, and the one with a body, are what a program sends, not a browser's
+navigation: Kula refuses them with a 400 whatever its configuration, so that the program fails
+and is fixed instead of sending its secret or its data in the clear at every request. A proxy
+that redirects them too (nginx's `error_page 497`) is a LOW WARN. It has no `-expect` key: no
+setting of Kula's changes the answer, and the secret crossed the wire before any answer.
+Informational answers are read past to the final one; a request answered with them alone, or
+switched to another protocol (101), got no answer. The evidence quotes the status line and
+`Location` of each answer.
+
+`TLS-008` opens one HTTP/2 connection, sends the client preface and reads the server's first
+`SETTINGS` frame; it sends no request. Without `SETTINGS_MAX_CONCURRENT_STREAMS` a client may
+keep any number of requests in progress at once on that one connection, past every limit
+counted per connection. Kula announces 100, Go's own default is 250 and nginx's
+`http2_max_concurrent_streams` 128.
+
+The slow-connection probes (`DOS-SLOWLORIS`, `DOS-CONNFLOOD`, `DOS-SILENT`, `DOS-PLAINSLOW`)
+judge whoever holds the socket. When connections outlive `-dos-wait` and the responses carry
+`Server` or `Via` (Kula sends neither), the finding says a reverse proxy likely answers, whose
+own timeouts apply (nginx and Caddy wait 60 s by default), and suggests a longer `-dos-wait` such
+as `75s`. A `DOS-SLOWLORIS`, `DOS-SILENT` or `DOS-PLAINSLOW` that saw none of its connections
+dropped is then a MEDIUM WARN, not a HIGH FAIL, while `-dos-wait` is under 75 s: rerun with
+`-dos-wait 75s` or scan Kula directly (`-connect` to its own address).
+
+Kula's own listener reads the first byte of each connection apart from accepting others, and
+drops a connection that sends none within 10 s; with `web.tls.redirect_http: false` a silent
+connection waits out the 30 s the handshake may take instead. Its plain HTTP side reads at most
+8 KiB of headers, for 5 s; with the redirect off, plain HTTP gets a 400 at once.
+`DOS-SILENT` and `DOS-PLAINSLOW` cross the wire without TLS, as `TLS-007` does: neither carries
+a `-H` header.
 
 ## Fuzzing (`-fuzz`)
 
@@ -471,7 +575,11 @@ kula-scan -fuzz -seed 12345 -only fuzz http://localhost:27960
 logs in once and logs out at the end; it never sends a wrong password for the supplied account.
 Kula counts every login against 5 per account and address and 15 per address in five minutes,
 so five authenticated default runs fit in that window. The integrity checks fetch the UI page and
-each script it names (about 40 requests on a stock Kula). With `origin_validation` off,
+each script it names (about 40 requests on a stock Kula). Over HTTPS, `TLS-007` sends four plain
+HTTP requests to the port, which Kula's access log shows as `[HTTP]` lines while
+`web.tls.redirect_http` is on, `TLS-008` opens one HTTP/2 connection without a request, and
+`CSRF-005` sends three `POST /api/logout` without a session, which end no session and spend no
+login. With `origin_validation` off,
 `CSRF-001` and `CSRF-002` reach the login handler with a made-up account and spend two of the
 address's attempts.
 
@@ -489,10 +597,12 @@ a model chat: every chat body it sends fails Kula's decoder.
 - It briefly fills the address's WebSocket slots, spends the address's share of the AI limiters
   for a minute (without starting a chat), holds 12 slow and 64 idle connections up to
   `-dos-wait`, sends a 2 MiB header block and loads the store with 8 widest-window history
-  queries at once.
+  queries at once. Over HTTPS it also holds 8 silent and 8 slow plain HTTP connections to the
+  TLS port up to `-dos-wait`, and sends a 64 KiB header block there in plain HTTP.
 - With the AI assistant on, `RATE-OLLAMA`'s 70 requests for the model list make Kula ask its
   configured backend for it about 60 times.
-- A full `-aggressive -fuzz` run takes about a minute, most of it the two `-dos-wait` waits.
+- A full `-aggressive -fuzz` run takes about a minute, most of it the `-dos-wait` waits; over
+  Kula's own HTTPS listener about 15 s more, or 30 s with `web.tls.redirect_http: false`.
 
 Run `-aggressive` against staging, or accept the lockout on production.
 
@@ -530,7 +640,13 @@ before routing. That is 13 (at most 15) before `RATE-LOGIN`, and every judgement
   header-bomb and body-cap results describe the proxy as much as Kula.
 - **Cipher suites move with Go.** `TLS-002` judges against the insecure list of the toolchain the
   scanner was built with, and only the suites its client offers; in FIPS 140 mode the scanner
-  cannot make the `TLS-001` and `TLS-002` probes at all.
+  cannot make the `TLS-001` and `TLS-002` probes at all, and cannot pass `TLS-005` on a refusal.
+- **One modern client.** `TLS-006` asks what Go's client, offering the three hybrids first, is
+  given; a server may answer another client's offer differently.
+- **A refusal that names no reason.** A server that ends an old-version handshake without the
+  `protocol_version` alert may speak that version with suites Go's client does not offer:
+  `TLS-001` and `TLS-005` are then an ERROR, and `openssl s_client -tls1_2 -cipher 'DHE:@SECLEVEL=0'`
+  (or `-tls1_1`, `-tls1`) tells.
 - **A young store hides the history cap.** `INPUT-002` is a SKIP until the last two hours hold
   more than 5000 stored records: at one-second sampling, about 84 minutes after a fresh store
   starts collecting.
@@ -544,5 +660,7 @@ before routing. That is 13 (at most 15) before `RATE-LOGIN`, and every judgement
 Architecture, the catalog and registry, the judging rules a new check must follow, and the tests
 are in [kula-scan (developer notes)](../../docs/dev/13-kula-scan.md). Among them,
 [`integration_test.go`](integration_test.go) runs this scanner against the real `kula serve` in
-ten postures, and the [Docker showcase](../../addons/docker/showcase/README.md) scans a full
-deployment directly and through a TLS proxy.
+thirteen postures, three of them over Kula's own HTTPS listener (one with the certificate it
+makes itself), and the
+[Docker showcase](../../addons/docker/showcase/README.md) scans a full deployment directly and
+through a TLS proxy.

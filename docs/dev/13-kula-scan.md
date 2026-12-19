@@ -33,7 +33,7 @@ that is unreachable or not Kula, 3 inconclusive (an ERROR), 130 interrupted.
 | `report_junit.go`, `report_sarif.go` | The JUnit and SARIF formats |
 | `checks.go` | headers, auth, csrf, cors, traversal, metrics, input |
 | `checks_host.go` | `HOST-001`, `DISC-003` and the refused-`Host` rules (`runsUnderRefusedHost`) |
-| `checks_ws.go`, `checks_sri.go`, `checks_tls.go` | WebSocket gates, `wsDialRetry` and `closeWS`; subresource integrity (with its own HTML tag scanner); TLS |
+| `checks_ws.go`, `checks_sri.go`, `checks_tls.go` | WebSocket gates, `wsDialRetry` and `closeWS`; subresource integrity (with its own HTML tag scanner); TLS, plain HTTP on the TLS port (`TLS-007`) and HTTP/2's stream bound (`TLS-008`) |
 | `checks_bypass.go` | `REDIR-001`, `BYPASS-XFF` |
 | `checks_aggressive.go`, `checks_dos.go`, `checks_limits.go` | The aggressive probes: rate limits, WebSocket flood, DoS, AI chat and history limits |
 | `checks_fuzz.go` | The fuzz probes and the anomaly oracle |
@@ -49,7 +49,9 @@ that is unreachable or not Kula, 3 inconclusive (an ERROR), 130 interrupted.
 2. `Run` narrows `allChecks()` to the selection: a check runs when any ID it declares is
    selected, and reports only those.
 3. `discover` reads `/health`, `/api/auth/status` and `/api/config` and emits `DISC-001`
-   (reachable and Kula, or an ERROR that ends the scan), `DISC-002` and `DISC-003`. A refused
+   (reachable and Kula, or an ERROR that ends the scan; `httpsPortFinding` makes the ERROR of an
+   `http://` URL whose port redirects plain HTTP to `https://` or refuses it, as Kula's own
+   listener does, name the `https://` URL), `DISC-002` and `DISC-003`. A refused
    `Host` name leaves only the checks `runsUnderRefusedHost` names; the rest are SKIPs. It also
    sets `s.api`: `apiServed` when `/api/auth/status` tells the posture (or the `Host` check
    refused it, which Kula does only with auth off), `apiAbsent` for a plain 404 that is not
@@ -101,22 +103,45 @@ What makes the scanner usable as a gate is that its statuses mean the same thing
   that got no answer proves nothing: a probe that found nothing wrong in the answers it got,
   while some requests got none, is an ERROR naming them (`unansweredDetail`), never a PASS; a
   FAIL or WARN found in the answers stands and names them too (`unreachedNote`). `undelivered`
-  counts raw requests that drew nothing: not delivered, or met with silence until `-timeout`
-  (`errNoAnswer` from `rawExchange`; `hostRequest` reports it as `silent`). A close or reset
-  without a response is still a refusal at the protocol layer. `tally` counts the answers of a
+  counts raw requests that drew nothing: not delivered, met with silence until `-timeout`, or
+  answered with informational (1xx) responses alone (`errNoAnswer` from `rawExchange` and
+  `readResponse`; `hostRequest` reports it as `silent`). A close or reset without a response is
+  still a refusal at the protocol layer, and so is an answer that is not HTTP: `net/http` reads a
+  status code of `000`, `+00` or `-00` as 0 without an error, which `readResponse` refuses and
+  `readRawResponse` reports as status 0. `readResponse` reads past up to five informational
+  answers to the final one, and the HTTP client reads no body of a 101, whose connection is no
+  longer under `-timeout`. `tally` counts the answers of a
   burst and `fuzzTally` the fate of each fuzz request; a burst that got no 429 because its
   requests failed is an ERROR, not a FAIL either, and so is a `DOS-HISTORY` burst not wholly
   sent. A TLS probe is refused only by the target, with an alert or a close or reset after the
   ClientHello (`sentConn`, `remoteAlert`); a handshake the scanner's own client could not build
-  (`handshake.local`, as in FIPS 140 mode) or a suite it leaves out of its offer (`clientOffer`)
-  leaves the check an ERROR.
+  (`handshake.local`, as in FIPS 140 mode), or a suite or key exchange it leaves out of its
+  offer, leaves the check an ERROR. A refused version is more: `TLS-001` and `TLS-005` pass only
+  on the `protocol_version` alert (`handshake.versionRefused`), which a server sends when it
+  speaks no version offered. A server that speaks the version only with suites Go's client does
+  not offer (DHE) ends the handshake with `handshake_failure` or a close, which the scanner
+  cannot tell from a refused version: an ERROR naming it (`refusalName`). `clientOffer` reads
+  what a ClientHello really carries by sending it to an in-process server, never the target:
+  Go's client drops what it will not offer without an error, so the configuration alone does
+  not say. Both go through `probeClient`, which tests replace to make the client fail.
+  `TLS-007`'s plain requests to the TLS port (`plainExchange`) are refused by a close, a reset
+  or an answer that is not HTTP (a TLS alert, a status code under 100), and drew nothing when
+  not delivered, met with silence until `-timeout`, answered with informational responses
+  alone or switched to another protocol (101).
 - **A correct Kula never FAILs.** What an operator may turn off (auth, origin validation, frame
-  protection, the `/metrics` token, the Host check, HTTPS) is a WARN tagged with
-  `expecting(key)`, which `-expect key` turns into a FAIL. A new posture needs its key in
-  `expectKeys`, which lists every finding a check tags with that key: `unjudgedExpectations`
-  refuses a key none of whose findings the run judges, and `TestExpectKeysNameTheirFindings`
-  keeps the list and the tags in step. A check with no WARN to upgrade asks `s.expects(key)`
-  itself (`HDR-008` and `TLS-001` over plain HTTP).
+  protection, the `/metrics` token, the Host check, HTTPS) or leave to a proxy (TLS 1.2, a
+  classical key exchange: `TLS-005`, `TLS-006`, which Kula's own listener never allows) is a
+  WARN tagged with `expecting(key)`, which `-expect key` turns into a FAIL. A new posture needs
+  its key in `expectKeys`, which lists every finding a check tags with that key:
+  `unjudgedExpectations` refuses a key none of whose findings the run judges, and
+  `TestExpectKeysNameTheirFindings` keeps the list and the tags in step. A check with no WARN to
+  upgrade asks `s.expects(key)` itself (`HDR-008`, `TLS-001`, `TLS-005` and `TLS-006` over plain
+  HTTP). `hsts` is such a choice for Kula's own listener too: it sends HSTS only with
+  `web.tls.hsts`, off by default, and `HDR-008`'s WARN names that setting. A WARN no setting of
+  Kula's can produce or clear has no key: `TLS-007`'s, a proxy that redirects a plain request
+  carrying credentials or a body, which Kula refuses whatever its configuration, and whose
+  secret crossed the wire before any answer; `TLS-008`'s, a proxy that allows over 1000
+  streams, or announces no bound at all.
 - **A SKIP says why**: `noSessionReason`, `refusedHostReason`, `apiMissing`, the feature that is
   off.
 - **Another gate's answer is not the safeguard's.** Kula's Host-check refusal is recognised by
@@ -136,9 +161,12 @@ What makes the scanner usable as a gate is that its statuses mean the same thing
   the assistant is on comes from `assistantEnabled()`: discovery's read of `/api/config` with
   auth off, and behind auth one read with the run's session, which never logs in itself.
 - **Every connection goes through the scanner's helpers** (`do`, `doContext`, `rawTCP`,
-  `rawExchange`, `rawRequest`, `hostRequest`, `dialRaw`, `dialTLS`, `wsDial`), so `-connect`,
-  `-unix`, `-H`, the base path, `-timeout` and the interrupt apply. Never `http.Get` or a client
-  of its own.
+  `rawExchange`, `rawRequest`, `hostRequest`, `dialRaw`, `dialTLS`, `tryHandshake`, `wsDial`,
+  `plainExchange`), so `-connect`, `-unix`, `-H`, the base path, `-timeout` and the interrupt
+  apply. Never `http.Get` or a client of its own. The exception to `-H` is what speaks to the
+  TLS port without TLS (`plainExchange`, and `dialPlain` for `DOS-SILENT`, `DOS-PLAINSLOW` and
+  `DOS-PLAINBOMB`): its requests cross the wire in the clear, so they carry no `-H` header,
+  session or real credential. `TLS-008`'s `http2Settings` dials through `Scanner.dial` too.
 - **What the target sends is bounded**: status line and headers at 2 MiB (`readResponse`,
   `MaxResponseHeaderBytes`, a byte budget on the WebSocket handshake), bodies and WebSocket
   messages at 1 MiB. The SRI page reader (`scanPageTags`) works in time linear in the page and
@@ -161,7 +189,24 @@ a close frame, then a wait of up to 2 s (or `-timeout`, if shorter) for the targ
 which time Kula has freed the connection's per-address place, so the next upgrade fits under a
 limit of one. Only `WS-FLOOD`, which fills the limit on purpose, dials `wsDial` and drops its
 connections. The TLS probes (`tryHandshake`) offer one version or suite set per handshake and
-send no data.
+send no data; `TLS-006`'s names its key exchanges itself (the three hybrids, then X25519, P-256,
+P-384 and P-521) and reads its offer back (`clientOffer`). Built with Go 1.27 or later, a
+`GODEBUG` in the scanner's environment cannot change that offer; Go 1.26 still applies
+`tlsmlkem=0` and `tlssecpmlkem=0` to a named set, so the offer can lack the hybrids, and
+`TLS-006` is then an ERROR that names the setting. `tls_godebug_go126_test.go` and
+`tls_godebug_go127_test.go` pin each, by build tag. `TLS-007`
+writes four plain HTTP requests to the TLS port, each on a connection of its own with no TLS
+(`plainExchange`): `GET /health` and `GET /` under the base path, `/health` again with a
+made-up bearer token, and `POST /health` with a small JSON body. A 2xx, or a redirect that a
+browser reads as `http://`, a relative URL or another host (`plainRedirectProblem`, on
+`locationHost` and `locationScheme`), FAILs; the credentialed request or the POST redirected to
+`https://` on the same host WARNs. `TLS-008` (`http2Settings`) sends HTTP/2's client preface on
+a TLS connection that offers `h2` and reads the server's first `SETTINGS` frame, never a
+request. Against Kula's own listener (`web.tls`) the HTTP client speaks HTTP/2
+(`ForceAttemptHTTP2`), while the raw requests and WebSocket upgrades offer no ALPN and get
+HTTP/1.1. `CSRF-005` and `WS-003` send the target's own host over `http://` as the origin:
+over HTTPS that is another origin, which Kula refuses only where it sees the scheme (its own
+listener, or `web.trust_proxy` with `X-Forwarded-Proto: https`).
 
 ## Run order and the login budget
 
@@ -217,16 +262,35 @@ the integration test, or the scanner silently stops covering the surface.
 
 ## Tests
 
-Every check is unit-tested against mock servers in this package (`go test ./cmd/kula-scan`):
-the secure and insecure mocks, `kulaMock` for the fuzz and limit probes, and targeted tests for
-each transport path, report format, exit status and the interrupt. `TestScanJudgesTheRealKula`
-builds and boots the real `kula serve` in ten postures and asserts every finding's status;
-`KULA_SCAN_SLOW=1` adds the two probes that wait out Kula's read timeout, and `go test -short`
-skips it. On the same harness, `TestScanJudgesAKulaWithoutTheUI` scans a Kula with
-`web.ui: false`, where only `runsWithoutAPI`'s checks judge anything and `-expect auth` is an
-ERROR, and `TestWebSocketChecksFitInOneSlot` runs the WebSocket probes against a Kula that admits
-one connection per address, directly and through a proxy that lets go of upstream connections
-late. The Docker showcase scans a full deployment under its base path and through Caddy.
+Every check is unit-tested against mock servers in this package (`go test ./cmd/kula-scan`): the
+secure and insecure mocks, `kulaMock` for the fuzz and limit probes, `dualTarget` and
+`dualTargetWith` for `TLS-007` and the plain-side DoS probes (TLS and plain HTTP on one port,
+told apart by the first byte as Kula's listener does, or, to show the fault, in the accept
+loop), and targeted tests for each transport path, report format, exit status and the
+interrupt. A test that must show nothing was dialed listens without accepting
+(`unacceptedListener`): the kernel has queued a connection before `Dial` returns.
+`TestScanJudgesTheRealKula` builds and boots the real `kula serve` in thirteen postures and
+asserts every finding's status; `KULA_SCAN_SLOW=1` adds the three probes that wait out one of
+Kula's timeouts (`DOS-SLOWLORIS`, `DOS-CONNFLOOD`, `DOS-SILENT`), and `go test -short` skips
+it. Three postures serve `web.tls`. Two present a
+certificate for 127.0.0.1 from a CA the test makes (`newRealCA`, `issue`) and are scanned with
+`-aggressive -fuzz`: with `web.tls.redirect_http: false` and `web.tls.hsts` on, under every TLS
+`-expect` key, where plain HTTP on the port gets net/http's 400; and with the redirect on and
+HSTS off, as by default, where it gets Kula's 307 to `https://`, `HDR-008` WARNs and
+`-expect hsts` fails it, and an `http://` URL of the port is a `DISC-001` ERROR that names the
+`https://` one. `TLS-007`, `TLS-008`, `CSRF-005`, `WS-003` and the plain-side DoS probes pass in
+both. The third sets neither `cert` nor `key`, so Kula makes its own certificate, which names
+`localhost` and no address: the harness trusts it once Kula has written it to
+`<storage>/tls/cert.pem` (`trustSelfSigned`) and asks for `localhost` in its handshakes. Two
+default scans, where `TLS-004` is a WARN, and with `-expect tls` a FAIL that exits 1, and
+everything else passes as with the CA's certificate. The scans run in-process, whose system roots cannot be swapped, so they pass
+`-insecure` and the test sets `verifyRoots` to its CA before the postures start: `TLS-004` then
+verifies the chain itself. On the same harness, `TestScanJudgesAKulaWithoutTheUI` scans a Kula
+with `web.ui: false`, where only `runsWithoutAPI`'s checks judge anything and `-expect auth` is
+an ERROR, and `TestWebSocketChecksFitInOneSlot` runs the WebSocket probes against a Kula that
+admits one connection per address, directly and through a proxy that lets go of upstream
+connections late. The Docker showcase scans a full deployment under its base path and through
+Caddy.
 All are described in [Testing](12-testing.md#black-box-scanning-kula-scan).
 
 Next: [Adding a Metric Type](14-adding-metrics.md).

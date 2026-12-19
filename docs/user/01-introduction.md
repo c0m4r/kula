@@ -13,8 +13,9 @@ a terminal UI, and a Prometheus endpoint.
   production binary is ~15 MB (~5 MB compressed).
 - **Private** — no telemetry, no ads, no registration, no third-party APIs. Works fully in
   air-gapped networks.
-- **Secure by default** — optional Argon2id authentication, CSRF/CSP/HSTS protections, and a
-  Linux Landlock sandbox that confines Kula's filesystem and network access at runtime.
+- **Secure by default** — optional Argon2id authentication, optional native HTTPS (TLS 1.3
+  only), CSRF/CSP/HSTS protections, and a Linux Landlock sandbox that confines Kula's
+  filesystem and network access at runtime.
 
 ## What it collects
 

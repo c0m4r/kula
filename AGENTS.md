@@ -97,6 +97,55 @@ per-application reducer branches.
   or the sandbox blocks it at runtime; `TestServeUnderTheSandbox` (cmd/kula) re-tests the
   collectors under it.
 
+### HTTPS listener — fixed protocol, fail closed
+
+`internal/web/tls.go`, `selfsigned.go`, `redirect.go`. `web.tls` has five settings (`enabled`,
+`cert`, `key`, `redirect_http`, `hsts`) and none for the protocol, on purpose.
+
+- TLS 1.3 only, with the key exchanges `tlsKeyExchanges` names (the post-quantum hybrids, then
+  the curves alone). Do not add a setting for versions, cipher suites or key exchanges, and do
+  not leave the set to Go's defaults. `TestTLSListenerSpeaksOnlyTLS13` and
+  `TestTLSListenerPrefersPostQuantumKeyExchange` pin both. A named set stops following `GODEBUG`
+  only from Go 1.27: `TestTLSKeyExchangesDoNotFollowGODEBUG` (`tls_go127_test.go`) is built from
+  that version on, and on the Go 1.26 that `go.mod` and CI still use, `GODEBUG=tlsmlkem=0`
+  takes the hybrids out. Do not claim otherwise in a comment or a doc before `go.mod` says 1.27.
+- With `web.tls` on, `Start` serves HTTPS or returns an error. No failure may leave the port
+  serving Kula in the clear, and every listener `createListeners` opens is wrapped
+  (`TestTLSStartFailsClosed`, `TestSelfSignedStartFailsClosed`,
+  `TestTLSListenerServesNothingInTheClear`).
+- The certificate is read again while Kula runs (`certStore`), under the sandbox. A Landlock
+  grant on a file follows that file, not its path, and a renewed certificate is renamed into
+  place: `addWebTLS` grants the directory when it is the certificate's own. Any other file read
+  at runtime that may be replaced needs the same (`TestSandboxKeepsRenewedTLSFilesReadable`).
+- `weakChain` refuses the chains kula-scan's `TLS-003` fails as weak; change them together.
+- Without `cert` and `key`, Kula presents a self-signed certificate it keeps in
+  `<storage>/tls`. Anyone who reaches the port reads it before any login, so it names
+  `kula.local` and `localhost` and nothing of the host: no host name, no address, nothing from
+  the configuration (`TestSelfSignedCertificateSaysNothingOfTheHost`). Its fingerprint is all a
+  user can check, so a new one is made only when it must be
+  (`TestSelfSignedCertificateIsRemadeOnlyWhenItMust`). It is not a CA certificate; keep it so.
+- `Strict-Transport-Security` on Kula's own listener is `web.tls.hsts`, off by default: a
+  browser that trusts the certificate then refuses plain HTTP for the host name, on every port
+  and for its subdomains, for a year. Without `web.tls`, behind a trusted proxy, the header
+  follows `X-Forwarded-Proto` as before (`sendsHSTS`, `TestHSTSIsSentOnlyWhenAsked`).
+- Over HTTPS (`requestIsHTTPS`: Kula's listener, or a trusted `X-Forwarded-Proto`) an `Origin`
+  or `Referer` is the request's own only with the `https` scheme: the `http://` page of the
+  same host and port is one anybody on the network can serve. Compare origins through
+  `sameOrigin` only (`TestOriginOverHTTPSMustBeHTTPS`, `TestSameOrigin`).
+- With `web.tls` on, a restart drops the sessions whose cookie was issued without `Secure`
+  (`TestLoadSessionsDropsThoseIssuedInTheClearBehindTLS`). A login issues its session through
+  `CreateSessionFor`, with the flag its cookie carries.
+- A plain HTTP request to the port is told from TLS by its first byte (`splitListener`), read on
+  a goroutine of the connection's own, never in `Accept`. Only a GET or HEAD without
+  `Authorization` is redirected, and only to the request's own `Host`; everything else is a 400,
+  and nothing of Kula's is ever answered in the clear (`TestPlainHTTPIsRedirectedToHTTPS`).
+  `plainListener.Close` must end its `Accept`: `http.Server.Close` waits for it
+  (`TestPlainSideStopsOnItsOwn`).
+- HTTP/2 is offered behind TLS. A handler that takes over the connection (the WebSocket
+  upgrade) works on HTTP/1.1 only, which browsers use for it, and a response to `HEAD` ends at
+  its headers there: a handler's later write fails, which is not its error
+  (`TestTLSHeadOfThePageOverHTTP2`).
+
 ### Embedded assets and i18n
 
 - `internal/web/static/`, `internal/i18n/locales/`, `VERSION` and `config.example.yaml` are
@@ -194,6 +243,13 @@ the root `kula` package, for its version).
 - Every probe that posts to `/api/login` runs before `RATE-LOGIN` and `BYPASS-XFF`, which exhaust
   the login limiter; `FUZZ-LIVENESS` runs last. The comment in `allChecks()` is the budget and
   `TestLoginBudgetOrder` the order; a probe that spends logins updates both.
+- A response on a raw connection is read through `readResponse` or `readRawResponse`: net/http
+  parses a status line of `000` as status 0 without an error, and a `1xx` is no final answer
+  (`TestStatusCodesUnder100AreNoAnswer`, `TestInformationalAnswersAreReadPast`). Code that
+  calls `http.ReadResponse` itself refuses a status under 100 too (`statusUnder100`).
+- `TLS-001` and `TLS-005` pass only on the `protocol_version` alert. A handshake ended any
+  other way is an ERROR: a server that speaks the version with suites Go's client does not
+  offer ends it the same way (`TestTLSRefusalsOtherThanProtocolVersionAreErrors`).
 - A new server safeguard, route or limit needs its scanner check. `TestScanJudgesTheRealKula`
   (`integration_test.go`) boots the real `kula serve` per posture and requires every ID its
   tables do not name to PASS (`go test -short` skips it; `KULA_SCAN_SLOW=1` adds the slow DoS
@@ -229,6 +285,8 @@ the root `kula` package, for its version).
 | Record format, tiers, aggregation | `internal/storage/` |
 | HTTP routes, API, middleware | `internal/web/server.go` |
 | Auth, sessions, CSRF | `internal/web/auth.go` |
+| HTTPS listener, TLS policy, certificate reload | `internal/web/tls.go` |
+| Self-signed certificate, plain-HTTP redirect on the HTTPS port | `internal/web/selfsigned.go`, `internal/web/redirect.go` |
 | AI proxy / Prometheus endpoint | `internal/web/ollama.go`, `internal/web/prometheus.go` |
 | Dashboard SPA | `internal/web/static/js/app/` |
 | Chart.js bundle contents, time-scale date adapter | `addons/chartjs/`, then `./addons/build-chartjs.sh` |

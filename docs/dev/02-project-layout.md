@@ -21,7 +21,7 @@ kula/
 │   ├── sysinfo/            # Live hardware inventory for /api/system-info
 │   ├── tui/                # Bubble Tea terminal UI
 │   ├── backup/             # Cron-scheduled tier-file backups
-│   └── web/                # HTTP server, API, WS, auth, Ollama, Prometheus
+│   └── web/                # HTTP(S) server, API, WS, auth, Ollama, Prometheus
 │       └── static/         # Embedded SPA (HTML/CSS/JS), fonts, icons
 │
 ├── addons/                 # Build / test / packaging / ops scripts

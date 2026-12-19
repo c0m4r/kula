@@ -65,7 +65,7 @@ the binary via `//go:embed`, so there are no runtime assets to ship.
 | `internal/config` | YAML parse, defaults, env overrides, tier validation | [Configuration](../user/04-configuration.md) |
 | `internal/collector` | Read `/proc`, `/sys`, app endpoints into a `Sample` | [Collector](04-collector.md) |
 | `internal/storage` | Tiered ring-buffer, aggregation, query | [Storage Engine](05-storage-engine.md), [Codec](06-storage-codec.md) |
-| `internal/web` | HTTP server, REST API, WebSocket, auth, Ollama proxy, Prometheus | [Web Server & API](07-web-server-api.md) |
+| `internal/web` | HTTP server (HTTPS with `web.tls`), REST API, WebSocket, auth, Ollama proxy, Prometheus | [Web Server & API](07-web-server-api.md) |
 | `internal/sandbox` | Landlock filesystem + network confinement | [Sandbox](09-sandbox.md) |
 | `internal/tui` | Bubble Tea terminal dashboard | [Frontend](10-frontend.md) |
 | `internal/i18n` | Embedded locale lookup with English fallback | [i18n](11-i18n.md) |

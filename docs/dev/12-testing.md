@@ -38,7 +38,7 @@ Notable suites:
 |------|-------|
 | Collectors | `cpu_test.go`, `disk_test.go`, `network_test.go`, `memory_test.go`, `process_test.go`, `system_test.go`, `containers_test.go`, `app_test.go` |
 | Storage | `store_test.go`, `tier_test.go`, `codec_test.go`, `snapshot_test.go`, `migration_test.go`, `readonly_test.go` |
-| Web/security | `auth_test.go`, `server_test.go`, `websocket_test.go`, `ollama_test.go`, `prometheus_test.go`, `runtime_security_test.go` |
+| Web/security | `auth_test.go`, `server_test.go`, `tls_test.go`, `tls_go127_test.go`, `redirect_test.go`, `selfsigned_test.go`, `websocket_test.go`, `ollama_test.go`, `prometheus_test.go`, `runtime_security_test.go` |
 | Config | `config_test.go` |
 | Sandbox | `sandbox_test.go`, `rules_test.go`, `serve_sandbox_test.go` and `tui_sandbox_test.go` (cmd/kula) |
 | Backup | `backup_test.go`, `cron_test.go` |
@@ -50,7 +50,112 @@ Collectors are driven against synthetic `/proc` and `/sys` fixture trees under
 on any machine. The sandbox tests are mostly *negative* tests — they assert that forbidden
 writes/exec/network actually fail once Landlock is enforced, as far as the kernel's Landlock ABI
 enforces it — and `TestServeUnderTheSandbox` checks that every collector and listener still
-reaches its target under it.
+reaches its target under it, running `kula serve` four times: with the web server on a Unix
+socket, on TCP, over HTTPS (`web.tls`, whose certificate directory must be the one grant it
+adds and whose certificate must be announced in the log), and over HTTPS with its own
+certificate (no grant added; Kula must write the self-signed pair into its storage directory
+under the sandbox, the key `0600`, and serve it to a client that verifies it as `kula.local`). Over HTTPS, a plain request to the port must
+be redirected to the same URL over `https://`. `TestWebTLSGrants` (`rules_test.go`)
+pins what `web.tls` grants, and `TestSandboxKeepsRenewedTLSFilesReadable` (`sandbox_test.go`)
+renews the certificate and key from outside an enforced child process in each way a deployment
+does (renamed over, certbot's symlinks moved, a mounted secret's directory swapped, rewritten in
+place) and requires the child to read the new files and nothing beside them. See
+[Landlock Sandbox](09-sandbox.md#the-https-certificate-webtls).
+
+[`tls_test.go`](../../internal/web/tls_test.go) starts the real `Server` with `web.tls` on a
+loopback port and a certificate from a test CA. The listener must:
+
+- complete a handshake at TLS 1.3 only, with one of its three AEAD suites, and refuse clients
+  capped at TLS 1.2, 1.1 and 1.0 whatever suites they offer (`TestTLSListenerSpeaksOnlyTLS13`);
+- agree a hybrid post-quantum key exchange with a client that supports one, asking for it when
+  the client's first key share was X25519, agree each listed group alone and refuse P-521
+  (`TestTLSListenerPrefersPostQuantumKeyExchange`), and keep its set under
+  `GODEBUG=tlsmlkem=0` (`TestTLSKeyExchangesDoNotFollowGODEBUG`, in `tls_go127_test.go`, built
+  from Go 1.27 on: Go 1.26 applies `GODEBUG` to a named set too, and its own client then offers
+  no hybrid either);
+- serve HTTP/2 with HSTS (`web.tls.hsts` on) and a `Secure`, `HttpOnly`, `SameSite=Strict`
+  session cookie recorded as issued over HTTPS, and HTTP/1.1 to a client that asks only for it
+  (`TestTLSServesHTTP2WithHSTSAndASecureCookie`), and the live stream over `wss`
+  (`TestTLSWebSocket`);
+- send `Strict-Transport-Security` only with `web.tls.hsts` and security headers on, never by
+  default, and behind a trusted proxy without `web.tls` on `X-Forwarded-Proto: https` alone
+  (`TestHSTSIsSentOnlyWhenAsked`);
+- refuse a state-changing request and a WebSocket upgrade whose `Origin` (or, without one,
+  `Referer`) is `http://` on its own host and port, or has no scheme, and accept `https://`
+  (`TestOriginOverHTTPSMustBeHTTPS`); `TestSameOrigin` pins when the scheme counts: on Kula's own
+  TLS listener and behind a trusted proxy that says `https`, never over plain HTTP;
+- answer a `HEAD` of the dashboard page over HTTP/2, whose response ends at its headers, with a
+  `200` and log it as one: the page is rendered whole before it is sent, where written piece by
+  piece its second write failed and was logged as a template error and a `500`
+  (`TestTLSHeadOfThePageOverHTTP2`);
+- answer a plain HTTP request with nothing of Kula's, on each listener of a dual-stack bind
+  too: a redirect to `https://` with `redirect_http`, a `400` without, and TLS 1.3 on the same
+  port either way (`TestTLSListenerServesNothingInTheClear`);
+- not start, with the port left closed, on a missing certificate or key, a key of another
+  certificate, a file that is no certificate, a 1024-bit RSA key, a file over 1 MiB, a FIFO or
+  a directory in place of a file, or a Unix socket (`TestTLSStartFailsClosed`);
+- present a certificate and key renamed over the old ones, keeping the old certificate while
+  only one of the two is new and logging that once (`TestTLSListenerPresentsARenewedCertificate`);
+- log failed handshakes only at `web.logging.level: debug`, and other server errors at every
+  level (`TestTLSHandshakeErrorsAreLoggedAtDebugLevelOnly`);
+- stop when `Shutdown` comes before `Start` has begun serving, the redirect server with it,
+  without a data race (`TestTLSShutdownRacingStart`).
+
+`TestCertStoreKeepsTheCertificateItCannotReplace` drives the certificate store through every
+state its files can be in: unchanged, within the check interval, missing, torn, restored,
+rewritten in place, weak, expired, unreadable and then readable. `TestWeakChain` pins the
+weak-chain rules, `TestDescribeCertificate` the startup line and the validity warning, and
+`TestPlainListenerStaysPlain` that nothing changes without `web.tls`. `TestLoadValidatesWebTLS`
+(`internal/config`) pins the refusals at config load (a certificate without its key and the
+reverse, relative paths, a Unix socket, `KULA_UNIX_SOCKET` included), that `redirect_http` is
+on and `hsts` off unless set, and that `web.tls` with neither certificate nor key loads.
+`TestLoadSessionsDropsThoseIssuedInTheClearBehindTLS` (`auth_test.go`) restores, behind
+`web.tls`, only the sessions whose cookie was issued with `Secure`, logs how many it dropped,
+and restores all of them without `web.tls`.
+
+[`redirect_test.go`](../../internal/web/redirect_test.go) covers plain HTTP on the HTTPS port:
+
+- `TestPlainHTTPIsRedirectedToHTTPS` pins the answer to each kind of plain request: a `307` to
+  the same host, port, path and query for a `GET` or `HEAD` (by address, by name with and
+  without a port, by IPv6 address, over HTTP/1.0 with a `Host`, with a cookie, with a path like
+  `//evil.example/x`), with no body; a `400` for a `POST`, a `DELETE`, a bearer token, a
+  password, no `Host`, another server's URL, a `Host` with a path or a user, `OPTIONS *` and
+  bytes that are not HTTP. Every answer closes the connection and carries no page, data or
+  HSTS header.
+- `TestPlainHTTPLinkEndsAtTheHTTPSPage`: a client that follows an `http://` link arrives at the
+  page over TLS 1.3, and the access log shows `[HTTP] 127.0.0.1 GET /health 307 …`.
+- `TestPlainRequestsAreLoggedByTheirPeer`: with `trust_proxy` on, that line still names the
+  connection's address, not the `X-Forwarded-For` a plain request carries.
+- `TestSilentConnectionsDoNotHoldUpTheListener`: twenty connections that send nothing do not
+  delay a TLS handshake or a plain request, and are closed after `firstByteTimeout`.
+- `TestPlainSideStopsOnItsOwn`: closing the plain side ends its `Accept` (which
+  `http.Server.Close` waits for), drops plain connections after it, leaves the TLS side
+  accepting with the first byte given back, and closing the listener ends both.
+- `TestRedirectableHost` pins which `Host` values may go into a `Location`, and
+  `TestRedirectIsOffWithoutTheSetting` that `redirect_http: false` leaves no redirect server and
+  `net/http`'s own `400`.
+
+[`selfsigned_test.go`](../../internal/web/selfsigned_test.go) covers the certificate Kula makes
+without `cert` and `key`:
+
+- `TestSelfSignedCertificateIsMadeKeptAndPresented`: a start makes it in the storage directory
+  and presents it; a client that trusts it verifies it as `kula.local` and as `localhost`; it
+  is ECDSA P-384, not a CA, for server auth only, valid 730 days and not weak by `weakChain`;
+  the key is `0600` in a `0700` directory; the log has the reason, the startup line, the two
+  names and the fingerprint; the next start, with another listen address and `allowed_hosts`,
+  presents the same certificate and makes none.
+- `TestSelfSignedCertificateSaysNothingOfTheHost`: with every address bound and names and
+  addresses in `allowed_hosts`, the certificate names `kula.local` and `localhost` alone, no
+  address (loopback included), subject and issuer `CN=kula.local,O=Kula self-signed`, and its
+  bytes hold neither the machine's name nor the configured ones.
+- `TestSelfSignedCertificateIsRemadeOnlyWhenItMust` drives `ensure` through each case: none,
+  kept, 30 days before the end and not a day earlier, one that names a host (as an earlier
+  build made them), a torn file, another certificate's key, and a directory it cannot write to.
+- `TestSelfSignedCertificateIsRenewedWhileRunning`: a running server that finds its own
+  certificate ten days from its end presents a new one, the one kept, logs its fingerprint, and
+  does not replace it again.
+- `TestSelfSignedStartFailsClosed`: a certificate Kula cannot write stops `Start` with the port
+  closed, and a certificate without its key is not taken for none.
 
 Tests never use the real `~/.kula`. A config loaded without a storage directory falls back from
 `/var/lib/kula` to `$HOME/.kula`, creating it and writing a probe file there, so a test that
@@ -369,17 +474,27 @@ three levels:
   boots `kula serve` on 127.0.0.1 per posture, each with its own config, storage and
   `KULA_DIRECTORY`. It runs the scanner in-process with `-json` against each and asserts the exit
   status and, for every catalog ID, FAIL, WARN, ERROR, SKIP or not reported; any ID a table does
-  not name must PASS. It also reads each instance's log: nothing panicked, and with the AI
-  assistant on, no scan started a chat. The postures: auth off, and under a `Host` name Kula
-  refuses (exit 3, `DISC-003`); auth on with a metrics token and the assistant, with `-fuzz`, and
-  with `-aggressive -fuzz`; auth off with `-aggressive -fuzz`; `web.base_path` (and its root,
-  which is not Kula: exit 2); `web.unix_socket` with `-unix`; refused credentials (exit 3), a
-  mistyped `-only` and an unreachable port (exit 2); and three weakened servers the scan must
-  notice, origin validation off, `allowed_hosts: ["*"]` and security headers off, the first two
-  also with the matching `-expect`. It runs with `go test ./cmd/kula-scan` and so in
-  `./addons/check.sh` (about 2.5 s with a warm build cache), and `go test -short` skips it.
-  `KULA_SCAN_SLOW=1` adds `DOS-SLOWLORIS` and `DOS-CONNFLOOD`, which wait out Kula's 30 s read
-  timeout (about a minute more):
+  not name must PASS. It also reads each instance's log: nothing panicked, no page failed to
+  render, and with the AI assistant on, no scan started a chat. The postures: auth off, and
+  under a `Host` name Kula refuses (exit 3, `DISC-003`); auth on with a metrics token and the
+  assistant, with `-fuzz`, and with `-aggressive -fuzz`; auth off with `-aggressive -fuzz`;
+  `web.tls` (Kula's own HTTPS listener, with a certificate from the test's CA) with
+  `redirect_http` off and `hsts` on, under `-aggressive -fuzz` and
+  `-expect tls,tls13,pq,hsts`, where `HDR-008`, `AUTH-009`, `TLS-001` to `TLS-008`, `CSRF-005`,
+  `WS-003`, `DOS-PLAINSLOW` and `DOS-PLAINBOMB` must PASS (`TLS-007` on the `400`); `web.tls`
+  with the redirect on and `hsts` off, as by default, under `-aggressive -fuzz`, where the same
+  must PASS (`TLS-007` on the redirect) but `HDR-008`, which warns and, under `-expect hsts`,
+  fails (exit 1), and where a scan of the port's `http://` URL ends on `DISC-001` (exit 2);
+  `web.tls` with the self-signed certificate Kula makes, scanned with `-insecure`, where
+  `HDR-008` and `TLS-004` warn and, under `-expect tls`, `TLS-004` fails (exit 1);
+  `web.base_path` (and its root, which is not Kula: exit 2); `web.unix_socket` with `-unix`;
+  refused credentials (exit 3), a mistyped `-only` and an unreachable port (exit 2); and three
+  weakened servers the scan must notice, origin validation off, `allowed_hosts: ["*"]` and
+  security headers off, the first two also with the matching `-expect`. It runs with
+  `go test ./cmd/kula-scan` and so in `./addons/check.sh` (about 10 s with a warm build cache),
+  and `go test -short` skips it. `KULA_SCAN_SLOW=1` adds `DOS-SLOWLORIS`, `DOS-CONNFLOOD` and
+  `DOS-SILENT`, which wait out Kula's 30 s read timeout or its wait for a connection's first
+  byte (about a minute and a half more):
 
   ```bash
   go test -race -run TestScanJudgesTheRealKula -v ./cmd/kula-scan

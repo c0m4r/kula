@@ -11,6 +11,9 @@ a shared middleware chain.
 | File | Role |
 |------|------|
 | [`server.go`](../../internal/web/server.go) | HTTP server, listeners, routing, middleware, templates, SRI, config endpoint |
+| [`tls.go`](../../internal/web/tls.go) | The `web.tls` HTTPS listener: TLS configuration, certificate loading, checks and reload, handshake-error log filter |
+| [`selfsigned.go`](../../internal/web/selfsigned.go) | The self-signed certificate `web.tls` presents without `cert` and `key`: its names, when it is made, writing it, its fingerprint |
+| [`redirect.go`](../../internal/web/redirect.go) | Plain HTTP on the HTTPS port (`web.tls.redirect_http`): the listener split by first byte, the redirect server |
 | [`history_sections.go`](../../internal/web/history_sections.go) | Optional history response section filtering |
 | [`history_response.go`](../../internal/web/history_response.go) | History query slots and the streamed history response |
 | [`system_info.go`](../../internal/web/system_info.go) | `/api/system-info` handler and hardware inventory response |
@@ -29,8 +32,163 @@ a shared middleware chain.
   listening). A socket whose mode cannot be set is closed (which removes it) and `Start` fails:
   left at the umask's mode it could admit clients `unix_socket_mode` keeps out.
 
-`Server.Shutdown(ctx)` saves sessions to disk and gracefully stops the HTTP server (called with
-a 5-second timeout on `SIGINT`/`SIGTERM`).
+`Server.Shutdown(ctx)` saves sessions to disk, closes the redirect server of
+`web.tls.redirect_http` at once, and gracefully stops the HTTP server (called with a 5-second
+timeout on `SIGINT`/`SIGTERM`).
+
+### HTTPS (`web.tls`)
+
+With `web.tls.enabled`, [`tls.go`](../../internal/web/tls.go) makes the TCP listeners HTTPS
+ones. `Start` gets the certificate (`openCertStore`) **before** `createListeners` opens a port,
+so a pair it cannot present, or a self-signed certificate it cannot write, returns an error with
+the port never opened (`main` logs `Web server error: …` and exits). It then wraps every TCP
+listener, both of a dual-stack pair, in `tls.NewListener` (`tlsListeners`), so no listener is
+left serving in the clear. A plain-HTTP request on the port goes to the redirect server
+([below](#plain-http-on-the-https-port)); with `redirect_http: false` it fails the
+handshake, and `net/http` answers it with its own `400 Bad Request`
+(`Client sent an HTTP request to an HTTPS server.`) when its first five bytes are `GET /`,
+`HEAD `, `POST `, `PUT /` or `OPTIO`, and closes any other unanswered. Either way none of Kula's
+handlers run. Config loading refuses `web.tls` with `web.unix_socket` (`validateWebTLS`), and
+`Start` refuses it again.
+
+- **TLS configuration** (`newTLSConfig`): `MinVersion` TLS 1.3, `CurvePreferences` set to
+  `tlsKeyExchanges` (X25519MLKEM768, SecP256r1MLKEM768, SecP384r1MLKEM1024, X25519, P-256,
+  P-384), ALPN `h2` and `http/1.1`, and `GetCertificate` from the certificate store. Why it is
+  fixed, and where `GODEBUG` still reaches it: [Security Model](08-security.md#https-webtls).
+- **Files** (`readPEMFile`): each is opened `O_NONBLOCK`, so that a FIFO cannot hold the open,
+  must be a regular file (`web.tls.key: <path> is not a regular file`), and is read up to
+  `maxPEMFile` (1 MiB).
+- **HTTP/2.** `httpSrv.HTTP2` caps concurrent streams per connection at 100
+  (`http2MaxStreams`; Go's default is 250). Only a TLS connection negotiates `h2`, so the plain
+  listener stays HTTP/1.1. Go's HTTP/2 server leaves extended CONNECT (RFC 8441) off unless
+  `GODEBUG=http2xconnect=1`, so browsers open `/ws` on an HTTP/1.1 connection of their own,
+  which gorilla/websocket needs. A response to `HEAD` ends at its headers there, and a handler's
+  second write fails: `renderTemplate` renders a page whole before sending it, and a handler
+  that writes in pieces must not treat a failed write as its own error.
+- **Certificate store** (`certStore`). `get` is `GetCertificate`: every handshake calls
+  `refresh`, which at most once per `certCheckInterval` (10 s) stats both files and loads the pair
+  again when either differs from the last load (`fileStamp`: the same file per `os.SameFile`,
+  size, modification time and ctime, so a `chmod` or `chown` counts) or when that load failed.
+  No goroutine watches the files. The certificate in use is an `atomic.Pointer`; a handshake that
+  finds another one looking (`TryLock`) presents it without waiting. The files are stamped before
+  they are read, so one replaced during a load is loaded again at the next look. A failed load
+  (`loadCertificate`: unreadable, over 1 MiB, not matching, or `weakChain`) keeps the certificate
+  in use and is logged once per distinct error. A load of the same chain logs nothing; a new
+  chain, or the first load after a failure, logs `TLS certificate reloaded: …`, plus a warning
+  when its dates do not cover now. When the certificate is Kula's own (`own` set), a look first
+  checks whether the one presented is within `selfSignedRenewBefore` (30 days) of its end, and
+  if so has `own.make` write a new pair into the same files, which the same look then finds
+  changed and loads; the reload also logs `Security Note: Kula made a new self-signed
+  certificate, which browsers warn about again: its SHA-256 fingerprint is …`. A pair it cannot
+  make logs `Warning: the self-signed TLS certificate ends on <date> and could not be replaced:
+  …` once per distinct error, and is tried again at each look.
+- **Error log.** `httpSrv.ErrorLog` writes through `serverErrorLog`, which drops lines starting
+  `http: TLS handshake error` unless `web.logging` is enabled at level `debug`, and passes every
+  other server error.
+- **Log lines.** At startup `TLS 1.3 only, with the certificate for <names>, <key>, issued by
+  "<CN>" | self-signed, valid until <date>` (`describeCertificate`), a `Security Warning` when
+  the certificate is outside its dates (`validityWarning`), and
+  `Web UI listening on https://<address><base_path>` per listener. With Kula's own certificate,
+  `Made a self-signed TLS certificate: <reason>` before them when this start made one, and at
+  every start a `Security Note` with the certificate's path, the two names it carries and its
+  SHA-256 fingerprint (`fingerprint`: colon-separated hex pairs, as browsers and
+  `openssl x509 -fingerprint` show it). With `web.tls.hsts` and `web.security.headers`, a
+  `Security Note: web.tls.hsts is on: …`.
+
+A handshake must finish within `net/http`'s TLS handshake timeout, the shorter of
+`ReadTimeout` and `WriteTimeout`: 30 s, counted from when the connection reaches `httpSrv`; with
+`redirect_http`, the client has first had up to 10 s to send its first byte.
+
+Over TLS (`requestIsHTTPS`: `r.TLS != nil`, or a trusted `X-Forwarded-Proto: https`) the session
+cookie gets `Secure`, and `CreateSessionFor` records that on the session (`secure`, saved in
+`sessions.json`). With `web.tls`, `NewServer` sets `auth.secureOnly`, and `LoadSessions` drops
+every saved session without it, logging `Dropped N session(s) issued over plain HTTP, …`: a
+cookie without `Secure` is also sent to `http://`, in the clear. `sendsHSTS` decides
+`Strict-Transport-Security` (`max-age=31536000; includeSubDomains`, under
+`web.security.headers`): with `web.tls`, `web.tls.hsts` on a request that came over TLS, and
+nothing else; without it, a trusted `X-Forwarded-Proto: https`, as before `web.tls` existed.
+Over TLS, `sameOrigin` also requires the `https` scheme of an `Origin` or `Referer` (CSRF and
+the WebSocket upgrade; [Security Model](08-security.md#csrf-protection)).
+
+#### Self-signed certificate
+
+`openCertStore` takes `web.tls.cert` and `web.tls.key` when either is set; one without the other
+is an error, which config loading reports first. With neither, `newSelfSigned` names the files
+`<storage.directory>/tls/cert.pem` and `key.pem`, and `ensure` decides whether the pair there
+will do.
+
+The certificate names nothing of the host, by design: anyone who reaches the port reads it
+before any login, so a host name, an `allowed_hosts` entry or an interface address in it would
+tell them what the machine is called and where it is. It carries `selfSignedNames`
+(`kula.local`, then `localhost`) and nothing else, the same on every host; the configuration and
+the host are never read for it. A client that verifies it asks for one of the two (`curl
+--resolve`, Prometheus's `tls_config.server_name`, a hosts-file entry), or reaches Kula as
+`localhost`.
+
+- **`ensure`** makes a new pair, returning the reason `openCertStore` logs, when there is none
+  (`there was none`), when `loadCertificate` refuses the one kept (`the one kept cannot be used
+  (…)`), when that one is within 30 days of its end (`the one kept ends on <date>`), or when it
+  names anything but the two names (`namesNoHost`: the subject CN, the DNS names in order, no
+  IP address, e-mail address or URI), as one an earlier build made does (`the one kept names
+  more than kula.local and localhost`). Nothing about the host or its configuration is a reason
+  for a new one.
+- **`make`** writes an ECDSA P-384 key (`selfSignedCurve`) and a certificate signed by it with
+  ECDSA-SHA384: a random 127-bit serial, subject and issuer `CN=kula.local, O=Kula self-signed`,
+  the two DNS names, valid from an hour back (for clients whose clock is behind) for
+  `selfSignedValidity` (730 days, within the 825 Apple's platforms allow a certificate their
+  user trusts), key usage digital signature, extended key usage server auth, basic constraints
+  present and not a CA. The directory is created `0700`. Each file is written to `<name>.new`
+  and renamed over the old one (`writeFileAtomic`): the certificate (`0644`) first, the key
+  (`0600`) last, so a reader between the two finds a pair that does not match, which the
+  certificate store waits out.
+
+The store returned has `own` set, so it renews the certificate while Kula runs (above).
+
+#### Plain HTTP on the HTTPS port
+
+With `web.tls.redirect_http` (default `true`), `NewServer` creates `redirectSrv`, and
+`tlsListeners` puts a `splitListener` ([`redirect.go`](../../internal/web/redirect.go)) between
+each TCP listener and `tls.NewListener`:
+
+- **Split by the first byte.** The split listener's own goroutine accepts TCP connections and
+  hands each to a goroutine of its own (`sort`), which reads the first byte under
+  `firstByteTimeout` (10 s); a connection that sends nothing in that time, or closes, is closed.
+  The byte is never read in `Accept`: one silent client would hold up every connection behind
+  it (`TestSilentConnectionsDoNotHoldUpTheListener`). An `Accept` error other than a closed
+  listener is waited out, 5 ms doubling up to 1 s, as `net/http`'s own accept loop does.
+- **Two sides.** `0x16`, the record type of a TLS handshake, which no HTTP request starts with,
+  sends the connection to the split listener's `Accept`, which `tls.NewListener` wraps for
+  `httpSrv`. Any other byte sends it to `plainListener`, which `redirectSrv` serves.
+  `firstByteConn` gives the byte read back to whoever reads the connection next.
+- **Closing.** `plainListener.Close` closes the plain side only: `redirectSrv.Close` waits for
+  its `Accept` loop, which must end while the TCP listener stays open for TLS, and plain
+  connections that come after are dropped (`TestPlainSideStopsOnItsOwn`). Closing the TCP
+  listener ends both sides.
+- **The redirect server** (`newRedirectServer`): `ReadHeaderTimeout`, `ReadTimeout` and
+  `WriteTimeout` 5 s, `MaxHeaderBytes` 8 KiB, keep-alives off (one request per connection, with
+  `Connection: close`), `DisableGeneralOptionsHandler` (`net/http` would otherwise answer
+  `OPTIONS *` with a `200` of its own), and an `ErrorLog` that discards: what it cannot parse is
+  noise on the port, which `net/http` answers with its own `400`, unlogged. The handler is
+  `redirectToHTTPS` in `loggingMiddleware` with the tag `HTTP`, and nothing else: none of Kula's
+  routes, middleware, headers or sessions.
+- **`redirectToHTTPS`** answers `307 Temporary Redirect`, `Location: https://<Host><RequestURI>`
+  and no body, to a `GET` or `HEAD` without an `Authorization` header whose target is a path
+  (not a proxy's absolute URL) and whose `Host` passes `redirectableHost`: present, at most 261
+  bytes, letters, digits and `.-_:[]` only. Anything else gets `400` with `plainHTTPRefusal`,
+  the words `net/http` answers a plain request on a TLS listener with. An HTTP/1.1 request
+  without `Host`, or with one `net/http` finds malformed, never reaches it: the server answers
+  `400 Bad Request: missing required Host header` (or `malformed Host header`) itself, unlogged.
+  Why these rules:
+  [Security Model](08-security.md#plain-http-on-the-https-port).
+
+`Start` serves `redirectSrv` on each plain side, then `httpSrv` on the TLS listeners.
+`Shutdown` closes `redirectSrv` (`Close`: a redirect has nothing to finish), then shuts
+`httpSrv` down gracefully, which closes the TCP listeners and with them both sides. Both servers
+are built in `NewServer`, so a `Shutdown` that comes before `Start` stops them too
+(`TestTLSShutdownRacingStart`). Without `redirect_http` there is neither the split nor
+`redirectSrv`: a plain request fails the handshake and gets `net/http`'s own `400` or a closed
+connection ([above](#https-webtls); `TestRedirectIsOffWithoutTheSetting`), and a silent one is
+closed at the 30 s handshake timeout.
 
 ## Routing & base path
 
@@ -76,7 +234,11 @@ gzip (if `enable_compression`) wraps `securityMiddleware` (headers), then the ba
 then, while auth is disabled on a TCP listener, the `Host` check against DNS rebinding (every
 route but `/health` and `/status`; see [Security Model](08-security.md#dns-rebinding)); per
 route the chain is CORS → auth → CSRF → logging (`[API]`/`[WEB]` tagged) → handler. Security headers, CSP nonce, and
-SRI behavior are detailed in [Security Model](08-security.md).
+SRI behavior are detailed in [Security Model](08-security.md). The redirect server of
+`web.tls.redirect_http` has none of this chain, only its own `[HTTP]`-tagged logging
+([above](#plain-http-on-the-https-port)), which names each request by its peer address whatever
+`trust_proxy` says: a proxy in front of `web.tls` speaks TLS to it, so `X-Forwarded-For` on a
+plain request is anyone's to write (`TestPlainRequestsAreLoggedByTheirPeer`).
 
 ## REST API details
 
@@ -247,7 +409,8 @@ policy instead (the Ollama chat stream sends `no-cache`).
 [`websocket.go`](../../internal/web/websocket.go):
 
 - Upgrades only same-origin requests (Origin validation; non-browser clients without an Origin
-  header are allowed). Cross-origin upgrades are rejected (CSWSH protection).
+  header are allowed). Cross-origin upgrades are rejected (CSWSH protection), and over HTTPS so
+  is an `http://` origin of the same host and port (`sameOrigin`).
 - Enforces a **global** connection cap (`max_websocket_conns`, default 100) and a **per-IP** cap
   (`max_websocket_conns_per_ip`, default 5).
 - `Server.BroadcastSample(sample)` fans the latest sample out to all non-paused clients. A

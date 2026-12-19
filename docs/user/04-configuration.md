@@ -232,6 +232,7 @@ web:
   base_path: ""           # mount under a URL prefix, e.g. "/kula"
   # unix_socket: /run/kula/kula.sock   # listen on a Unix socket (no TCP listener)
   # unix_socket_mode: "0660"
+  # tls: ...              # serve HTTPS by Kula itself, see web.tls below
   enable_compression: true
   minify_assets: true     # serve the dashboard's CSS/JS minified
   max_websocket_conns: 100
@@ -246,14 +247,15 @@ Key points:
   and its JSON API.
 - **`base_path`** serves *every* route (UI, API, WebSocket, `/metrics`, `/health`) under a
   prefix — for reverse proxies that forward the prefix intact. See
-  [Reverse Proxy & TLS](13-reverse-proxy.md).
+  [HTTPS & Reverse Proxy](13-reverse-proxy.md).
 - **`unix_socket`** replaces the TCP listener — ideal behind a local nginx. If the socket's
   permissions cannot be set to `unix_socket_mode`, Kula removes it and does not start. Its path
   can be at most 107 bytes long.
 - **`max_websocket_conns`** and **`max_websocket_conns_per_ip`** cap live dashboard
   connections; each must be at least 1 while the web server is enabled.
 - **`trust_proxy`** believes two headers from a reverse proxy: `X-Forwarded-Proto: https`
-  (sets the `Secure` cookie flag and HSTS) and the rightmost `X-Forwarded-For` address (of the
+  (sets the `Secure` cookie flag and, without `web.tls`,
+  [HSTS](13-reverse-proxy.md#hsts)) and the rightmost `X-Forwarded-For` address (of the
   header's last line), which becomes the client IP for the login, WebSocket and AI-chat limits
   and the access log; a value that is not an address counts as the proxy's own. Enable it only
   when every request reaches Kula through that proxy, and have the proxy set the header (nginx:
@@ -264,6 +266,66 @@ Key points:
   scripts once at startup, cutting their transfer size by about a third (a quarter on top of
   `enable_compression`). Set it to `false` to serve the readable sources, e.g. to debug the
   dashboard in browser developer tools.
+
+### `web.tls`
+
+Serve HTTPS on `web.listen`/`web.port`, by Kula itself. Off by default: in
+`config.example.yaml`, set `enabled: true` in the `tls:` block. Setup with certbot, a
+self-signed certificate, a CA's certificate or Docker:
+[HTTPS & Reverse Proxy](13-reverse-proxy.md#native-https).
+
+```yaml
+  tls:
+    enabled: false        # serve HTTPS, and nothing of Kula's in the clear, on the TCP listener
+    cert: ""              # absolute path of the PEM certificate chain, the server's certificate first
+    key: ""               # absolute path of its PEM private key (neither: a self-signed certificate)
+    redirect_http: true   # redirect a plain http:// GET or HEAD to https://, on the same port
+    hsts: false           # send Strict-Transport-Security
+```
+
+- **Every TCP listener speaks HTTPS**, both of them when `listen` is empty; no second port is
+  opened. A plain HTTP request to the port, with **`redirect_http`** on (the default), is
+  redirected (`307`) to the same URL over `https://`, same host and port, when it is a `GET` or
+  `HEAD` without an `Authorization` header. Any other plain request gets `400`
+  (`Client sent an HTTP request to an HTTPS server.`), so that a client that sends credentials
+  to `http://` fails instead of being sent on and sending them in the clear at every request.
+  With `redirect_http: false`, a plain request gets that `400` or a closed connection. Nothing
+  of Kula's is answered in the clear either way
+  ([details](13-reverse-proxy.md#plain-http-on-the-https-port)).
+- **`hsts`** sends `Strict-Transport-Security: max-age=31536000; includeSubDomains` (with
+  `security.headers`). A browser that trusts the certificate then uses HTTPS only for the host
+  name, on every port and for its subdomains, for a year, also after `web.tls` is turned off;
+  other plain-HTTP services under the name stop opening in it. Hence off by default
+  ([details](13-reverse-proxy.md#hsts)).
+- **Without `cert` and `key`**, Kula makes a self-signed certificate and keeps it in
+  `<storage.directory>/tls/`. It names `kula.local` and `localhost` and nothing of the host, as
+  anyone who reaches the port can read it. Browsers warn about it: accept it only when they show
+  the SHA-256 fingerprint Kula logs at every start. Kula replaces it only when it is missing or
+  cannot be loaded, 30 days before it ends (without a restart), or when it names more than
+  those two names ([details](13-reverse-proxy.md#self-signed-certificate)).
+- **Refused at load:** a `cert` without a `key` or a `key` without a `cert`, a relative path,
+  or `web.tls` together with `unix_socket` (or `KULA_UNIX_SOCKET`): a Unix socket is local.
+  While `enabled` is false the paths are not checked.
+- **Kula does not start**, and never falls back to plain HTTP, when the certificate or key is
+  missing, unreadable, not a regular file or larger than 1 MiB, when they do not match, when
+  the key is passphrase-protected, or when the chain is weak
+  ([requirements](13-reverse-proxy.md#certificate-requirements)); nor when it cannot write its
+  self-signed certificate. A certificate outside its validity dates is presented, with a
+  `Security Warning` in the log.
+- **The protocol is fixed:** TLS 1.3 only, with a hybrid post-quantum key exchange
+  (X25519MLKEM768, SecP256r1MLKEM768, SecP384r1MLKEM1024) for every client that supports one,
+  and HTTP/2. No setting enables TLS 1.2, a cipher suite or a key exchange; a client that needs
+  one is refused (see [Protocol and clients](13-reverse-proxy.md#protocol-and-clients)).
+- **Renewal without a restart:** at a handshake, at most once every 10 seconds, Kula looks at
+  both files and loads them again when they changed. A pair it cannot load leaves the
+  certificate in use and is logged. Keep both files, and nothing else, in a directory of their
+  own, readable by Kula's user: the sandbox opens that directory for reading, which lets Kula
+  read a file renamed into it ([why](13-reverse-proxy.md#renewal-without-a-restart)).
+- **The session cookie's `Secure` flag** follows by itself; `trust_proxy` is only for a proxy
+  in front. The restart that turns `web.tls` on drops the sessions signed in over plain HTTP,
+  whose cookies lack it: their users sign in again.
+- **Failed handshakes**, which anyone who reaches the port can cause, are logged only at
+  `web.logging.level: debug`.
 
 ### `web.security`
 
@@ -281,9 +343,10 @@ Key points:
 Defaults preserve strict behavior. Relax these to embed Kula in an `<iframe>` or to allow
 cross-origin browser access. When `allowed_origins` is non-empty, CORS headers are sent for
 matching origins, those origins pass `origin_validation`, and session cookies switch to
-`SameSite=None; Secure` (requires HTTPS or `trust_proxy` + `X-Forwarded-Proto: https`). Each
-entry is an origin as a browser sends it, `scheme://host[:port]`: an `http`/`https` page, or an
-app webview or browser extension with its own scheme (`tauri://localhost`,
+`SameSite=None; Secure` (requires HTTPS: [`web.tls`](#webtls), or `trust_proxy` +
+`X-Forwarded-Proto: https`). Each entry is an origin as a browser sends it,
+`scheme://host[:port]`: an `http`/`https` page, or an app webview or browser extension with its
+own scheme (`tauri://localhost`,
 `chrome-extension://<id>`). Case, a trailing slash and a default port are normalized at
 startup, and an entry with a path, a wildcard, no scheme or a port outside 1–65535 stops it
 with an error. Keep `origin_validation` on alongside `allowed_origins`: with it off, those
@@ -309,7 +372,8 @@ you do not trust (a public Wi-Fi), they are no protection: enable auth there.
 Any other name gets `403 {"error": "host not allowed: …"}`, logged once per name; `/health`
 and `/status` stay open to probes, and so does `/metrics` when it has a bearer token. **Add the
 name you reach Kula by** if it is a regular DNS name, such as `kula.example.com` from internal
-DNS or a reverse proxy that forwards `Host` (see [Reverse Proxy](13-reverse-proxy.md)). Entries
+DNS, a certificate's public name with [`web.tls`](#webtls), or a reverse proxy that forwards
+`Host` (see [HTTPS & Reverse Proxy](13-reverse-proxy.md)). Entries
 are host names or IP addresses, an IPv6 address with or without brackets; case, a port and a
 trailing dot are ignored. An entry no `Host` can match stops startup: one with a scheme, path,
 wildcard, whitespace, an empty label (`.example.com`, `a..b`) or a port that is not a number
@@ -392,10 +456,12 @@ applied whenever the browser reports `prefers-reduced-motion`, regardless of thi
     level: "perf"   # access | perf | debug
 ```
 
-- `access` — request lines (`[API]` / `[WEB]` tags, client IP, method, escaped path, status).
+- `access` — request lines (`[API]` / `[WEB]` tags, client IP, method, escaped path, status);
+  with [`web.tls`](#webtls), `[HTTP]` for a plain HTTP request to the HTTPS port.
 - `perf` — adds storage fetch performance for `/api/history`.
-- `debug` — adds collector auto-discovery logging and WebSocket write errors (a dashboard that
-  disconnected or stopped reading).
+- `debug` — adds collector auto-discovery logging, WebSocket write errors (a dashboard that
+  disconnected or stopped reading) and, with [`web.tls`](#webtls), failed TLS handshakes
+  (`http: TLS handshake error from …`).
 
 ### `web.prometheus_metrics`
 

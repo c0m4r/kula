@@ -49,7 +49,7 @@ syscall filter denies a Landlock call. Kula keeps running without the sandbox. A
 ## Dashboard loads but shows no live data
 
 - Check the WebSocket isn't blocked. Behind a reverse proxy, make sure you forward
-  `Upgrade`/`Connection` headers (see [Reverse Proxy & TLS](13-reverse-proxy.md)).
+  `Upgrade`/`Connection` headers (see [HTTPS & Reverse Proxy](13-reverse-proxy.md)).
 - If you set `web.security.origin_validation: true` (default) and access Kula from a different
   origin, the WebSocket upgrade is rejected (CSWSH protection). Add the origin to
   `allowed_origins`.
@@ -106,11 +106,144 @@ Use `collection.mounts_detection` (or `KULA_MOUNTS_DETECTION`):
 
 Change `web.port` / `KULA_PORT`, or switch to a Unix socket with `web.unix_socket`.
 
+## HTTPS (`web.tls`)
+
+Setup and background: [HTTPS & Reverse Proxy](13-reverse-proxy.md#native-https).
+
+```
+Client sent an HTTP request to an HTTPS server.
+```
+
+A plain `http://` request reached the port where Kula serves HTTPS, and was not one Kula
+redirects: it was not a `GET` or `HEAD`, or it carried an `Authorization` header (a Prometheus
+bearer token, a script's password), or `web.tls.redirect_http` is `false`. Use `https://`, and
+replace a token or password sent this way: it crossed the network in the clear before the
+`400`. A browser that opens an `http://` address gets a `307` redirect to `https://` instead,
+and so does a health check or scraper that sends no credentials (the access log shows these as
+`[HTTP] … 307`); point those at `https://` too, as their first request still crosses the
+network in the clear. See
+[Plain HTTP on the HTTPS port](13-reverse-proxy.md#plain-http-on-the-https-port).
+
+**Too many redirects behind a reverse proxy**, or that `400` on every page: the proxy still
+connects to Kula with `http://` after `web.tls` was turned on. Point it at `https://`
+([A proxy in front of native HTTPS](13-reverse-proxy.md#a-proxy-in-front-of-native-https)).
+
+```
+Web server error: web.tls: making a self-signed certificate in /var/lib/kula/tls: …
+```
+
+With neither `web.tls.cert` nor `web.tls.key`, Kula makes its own certificate in `tls/` in the
+storage directory, created `0700`, and the reason after the colon says why it could not write
+there. Kula's user must be able to write `storage.directory` (for the packages,
+`/var/lib/kula`, `kula:kula 0750`) and `tls/` in it. A `tls/` made by another user, as when
+`sudo kula serve` was run once by hand, stays theirs, and Kula's user cannot write it
+(`open /var/lib/kula/tls/cert.pem.new: permission denied`): give it back, then restart Kula.
+
+```bash
+sudo chown -R kula:kula /var/lib/kula/tls
+```
+
+**You are signed out after turning `web.tls` on** (`Dropped N session(s) issued over plain
+HTTP, before web.tls was on: …` in the log): a session signed in over plain HTTP has a cookie
+without `Secure`, which browsers also send in the clear, so Kula does not keep it. Sign in once
+more.
+
+**The browser warns about the certificate** (`NET::ERR_CERT_AUTHORITY_INVALID`,
+`SEC_ERROR_UNKNOWN_ISSUER`, and the like): with neither `cert` nor `key`, Kula presents a
+[self-signed certificate](13-reverse-proxy.md#self-signed-certificate), which no browser
+trusts. Accept it only when the SHA-256 fingerprint the browser shows is the one Kula logs at
+startup (`Security Note: web.tls names no certificate, … the SHA-256 fingerprint …`). When the
+warning comes back for a certificate you accepted, compare again: browsers forget an accepted
+certificate after a while, and Kula may have made a new one, which its log shows as
+`Made a self-signed TLS certificate: …` at a start, or as `TLS certificate reloaded: …`
+followed by `Security Note: Kula made a new self-signed certificate, …` while running. A
+fingerprint that is not the latest one in Kula's log is not Kula's certificate: do not accept
+it.
+
+**The certificate does not name the address in the browser's address bar**
+(`NET::ERR_CERT_COMMON_NAME_INVALID`, `SSL_ERROR_BAD_CERT_DOMAIN`, curl's
+`no alternative certificate subject name matches target`): the startup line
+`TLS 1.3 only, with the certificate for …` lists what it names. Kula's self-signed certificate
+names `kula.local` and `localhost` only, on purpose: it must not tell whoever reaches the port
+the machine's name or addresses, and no setting adds one. The warning comes with the one above
+and is accepted with it, after the fingerprint check. A client that verifies the certificate
+asks for `kula.local` ([how](13-reverse-proxy.md#self-signed-certificate)). For a certificate
+that names your host, [make one](13-reverse-proxy.md#making-your-own-self-signed-certificate)
+or [get one from a CA](13-reverse-proxy.md#a-certificate-from-a-certificate-authority).
+
+**Another service on the same host name no longer opens over `http://`, or `http://` does not
+come back after `web.tls` was turned off**: the browser stored Kula's
+[HSTS](13-reverse-proxy.md#hsts) header (`web.tls.hsts: true`, or `Strict-Transport-Security`
+from a proxy with `trust_proxy`), and uses HTTPS only for that name, its subdomains and every
+port, for a year. Clear the browser's HSTS entry for the name; turning `hsts` off stops new
+browsers from storing it, not those that have.
+
+**The live stream does not connect over HTTPS**, and the log says
+`WebSocket upgrade blocked: Origin (http://kula.lan:27960) is not https, and the request came
+over HTTPS`, or a `POST` gets `403 invalid origin`: the page was loaded from `http://`, which
+over HTTPS is another origin ([CSRF protection](07-authentication.md#csrf-protection)). Open
+the dashboard at `https://`.
+
+```
+Web server error: web.tls.key: open /etc/kula/tls/privkey.pem: permission denied
+```
+
+Kula's user cannot read the file, and Kula exits. For the packaged service, make the directory
+and both files readable by the `kula` group (in Docker, group `101`):
+
+```bash
+sudo chown root:kula /etc/kula/tls /etc/kula/tls/fullchain.pem /etc/kula/tls/privkey.pem
+sudo chmod 0750 /etc/kula/tls
+sudo chmod 0640 /etc/kula/tls/fullchain.pem /etc/kula/tls/privkey.pem
+```
+
+certbot's own `/etc/letsencrypt/live` is readable by root alone: copy the files out with a
+[deploy hook](13-reverse-proxy.md#lets-encrypt-with-certbot).
+
+```
+Web server error: web.tls.cert … with web.tls.key …: tls: private key does not match public key
+```
+
+The key belongs to another certificate, or (`PEM inputs may have been switched`) `cert` and
+`key` name each other's file; a `cert` whose first certificate is not the server's (an
+intermediate first) fails the same way. A message ending in `2048 bits is the least Kula
+presents`, `SHA-256 is the least Kula presents` or `a curve TLS 1.3 does not sign with` means
+the certificate, or an intermediate, is too weak for Kula to present
+([requirements](13-reverse-proxy.md#certificate-requirements)): get a new one with a new key, for
+instance [ECDSA P-384](13-reverse-proxy.md#a-certificate-from-a-certificate-authority).
+`web.tls.key: … is not a regular file` names a directory, FIFO or device where the file should
+be. A `Failed to load config: web.tls…` error names a missing, relative or conflicting setting.
+
+**A renewed certificate is not presented.** Kula looks at the files at most every 10 seconds,
+and only when a client connects; a browser tab may keep the connection it opened before. Check
+the log:
+
+- `TLS certificate reloaded: …` — the new certificate is in use.
+- `Warning: TLS certificate not reloaded, the one loaded before stays in use: …` — the new
+  files cannot be loaded, for the reason given; Kula tries again at each look.
+- That warning ending in `permission denied`, after a startup line
+  `Warning: sandbox: web.tls.cert … is in …, a directory other files share` — the sandbox lets
+  Kula read only the files that were there at startup, not one renamed into their place. Move
+  the certificate and key into a directory of their own, such as `/etc/kula/tls`, and restart
+  Kula once.
+- No line at all in Docker: mount the directory holding the files, not the files themselves.
+
+**An old client cannot connect** (curl and other OpenSSL tools say
+`tlsv1 alert protocol version`; others a generic handshake failure): Kula speaks TLS 1.3 only,
+and no setting changes that. Update the
+client, or put a [reverse proxy](13-reverse-proxy.md#tls-termination-at-a-proxy) in front for
+it. Failed handshakes are logged only at `web.logging.level: debug`, as
+`http: TLS handshake error from <address>: …`.
+
 ## Diagnostics checklist
 
 1. `kula --version` — confirm the version.
 2. `kula inspect` — confirm storage is healthy and growing.
-3. `curl localhost:27960/health` — confirm the server is up.
+3. `curl localhost:27960/health` — confirm the server is up (with `web.tls`,
+   `curl https://<name>:27960/health`; for Kula's self-signed certificate,
+   `curl --cacert kula.pem https://localhost:27960/health` with a copy of
+   `<storage.directory>/tls/cert.pem` as `kula.pem`, or from another machine
+   [as `kula.local`](13-reverse-proxy.md#self-signed-certificate)).
 4. Raise `web.logging.level` to `debug` and watch the logs.
 5. Run [`kula-scan`](../../cmd/kula-scan/README.md) against the instance to verify the security
    posture of your deployment. The packages, tarballs and Docker image do not include it: each
@@ -125,3 +258,31 @@ Change `web.port` / `KULA_PORT`, or switch to a Unix socket with `web.unix_socke
    chmod +x kula-scan
    ./kula-scan http://localhost:27960
    ```
+
+   Over [HTTPS](13-reverse-proxy.md#native-https), name what the deployment must hold with
+   `-expect`, and a finding that contradicts it fails the scan:
+
+   ```bash
+   ./kula-scan -expect tls,tls13,pq,hsts https://kula.example.com:27960
+   ```
+
+   `tls` wants a certificate clients trust (`TLS-004`), `tls13` TLS 1.3 only (`TLS-005`), `pq`
+   a post-quantum key exchange agreed (`TLS-006`), and `hsts` the `Strict-Transport-Security`
+   header (`HDR-008`), which Kula sends only with `web.tls.hsts: true`. The scan also checks
+   that nothing is served in the clear on the HTTPS port (`TLS-007`), that an HTTP/2
+   connection bounds its requests (`TLS-008`), and that an `http://` page of the same host is
+   refused as another origin (`CSRF-005`, `WS-003`).
+
+   With Kula's self-signed certificate, give the scanner a copy of it to trust in
+   `SSL_CERT_FILE`, and name the target as the certificate does: `localhost` on the same
+   machine, `kula.local` from another, through a hosts-file entry or `-connect`:
+
+   ```bash
+   SSL_CERT_FILE=$PWD/kula.pem ./kula-scan -expect tls,tls13,pq https://localhost:27960
+   SSL_CERT_FILE=$PWD/kula.pem ./kula-scan -expect tls,tls13,pq -connect 192.0.2.10:27960 https://kula.local:27960
+   ```
+
+   `-insecure` skips the scanner's verification instead, and `TLS-004` then warns that the
+   certificate does not lead to a trusted root. It also gives up what verification protects:
+   with `-username` and a password, or `-metrics-token`, the scanner sends those credentials
+   over a connection it did not authenticate, to whoever answered at that address.

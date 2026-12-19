@@ -4,8 +4,10 @@ The dashboard is a single-page application embedded directly in the Kula binary.
 on Chart.js with custom SVG gauges, connects over WebSocket for live updates, and falls back
 to the history REST API for longer time ranges.
 
-Open it at `http://localhost:27960` (or your configured address). If `web.ui` is `false`, the
-dashboard is disabled and only `/metrics`, `/health` and `/status` remain.
+Open it at `http://localhost:27960` (or your configured address; `https://` with
+[`web.tls`](04-configuration.md#webtls), to which an `http://` address on that port is
+redirected). If `web.ui` is `false`, the dashboard is disabled and only `/metrics`, `/health`
+and `/status` remain.
 
 ## Layout
 
@@ -209,8 +211,8 @@ The gauges stay unless **Hide gauges** is ticked.
 
 - Resting the cursor on a chart does not pause live updates, and the cursor hides after a few
   seconds without movement.
-- The page asks the browser to keep the screen awake. Browsers allow this only over HTTPS or on
-  `localhost`.
+- The page asks the browser to keep the screen awake. Browsers allow this only over HTTPS (see
+  [HTTPS & Reverse Proxy](13-reverse-proxy.md)) or on `localhost`.
 - If the connection to Kula drops, the charts turn grey and dim until it returns, so a stale
   display is obvious from a distance.
 - If the view is paused, a ▶ button in the header shows it and resumes live updates.

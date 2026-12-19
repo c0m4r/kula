@@ -98,6 +98,11 @@ of the image, so the ephemeral run above leaves the filesystem writable.)
   `sudo chown 100:101 /path/to/data && sudo chmod 0750 /path/to/data`.
 - With `--pid host`, uid 100 is uid 100 on the host too: if a host account has that uid, Kula
   can signal its processes.
+- **HTTPS** ([`web.tls`](04-configuration.md#webtls)): mount the directory that holds the
+  certificate and key, readable by group 101, read-only. Mounted one by one, the files would
+  keep a renewed certificate from reaching the container. Without a certificate of your own,
+  Kula keeps the self-signed one it makes in the data volume, under `/app/data/tls`. See
+  [HTTPS & Reverse Proxy](13-reverse-proxy.md#docker).
 
 **Logged-in users:** Kula counts logins from the host's utmp or systemd-logind sessions, both
 in the host's `/run`, which a container does not see. The count is then unknown: the dashboard

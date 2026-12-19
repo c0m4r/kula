@@ -28,6 +28,21 @@ export KULA_PORT="27960"
 ./kula
 ```
 
+## Serve HTTPS
+
+Kula can serve the dashboard over HTTPS itself, TLS 1.3 only, with a certificate and key you
+give it in `web.tls`, or without them:
+
+```yaml
+web:
+  tls:
+    enabled: true   # without cert and key: a self-signed certificate Kula makes
+```
+
+Browsers warn about a self-signed certificate: accept it only when the SHA-256 fingerprint
+they show is the one Kula logs at startup. Let's Encrypt, self-signed and Docker setups are in
+[HTTPS & Reverse Proxy](13-reverse-proxy.md#native-https).
+
 ## Try the terminal UI
 
 ```bash
