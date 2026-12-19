@@ -117,6 +117,22 @@ func newFlagSet(stderr io.Writer) (*flag.FlagSet, *cliFlags) {
 	return fs, f
 }
 
+// leftoverError says what is wrong with the first argument left once the
+// target is known. The flag package stops reading flags at the first argument
+// that is not one, so a flag written after the URL was never read, and a scan
+// that went on without its -expect or -username would pass where the one meant
+// fails. It names a flag and never a value: the value may be a password.
+func leftoverError(targetFlag bool, arg string) string {
+	switch name, _, _ := strings.Cut(arg, "="); {
+	case targetFlag:
+		return "an argument beside -target: the target is given once, and a flag's value follows the flag"
+	case len(name) > 1 && strings.HasPrefix(name, "-"):
+		return name + " comes after the target URL, where flags are not read: put every flag before the URL"
+	default:
+		return "an argument after the target URL: kula-scan takes one target, and a flag's value follows the flag"
+	}
+}
+
 // runCLI runs the command line and returns the exit status. The report goes
 // to stdout and nothing else does; request logs, progress, banners and errors
 // go to stderr. Cancelling ctx interrupts the scan (exit status 130).
@@ -141,13 +157,17 @@ func runCLI(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		return 0
 	}
 
-	tgt := f.target
-	if tgt == "" && fs.NArg() > 0 {
-		tgt = fs.Arg(0)
+	tgt, rest := f.target, fs.Args()
+	if tgt == "" && len(rest) > 0 {
+		tgt, rest = rest[0], rest[1:]
 	}
 	if tgt == "" {
 		_, _ = fmt.Fprintln(stderr, "error: no target URL given")
 		printUsage(stderr)
+		return 2
+	}
+	if len(rest) > 0 {
+		_, _ = fmt.Fprintf(stderr, "error: %s\n", leftoverError(f.target != "", rest[0]))
 		return 2
 	}
 
@@ -395,6 +415,8 @@ func printUsage(w io.Writer) {
 
 Usage:
   kula-scan [flags] <target-url>
+
+Flags come before the URL: anything after it is a usage error.
 
 Examples:
   kula-scan http://localhost:27960

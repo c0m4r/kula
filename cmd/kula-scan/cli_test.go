@@ -4,9 +4,11 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"net/http"
 	"net/http/httptest"
 	"reflect"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -141,5 +143,56 @@ func TestListNeedsNoTarget(t *testing.T) {
 	code, stdout, _ := runCaptured(t, "-list")
 	if code != 0 || !strings.Contains(stdout, "DOS-SLOWLORIS") || !strings.Contains(stdout, "aggressive") {
 		t.Errorf("-list: exit %d, output:\n%s", code, stdout)
+	}
+}
+
+// The flag package stops at the first argument that is not a flag, so a flag
+// written after the URL was never read. The run must stop there: one that
+// scanned on without its -expect or -username would pass where the command
+// line meant it to fail.
+func TestArgumentsAfterTheTargetAreRefused(t *testing.T) {
+	var requests atomic.Int64
+	mock := secureMock()
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests.Add(1)
+		mock.ServeHTTP(w, r)
+	}))
+	defer ts.Close()
+
+	for _, tc := range []struct {
+		name string
+		args []string
+		want string
+	}{
+		{"a flag after the URL", []string{"-only", "headers", ts.URL, "-expect", "auth,tls"}, "-expect comes after the target URL"},
+		{"a flag with its value after the URL", []string{ts.URL, "-password=hunter2"}, "-password comes after the target URL"},
+		{"an unknown flag after the URL", []string{ts.URL, "-no-such-flag"}, "-no-such-flag comes after the target URL"},
+		{"a second target", []string{ts.URL, "http://192.0.2.1:27960"}, "kula-scan takes one target"},
+		{"a target beside -target", []string{"-target", ts.URL, "http://192.0.2.1:27960"}, "an argument beside -target"},
+		{"a value after a flag that takes none", []string{"-target", ts.URL, "-insecure", "hunter2"}, "an argument beside -target"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			code, stdout, stderr := runCaptured(t, tc.args...)
+			if code != exitUsage {
+				t.Errorf("exit %d, want %d; stderr:\n%s", code, exitUsage, stderr)
+			}
+			if !strings.Contains(stderr, tc.want) {
+				t.Errorf("stderr does not say %q:\n%s", tc.want, stderr)
+			}
+			if stdout != "" {
+				t.Errorf("a refused command line printed a report:\n%s", stdout)
+			}
+			if strings.Contains(stderr, "hunter2") || strings.Contains(stderr, "192.0.2.1") {
+				t.Errorf("the error repeats a value from the command line:\n%s", stderr)
+			}
+		})
+	}
+	if n := requests.Load(); n != 0 {
+		t.Errorf("%d requests reached the target of a refused command line", n)
+	}
+
+	// Every flag before the URL is still the way to write it.
+	if code, _, stderr := runCaptured(t, "-only", "headers", "-expect", "frame-protection", ts.URL); code != exitClean {
+		t.Errorf("flags before the URL: exit %d; stderr:\n%s", code, stderr)
 	}
 }
