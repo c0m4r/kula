@@ -8,7 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 Types of changes: Added, Changed, Deprecated, Removed, Fixed, Security
 (a release that needs action when upgrading opens with Upgrade notes)
 
-## [Unreleased]
+## [0.23.0] - Unreleased
 
 ### Added
 
