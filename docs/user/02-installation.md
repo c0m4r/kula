@@ -102,7 +102,7 @@ of the image, so the ephemeral run above leaves the filesystem writable.)
   certificate and key, readable by group 101, read-only. Mounted one by one, the files would
   keep a renewed certificate from reaching the container. Without a certificate of your own,
   Kula keeps the self-signed one it makes in the data volume, under `/app/data/tls`. See
-  [HTTPS & Reverse Proxy](13-reverse-proxy.md#docker).
+  [HTTPS](17-https.md#docker).
 
 **Logged-in users:** Kula counts logins from the host's utmp or systemd-logind sessions, both
 in the host's `/run`, which a container does not see. The count is then unknown: the dashboard

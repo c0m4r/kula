@@ -156,10 +156,16 @@ settings.
   TLS 1.3 does not sign with (anything but P-256, P-384, P-521), or an MD2, MD5 or SHA-1
   signature, on the server's certificate or an intermediate. A self-signed root sent along is
   skipped: clients verify against their own copy. Every chain kula-scan's `TLS-003` calls weak
-  is among these, so Kula never presents one its own scanner fails. A path that is not a
-  regular file (opened without blocking, so a FIFO cannot hang the start) and a file over 1 MiB
-  (`maxPEMFile`) are refused before parsing. A reload applies the same checks and keeps the old
-  certificate.
+  is among these, so Kula never presents one its own scanner fails. A sound chain that not
+  every browser accepts is presented with a warning in the log, at startup and at a reload
+  (`browserRefusal`): a P-521 or Ed25519 key on the server's certificate, which Chrome ends as
+  `ERR_SSL_VERSION_OR_CIPHER_MISMATCH` (Firefox takes P-521), an Ed25519 signature below
+  the root, or a post-quantum ML-DSA key or signature, which Chrome accepts and Firefox does
+  not. `TLS-003` warns of the same. ML-DSA is read through `mldsaKey` and `mldsaSignature`,
+  which are stubs before Go 1.27 (`mldsa_go126.go`): a Kula built with Go 1.26 does not load
+  such a key at all. A path that is not a regular file (opened without
+  blocking, so a FIFO cannot hang the start) and a file over 1 MiB (`maxPEMFile`) are refused
+  before parsing. A reload applies the same checks and keeps the old certificate.
 - **Dates are not enforced.** A certificate outside its validity dates is presented, with a
   `Security Warning` at startup or a `Warning` at reload: refusing it would let a clock that is
   wrong at boot take the dashboard down, and clients refuse such a certificate anyway.
@@ -437,7 +443,8 @@ Security-critical paths have dedicated tests:
   a `Secure` cookie, HSTS only with `web.tls.hsts`, an `http://` origin refused over HTTPS,
   WebSocket over `wss`, nothing served in the clear on any listener (redirected or refused), a
   start that fails closed, renewal and half-replaced pairs, weak chains, handshake-error
-  logging; `tls_go127_test.go`, built from Go 1.27 on, the key exchanges under `GODEBUG`.
+  logging; `tls_go127_test.go`, built from Go 1.27 on, the key exchanges under `GODEBUG` and
+  an ML-DSA certificate.
 - `redirect_test.go` — plain HTTP on the HTTPS port: which requests are redirected and which
   refused, no body or header of Kula's in either answer, `Host` values that cannot go into a
   `Location`, silent connections that do not hold up the listener, no redirect server without

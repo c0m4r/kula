@@ -33,12 +33,12 @@ sandbox**:
 - Runs as `User=kula`, `WorkingDirectory=/var/lib/kula`.
 - `ProtectSystem=strict` with `ReadWritePaths=/var/lib/kula` and `ReadOnlyPaths=/etc/kula`.
   For [`web.tls`](04-configuration.md#webtls), keep the certificate and key in `/etc/kula/tls`
-  (see [HTTPS & Reverse Proxy](13-reverse-proxy.md#lets-encrypt-with-certbot)); without them,
+  (see [HTTPS](17-https.md#lets-encrypt-with-certbot)); without them,
   Kula keeps the self-signed certificate it makes in `/var/lib/kula/tls`.
 - Drops all capabilities (`CapabilityBoundingSet=` / `AmbientCapabilities=`),
   `NoNewPrivileges=true`, `PrivateTmp`, `PrivateDevices`, `ProtectKernel*`, `RestrictNamespaces`,
   `LockPersonality`, `RemoveIPC`, `UMask=0077`. Without capabilities Kula cannot bind a port
-  below 1024; to serve on 443, see [Port 443](13-reverse-proxy.md#port-443).
+  below 1024; to serve on 443, see [Port 443](17-https.md#port-443).
 - Address families limited to `AF_UNIX AF_INET AF_INET6 AF_NETLINK`.
 - `RuntimeDirectory=kula` creates/cleans `/run/kula` for the optional Unix socket.
 - `LimitNOFILE=65536`.

@@ -82,7 +82,7 @@ scrape_configs:
 
 Prometheus is written in Go and speaks TLS 1.3, which is all Kula accepts. The bearer token
 then crosses the network encrypted. For a
-[self-signed certificate](13-reverse-proxy.md#self-signed-certificate), give Prometheus a copy
+[self-signed certificate](17-https.md#self-signed-certificate), give Prometheus a copy
 of it to trust in the job's `tls_config`:
 
 ```yaml

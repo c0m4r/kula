@@ -59,7 +59,7 @@ start (one read of each tier file).
 > one (records from before a metric existed decode without it), but not the other way round.
 
 A backup holds the tier files and nothing else: not `sessions.json`, and not `tls/`, where
-Kula keeps the [self-signed certificate](13-reverse-proxy.md#self-signed-certificate) it makes
+Kula keeps the [self-signed certificate](17-https.md#self-signed-certificate) it makes
 for `web.tls`. Restored into a storage directory that still has `tls/`, it changes nothing
 there. On another machine, or in a storage directory without it, Kula makes a new certificate,
 with a new fingerprint that every browser warns about again. To keep the old one, copy `tls/`
@@ -88,4 +88,4 @@ version holds its new records too.
 - The sandbox grants read-write access to the storage directory, so backups work under
   Landlock confinement.
 
-Next: [HTTPS & Reverse Proxy](13-reverse-proxy.md).
+Next: [Reverse Proxy](13-reverse-proxy.md).

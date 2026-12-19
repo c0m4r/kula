@@ -212,7 +212,7 @@ The gauges stay unless **Hide gauges** is ticked.
 - Resting the cursor on a chart does not pause live updates, and the cursor hides after a few
   seconds without movement.
 - The page asks the browser to keep the screen awake. Browsers allow this only over HTTPS (see
-  [HTTPS & Reverse Proxy](13-reverse-proxy.md)) or on `localhost`.
+  [HTTPS](17-https.md)) or on `localhost`.
 - If the connection to Kula drops, the charts turn grey and dim until it returns, so a stale
   display is obvious from a distance.
 - If the view is paused, a ▶ button in the header shows it and resumes live updates.

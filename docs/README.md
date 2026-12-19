@@ -31,10 +31,11 @@ For operators and administrators who deploy and use Kula.
 | 10 | [AI Assistant](user/10-ai-assistant.md) | Local Ollama-powered analysis |
 | 11 | [Prometheus Exporter](user/11-prometheus.md) | Scraping Kula into observability stacks |
 | 12 | [Backups](user/12-backups.md) | Scheduled snapshots of the storage tiers |
-| 13 | [HTTPS & Reverse Proxy](user/13-reverse-proxy.md) | Native HTTPS (`web.tls`), HSTS, its self-signed certificate, making your own or a CA's, certbot, running behind nginx/Apache, base paths, Unix sockets |
+| 13 | [Reverse Proxy](user/13-reverse-proxy.md) | Running behind nginx, Caddy or Apache: forwarded headers, the `Host` name, base paths, Unix sockets |
 | 14 | [CLI Reference](user/14-cli-reference.md) | Every command and flag |
 | 15 | [Service Management](user/15-service-management.md) | systemd, OpenRC, runit |
 | 16 | [Troubleshooting](user/16-troubleshooting.md) | Common problems and fixes |
+| 17 | [HTTPS](user/17-https.md) | Native HTTPS (`web.tls`), HSTS, its self-signed certificate, key types, making your own certificate or your own CA, certbot, Docker |
 
 ## 🛠️ Developer Guide
 

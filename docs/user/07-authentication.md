@@ -57,9 +57,9 @@ You'll now get a login screen before the dashboard loads.
 
 > **Serve it over HTTPS.** Over plain HTTP the password, and after it the session token, cross
 > the network in clear text. Unless you reach Kula only on `localhost`, serve it over HTTPS:
-> by Kula itself with [`web.tls`](13-reverse-proxy.md#native-https), or behind a
+> by Kula itself with [`web.tls`](17-https.md), or behind a
 > [reverse proxy](13-reverse-proxy.md#tls-termination-at-a-proxy). With Kula's
-> [self-signed certificate](13-reverse-proxy.md#self-signed-certificate), compare its
+> [self-signed certificate](17-https.md#self-signed-certificate), compare its
 > fingerprint before you accept it: one accepted unchecked may belong to a machine in the
 > middle, which then reads the password.
 
@@ -126,7 +126,7 @@ when Kula serves HTTPS itself ([`web.tls`](04-configuration.md#webtls)), or when
 is enabled and the proxy sends `X-Forwarded-Proto: https`. (With `allowed_origins` configured
 for cross-origin access, cookies switch to `SameSite=None; Secure`.) The restart that turns
 `web.tls` on drops the sessions signed in before, over plain HTTP, whose cookies lack `Secure`:
-everyone signs in once more ([details](13-reverse-proxy.md#native-https)).
+everyone signs in once more ([details](17-https.md)).
 
 ## Bearer token API access
 
@@ -164,7 +164,7 @@ checked no password, so it does not count against either limit.
 > rightmost (most-trusted) IP in `X-Forwarded-For`, which the proxy must set. A misconfigured
 > `trust_proxy` can let a client spoof its IP to evade the login limiter —
 > [`kula-scan`](../../cmd/kula-scan/README.md)'s `BYPASS-XFF` check (with `-aggressive`) tests for
-> exactly this. See [HTTPS & Reverse Proxy](13-reverse-proxy.md).
+> exactly this. See [Reverse Proxy](13-reverse-proxy.md#tls-termination-at-a-proxy).
 
 ## CSRF protection
 

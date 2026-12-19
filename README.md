@@ -293,7 +293,7 @@ browser's `http://` request on the same port to `https://`, and presents a renew
 without a restart. Without `cert` and `key`, it makes a self-signed certificate for
 `kula.local` and `localhost`, which names nothing of the host, and keeps it. HSTS is sent only
 with `hsts: true`. Let's Encrypt, self-signed, CA-issued and Docker setups:
-[HTTPS & reverse proxy][https].
+[HTTPS][https].
 
 ## ⚙️ Configuration
 
@@ -311,8 +311,8 @@ The [documentation][docs] has a user guide and a developer guide:
   [Troubleshooting][troubleshooting]
 - **Integrate:** [Application monitoring][apps] · [Custom metrics][custom] ·
   [Prometheus][prometheus] · [AI assistant][ai]
-- **Operate:** [Authentication][auth] · [Backups][backups] · [HTTPS & reverse proxy][proxy] ·
-  [Service management][service]
+- **Operate:** [Authentication][auth] · [Backups][backups] · [HTTPS][https] ·
+  [Reverse proxy][proxy] · [Service management][service]
 - **Develop:** [Architecture][arch] · [Building][building] · [Testing][testing] ·
   [Adding a metric][metrics] · [Packaging][packaging] · [Contributing][contributing]
 
@@ -369,7 +369,7 @@ Kula is built for privacy-conscious infrastructure. It is a completely self-cont
 [prometheus]: https://github.com/c0m4r/kula/blob/main/docs/user/11-prometheus.md
 [backups]: https://github.com/c0m4r/kula/blob/main/docs/user/12-backups.md
 [proxy]: https://github.com/c0m4r/kula/blob/main/docs/user/13-reverse-proxy.md
-[https]: https://github.com/c0m4r/kula/blob/main/docs/user/13-reverse-proxy.md#native-https
+[https]: https://github.com/c0m4r/kula/blob/main/docs/user/17-https.md
 [cli]: https://github.com/c0m4r/kula/blob/main/docs/user/14-cli-reference.md
 [service]: https://github.com/c0m4r/kula/blob/main/docs/user/15-service-management.md
 [troubleshooting]: https://github.com/c0m4r/kula/blob/main/docs/user/16-troubleshooting.md

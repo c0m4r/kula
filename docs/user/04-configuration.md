@@ -247,7 +247,7 @@ Key points:
   and its JSON API.
 - **`base_path`** serves *every* route (UI, API, WebSocket, `/metrics`, `/health`) under a
   prefix — for reverse proxies that forward the prefix intact. See
-  [HTTPS & Reverse Proxy](13-reverse-proxy.md).
+  [Reverse Proxy](13-reverse-proxy.md#base-path-sub-path-hosting).
 - **`unix_socket`** replaces the TCP listener — ideal behind a local nginx. If the socket's
   permissions cannot be set to `unix_socket_mode`, Kula removes it and does not start. Its path
   can be at most 107 bytes long.
@@ -255,7 +255,7 @@ Key points:
   connections; each must be at least 1 while the web server is enabled.
 - **`trust_proxy`** believes two headers from a reverse proxy: `X-Forwarded-Proto: https`
   (sets the `Secure` cookie flag and, without `web.tls`,
-  [HSTS](13-reverse-proxy.md#hsts)) and the rightmost `X-Forwarded-For` address (of the
+  [HSTS](17-https.md#hsts)) and the rightmost `X-Forwarded-For` address (of the
   header's last line), which becomes the client IP for the login, WebSocket and AI-chat limits
   and the access log; a value that is not an address counts as the proxy's own. Enable it only
   when every request reaches Kula through that proxy, and have the proxy set the header (nginx:
@@ -272,7 +272,7 @@ Key points:
 Serve HTTPS on `web.listen`/`web.port`, by Kula itself. Off by default: in
 `config.example.yaml`, set `enabled: true` in the `tls:` block. Setup with certbot, a
 self-signed certificate, a CA's certificate or Docker:
-[HTTPS & Reverse Proxy](13-reverse-proxy.md#native-https).
+[HTTPS](17-https.md).
 
 ```yaml
   tls:
@@ -291,36 +291,36 @@ self-signed certificate, a CA's certificate or Docker:
   to `http://` fails instead of being sent on and sending them in the clear at every request.
   With `redirect_http: false`, a plain request gets that `400` or a closed connection. Nothing
   of Kula's is answered in the clear either way
-  ([details](13-reverse-proxy.md#plain-http-on-the-https-port)).
+  ([details](17-https.md#plain-http-on-the-https-port)).
 - **`hsts`** sends `Strict-Transport-Security: max-age=31536000; includeSubDomains` (with
   `security.headers`). A browser that trusts the certificate then uses HTTPS only for the host
   name, on every port and for its subdomains, for a year, also after `web.tls` is turned off;
   other plain-HTTP services under the name stop opening in it. Hence off by default
-  ([details](13-reverse-proxy.md#hsts)).
+  ([details](17-https.md#hsts)).
 - **Without `cert` and `key`**, Kula makes a self-signed certificate and keeps it in
   `<storage.directory>/tls/`. It names `kula.local` and `localhost` and nothing of the host, as
   anyone who reaches the port can read it. Browsers warn about it: accept it only when they show
   the SHA-256 fingerprint Kula logs at every start. Kula replaces it only when it is missing or
   cannot be loaded, 30 days before it ends (without a restart), or when it names more than
-  those two names ([details](13-reverse-proxy.md#self-signed-certificate)).
+  those two names ([details](17-https.md#self-signed-certificate)).
 - **Refused at load:** a `cert` without a `key` or a `key` without a `cert`, a relative path,
   or `web.tls` together with `unix_socket` (or `KULA_UNIX_SOCKET`): a Unix socket is local.
   While `enabled` is false the paths are not checked.
 - **Kula does not start**, and never falls back to plain HTTP, when the certificate or key is
   missing, unreadable, not a regular file or larger than 1 MiB, when they do not match, when
   the key is passphrase-protected, or when the chain is weak
-  ([requirements](13-reverse-proxy.md#certificate-requirements)); nor when it cannot write its
+  ([requirements](17-https.md#certificate-requirements)); nor when it cannot write its
   self-signed certificate. A certificate outside its validity dates is presented, with a
   `Security Warning` in the log.
 - **The protocol is fixed:** TLS 1.3 only, with a hybrid post-quantum key exchange
   (X25519MLKEM768, SecP256r1MLKEM768, SecP384r1MLKEM1024) for every client that supports one,
   and HTTP/2. No setting enables TLS 1.2, a cipher suite or a key exchange; a client that needs
-  one is refused (see [Protocol and clients](13-reverse-proxy.md#protocol-and-clients)).
+  one is refused (see [Protocol and clients](17-https.md#protocol-and-clients)).
 - **Renewal without a restart:** at a handshake, at most once every 10 seconds, Kula looks at
   both files and loads them again when they changed. A pair it cannot load leaves the
   certificate in use and is logged. Keep both files, and nothing else, in a directory of their
   own, readable by Kula's user: the sandbox opens that directory for reading, which lets Kula
-  read a file renamed into it ([why](13-reverse-proxy.md#renewal-without-a-restart)).
+  read a file renamed into it ([why](17-https.md#renewal-without-a-restart)).
 - **The session cookie's `Secure` flag** follows by itself; `trust_proxy` is only for a proxy
   in front. The restart that turns `web.tls` on drops the sessions signed in over plain HTTP,
   whose cookies lack it: their users sign in again.
@@ -373,7 +373,7 @@ Any other name gets `403 {"error": "host not allowed: …"}`, logged once per na
 and `/status` stay open to probes, and so does `/metrics` when it has a bearer token. **Add the
 name you reach Kula by** if it is a regular DNS name, such as `kula.example.com` from internal
 DNS, a certificate's public name with [`web.tls`](#webtls), or a reverse proxy that forwards
-`Host` (see [HTTPS & Reverse Proxy](13-reverse-proxy.md)). Entries
+`Host` (see [Reverse Proxy](13-reverse-proxy.md#the-host-name-with-auth-disabled)). Entries
 are host names or IP addresses, an IPv6 address with or without brackets; case, a port and a
 trailing dot are ignored. An entry no `Host` can match stops startup: one with a scheme, path,
 wildcard, whitespace, an empty label (`.example.com`, `a..b`) or a port that is not a number

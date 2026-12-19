@@ -41,7 +41,7 @@ web:
 
 Browsers warn about a self-signed certificate: accept it only when the SHA-256 fingerprint
 they show is the one Kula logs at startup. Let's Encrypt, self-signed and Docker setups are in
-[HTTPS & Reverse Proxy](13-reverse-proxy.md#native-https).
+[HTTPS](17-https.md).
 
 ## Try the terminal UI
 
