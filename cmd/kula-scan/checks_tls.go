@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/ecdsa"
+	"crypto/ed25519"
 	"crypto/elliptic"
 	"crypto/fips140"
 	"crypto/rsa"
@@ -489,6 +490,10 @@ func weakSuiteFinding(s *Scanner, modern tls.ConnectionState) Finding {
 // are those), or a SHA-1 (or MD5) signature: the chains Kula's own listener
 // refuses to present (weakChain in internal/web/tls.go). A self-signed root
 // sent along with the chain is not judged: its signature verifies nothing.
+//
+// A chain that is sound but that a browser does not accept (browserRefusals)
+// is a WARN: Kula presents it too, with a warning in its log, since tools
+// connect to it.
 func certificateFinding(chain []*x509.Certificate, now time.Time) Finding {
 	if len(chain) == 0 {
 		return finding("TLS-003", SevInfo, StatusError, "the server presented no certificate.")
@@ -530,7 +535,8 @@ func certificateFinding(chain []*x509.Certificate, now time.Time) Finding {
 	evidence := fmt.Sprintf("subject %q, issuer %q, valid %s to %s, %s key, %s signature",
 		leaf.Subject.CommonName, leaf.Issuer.CommonName, leaf.NotBefore.Format(day), leaf.NotAfter.Format(day),
 		keyDescription(leaf), leaf.SignatureAlgorithm)
-	problems := strings.Join(append(append(invalid, weak...), expiring...), "; ")
+	refused := browserRefusals(chain)
+	problems := strings.Join(slices.Concat(invalid, weak, expiring, refused), "; ")
 	switch {
 	case len(invalid) > 0:
 		return finding("TLS-003", SevHigh, StatusFail, "the server certificate is not valid now: "+problems+".").
@@ -540,15 +546,71 @@ func certificateFinding(chain []*x509.Certificate, now time.Time) Finding {
 		return finding("TLS-003", SevMedium, StatusFail, "the server certificate is weak: "+problems+".").
 			withEvidence("%s", evidence).
 			withRemediation("Reissue the certificate with an RSA key of 2048 bits or more, or an ECDSA key on P-256 or P-384, and a SHA-256 or stronger signature.")
-	case len(expiring) > 0:
-		return finding("TLS-003", SevMedium, StatusWarn, "the server certificate "+strings.TrimPrefix(problems, "it ")+".").
+	case len(expiring) > 0 || len(refused) > 0:
+		// Sound, and Kula presents such a chain itself.
+		severity, fixes := SevLow, []string(nil)
+		if len(expiring) > 0 {
+			severity, fixes = SevMedium, append(fixes, "Renew the certificate before it expires.")
+		}
+		if len(refused) > 0 {
+			fixes = append(fixes, "For a dashboard every browser opens, reissue the certificate with an ECDSA key on P-256 or P-384, or an RSA key of 2048 bits or more, in a chain signed with ECDSA or RSA. Nothing to do when the clients that connect accept it as it is.")
+		}
+		detail := "the server certificate " + strings.TrimPrefix(problems, "it ")
+		if !strings.HasPrefix(problems, "it ") {
+			detail = "in the server certificate's chain, " + problems
+		}
+		return finding("TLS-003", severity, StatusWarn, detail+".").
 			withEvidence("%s", evidence).
-			withRemediation("Renew the certificate before it expires.")
+			withRemediation(strings.Join(fixes, " "))
 	default:
 		return finding("TLS-003", SevInfo, StatusPass,
 			"the server certificate is within its validity window, with a strong key and signature.").
 			withEvidence("%s", evidence)
 	}
+}
+
+// browserRefusals names what in chain a browser does not accept, as Chromium
+// 159 and Firefox 162 were seen to treat it. Chrome and the browsers built on
+// it sign a handshake with an RSA, P-256 or P-384 key only, and end one with
+// a P-521 or Ed25519 key as ERR_SSL_VERSION_OR_CIPHER_MISMATCH; Firefox takes
+// a P-521 key and not an Ed25519 one; neither verifies a certificate signed
+// with Ed25519. A P-521 key that signs from further up the chain is accepted
+// by both. The post-quantum ML-DSA is the other way round: Chrome accepts the
+// key and the signature, from a CA it was told to trust, and Firefox neither.
+// A self-signed root sent along is not judged. Kula's listener warns of the
+// same chains (browserRefusal in internal/web/tls.go).
+func browserRefusals(chain []*x509.Certificate) []string {
+	var refused []string
+	for i, cert := range chain {
+		if i > 0 && bytes.Equal(cert.RawIssuer, cert.RawSubject) {
+			continue
+		}
+		which := "it"
+		if i > 0 {
+			which = fmt.Sprintf("the intermediate %q", cert.Subject.CommonName)
+		}
+		if i == 0 {
+			// The key that signs the handshake.
+			switch key := cert.PublicKey.(type) {
+			case *ecdsa.PublicKey:
+				if key.Curve == elliptic.P521() {
+					refused = append(refused, which+" has an ECDSA P-521 key, which Chrome and the browsers built on it do not accept (ERR_SSL_VERSION_OR_CIPHER_MISMATCH)")
+				}
+			case ed25519.PublicKey:
+				refused = append(refused, which+" has an Ed25519 key, which Chrome (ERR_SSL_VERSION_OR_CIPHER_MISMATCH) and Firefox do not accept")
+			}
+			if name := mldsaKey(cert); name != "" {
+				refused = append(refused, which+" has an "+name+" key, a post-quantum one, which Firefox does not accept yet")
+			}
+		}
+		if cert.SignatureAlgorithm == x509.PureEd25519 {
+			refused = append(refused, which+" is signed with Ed25519, which Chrome (ERR_CERT_INVALID) and Firefox do not verify")
+		}
+		if name := mldsaSignature(cert); name != "" {
+			refused = append(refused, which+" is signed with "+name+", a post-quantum signature, which Firefox does not verify yet")
+		}
+	}
+	return refused
 }
 
 // weakSignature reports whether alg hashes with SHA-1 or MD5 (or MD2).
@@ -567,6 +629,9 @@ func keyDescription(cert *x509.Certificate) string {
 		return fmt.Sprintf("%d-bit RSA", key.N.BitLen())
 	case *ecdsa.PublicKey:
 		return "ECDSA " + key.Curve.Params().Name
+	}
+	if name := mldsaKey(cert); name != "" {
+		return name
 	}
 	return cert.PublicKeyAlgorithm.String()
 }

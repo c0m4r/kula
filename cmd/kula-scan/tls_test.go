@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"crypto/ecdsa"
+	"crypto/ed25519"
 	"crypto/elliptic"
 	"crypto/fips140"
 	"crypto/rand"
@@ -210,19 +211,75 @@ func TestTLSCertificateValidityAndStrength(t *testing.T) {
 
 	// An ECDSA key on a curve TLS 1.3 does not sign with is weak, as Kula's
 	// own listener refuses it (weakChain); P-256, P-384 and P-521 are not.
+	// P-521 is sound but Chrome does not accept it: a WARN, as Kula's
+	// listener presents it with a warning (browserRefusal).
 	for _, c := range []struct {
 		curve elliptic.Curve
-		weak  bool
-	}{{elliptic.P224(), true}, {elliptic.P256(), false}, {elliptic.P384(), false}, {elliptic.P521(), false}} {
+		want  Status
+	}{{elliptic.P224(), StatusFail}, {elliptic.P256(), StatusPass}, {elliptic.P384(), StatusPass}, {elliptic.P521(), StatusWarn}} {
 		name := c.curve.Params().Name
 		f := certificateFinding([]*x509.Certificate{ecdsaCertificate(t, c.curve)}, now)
 		switch {
-		case c.weak && (f.Status != StatusFail || !strings.Contains(f.Detail, "it has an ECDSA key on "+name+", a curve TLS 1.3 does not sign with") ||
+		case f.Status != c.want:
+			t.Errorf("a leaf on %s: TLS-003 = %s %q; want %s", name, f.Status, f.Detail, c.want)
+		case c.want == StatusFail && (!strings.Contains(f.Detail, "it has an ECDSA key on "+name+", a curve TLS 1.3 does not sign with") ||
 			!strings.Contains(f.Remediation, "P-256 or P-384")):
-			t.Errorf("a leaf on %s: TLS-003 = %s %q | fix %q; want a FAIL naming the curve", name, f.Status, f.Detail, f.Remediation)
-		case !c.weak && f.Status != StatusPass:
-			t.Errorf("a leaf on %s: TLS-003 = %s %q; want a PASS", name, f.Status, f.Detail)
+			t.Errorf("a leaf on %s: TLS-003 = %q | fix %q; want a FAIL naming the curve", name, f.Detail, f.Remediation)
+		case c.want == StatusWarn && (f.Severity != SevLow ||
+			!strings.HasPrefix(f.Detail, "the server certificate has an ECDSA P-521 key, which Chrome") ||
+			!strings.Contains(f.Remediation, "P-256 or P-384")):
+			t.Errorf("a leaf on %s: TLS-003 = %s %q | fix %q; want a low WARN naming the key", name, f.Severity, f.Detail, f.Remediation)
 		}
+	}
+}
+
+// TestTLSCertificateBrowsersRefuse: a chain that is sound, and that Kula's
+// listener presents, but that a browser does not accept is a WARN and never a
+// FAIL: an Ed25519 key, and an Ed25519 signature below the root.
+func TestTLSCertificateBrowsersRefuse(t *testing.T) {
+	now := time.Now()
+	day := 24 * time.Hour
+	leaf := ecdsaCertificate(t, elliptic.P256())
+	withSignature := func(cert *x509.Certificate, alg x509.SignatureAlgorithm) *x509.Certificate {
+		c := *cert
+		c.SignatureAlgorithm = alg
+		return &c
+	}
+	edLeaf := withSignature(leaf, x509.PureEd25519)
+	edLeaf.PublicKey = ed25519.PublicKey(make([]byte, ed25519.PublicKeySize))
+	edLeaf.RawIssuer = edLeaf.RawSubject // self-signed
+	intermediate := withSignature(selfSigned(t, now.Add(-day), now.Add(90*day), 2048, 0).Leaf, x509.PureEd25519)
+	intermediate.RawIssuer = []byte("another issuer")
+	root := withSignature(selfSigned(t, now.Add(-day), now.Add(90*day), 2048, 0).Leaf, x509.PureEd25519)
+	expiring := withSignature(leaf, x509.PureEd25519)
+	expiring.NotAfter = now.Add(7 * day)
+
+	for _, tc := range []struct {
+		name     string
+		chain    []*x509.Certificate
+		status   Status
+		severity Severity
+		says     string
+	}{
+		{"an Ed25519 key", []*x509.Certificate{edLeaf}, StatusWarn, SevLow,
+			"the server certificate has an Ed25519 key, which Chrome (ERR_SSL_VERSION_OR_CIPHER_MISMATCH) and Firefox do not accept; it is signed with Ed25519"},
+		{"signed with Ed25519", []*x509.Certificate{withSignature(leaf, x509.PureEd25519)}, StatusWarn, SevLow,
+			"the server certificate is signed with Ed25519, which Chrome (ERR_CERT_INVALID) and Firefox do not verify."},
+		{"an intermediate signed with Ed25519", []*x509.Certificate{leaf, intermediate}, StatusWarn, SevLow,
+			`in the server certificate's chain, the intermediate "kula.test" is signed with Ed25519`},
+		{"an Ed25519 root sent along", []*x509.Certificate{leaf, root}, StatusPass, SevInfo, "within its validity window"},
+		{"expiring too", []*x509.Certificate{expiring}, StatusWarn, SevMedium, "within 14 days; it is signed with Ed25519"},
+	} {
+		f := certificateFinding(tc.chain, now)
+		if f.Status != tc.status || f.Severity != tc.severity || !strings.Contains(f.Detail, tc.says) {
+			t.Errorf("%s: TLS-003 = %s %s %q, want %s %s saying %q", tc.name, f.Status, f.Severity, f.Detail, tc.status, tc.severity, tc.says)
+		}
+		if tc.status == StatusWarn && !strings.Contains(f.Remediation, "For a dashboard every browser opens") {
+			t.Errorf("%s: the fix does not say what browsers accept: %q", tc.name, f.Remediation)
+		}
+	}
+	if f := certificateFinding([]*x509.Certificate{expiring}, now); !strings.HasPrefix(f.Remediation, "Renew the certificate before it expires. For a dashboard") {
+		t.Errorf("an expiring certificate signed with Ed25519: fix %q, want both", f.Remediation)
 	}
 }
 
