@@ -599,8 +599,23 @@ func (s *Scanner) doContext(parent context.Context, method, path string, headers
 		return result
 	}
 	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode < 100 {
+		// No HTTP answer: an error, as readResponse makes it, never a status.
+		result.err = statusUnder100(resp)
+		if s.verbose {
+			_, _ = fmt.Fprintf(s.log, "    %s %s -> %s\n", printable(method), printable(path), printable(result.err.Error()))
+		}
+		return result
+	}
 
-	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	var raw []byte
+	// A 101 hands the connection over to the caller, and the client's
+	// timeout no longer reaches it: its body is the raw connection, which a
+	// target that never closes it would hold the scanner on. No request sent
+	// here asks for an upgrade, so there is nothing of it to read.
+	if resp.StatusCode != http.StatusSwitchingProtocols {
+		raw, _ = io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	}
 	if s.verbose {
 		_, _ = fmt.Fprintf(s.log, "    %s %s -> %d (%d bytes)\n", printable(method), printable(path), resp.StatusCode, len(raw))
 	}
@@ -666,10 +681,12 @@ func (c *runConn) Close() error {
 // It returns the status code and body. An error means the target said
 // nothing to the request: either it was not delivered (the connection or the
 // write failed), or the target took it and, within -timeout, neither
-// answered nor closed the connection (errNoAnswer). A status of 0 without an
-// error means the target took the request and closed or reset the
-// connection without a parsable response: it rejected the request at the
-// protocol layer (an acceptable, safe outcome).
+// answered nor closed the connection, or answered only with informational
+// (1xx) responses (errNoAnswer). A status of 0 without an error means the
+// target took the request and closed or reset the connection without an
+// answer, or answered with something that is not an HTTP response (a status
+// line that does not parse, a status code under 100): it rejected the
+// request at the protocol layer (an acceptable, safe outcome).
 func (s *Scanner) rawTCP(requestLine string) (int, string, error) {
 	return s.rawExchange(fmt.Sprintf("%s\r\nHost: %s\r\n%sConnection: close\r\n\r\n", requestLine, s.base.Host, s.rawHeaderLines(nil)))
 }
@@ -679,8 +696,8 @@ func (s *Scanner) rawTCP(requestLine string) (int, string, error) {
 // used by the request-smuggling probes that need conflicting/duplicate framing
 // headers the net/http client refuses to send; a caller adds the -H headers
 // with rawHeaderLines. As with rawTCP, an error means the request was not
-// delivered or not answered within -timeout (errNoAnswer), and a status of 0
-// without one that the target closed or rejected the connection at the
+// delivered or not answered (errNoAnswer), and a status of 0 without one
+// that the target closed the connection or rejected the request at the
 // protocol layer.
 func (s *Scanner) rawExchange(raw string) (int, string, error) {
 	conn, err := s.dialRaw()
@@ -693,34 +710,39 @@ func (s *Scanner) rawExchange(raw string) (int, string, error) {
 	if _, err := io.WriteString(conn, raw); err != nil {
 		return 0, "", err
 	}
-	status, body, answered := readRawResponse(conn)
-	if !answered {
+	status, body, err := readRawResponse(conn)
+	switch {
+	case err != nil && isReadTimeout(err):
 		return 0, "", fmt.Errorf("%w within -timeout (%s): the target neither responded nor closed the connection", errNoAnswer, s.timeout)
+	case err != nil:
+		return 0, "", err
 	}
 	return status, body, nil
 }
 
 // errNoAnswer marks a raw request the target took and left unanswered: the
-// read reached the connection's deadline before a response or a close.
-// Silence proves nothing about the request, so a probe that meets it reports
-// an ERROR (see undelivered), never a refusal at the protocol layer.
+// read reached the connection's deadline before a response or a close, or
+// the target sent informational (1xx) responses and no final one. Silence
+// proves nothing about the request, so a probe that meets it reports an
+// ERROR (see undelivered), never a refusal at the protocol layer.
 var errNoAnswer = errors.New("no answer")
 
 // readRawResponse reads the response to a request written on conn: its
 // status and body, or status 0 when the target closed or reset the
-// connection without a parsable response. answered is false when the read
-// reached conn's deadline first: the target neither responded nor closed.
-func readRawResponse(conn net.Conn) (status int, body string, answered bool) {
+// connection, or answered with something that is not an HTTP response. err
+// is set when the target did not answer: the read reached conn's deadline
+// first (a timeout), or the target sent no final response (errNoAnswer).
+func readRawResponse(conn net.Conn) (status int, body string, err error) {
 	resp, err := readResponse(conn)
 	switch {
-	case err != nil && isReadTimeout(err):
-		return 0, "", false
+	case err != nil && (isReadTimeout(err) || errors.Is(err, errNoAnswer)):
+		return 0, "", err
 	case err != nil:
-		return 0, "", true
+		return 0, "", nil
 	}
 	defer func() { _ = resp.Body.Close() }()
 	raw, _ := io.ReadAll(io.LimitReader(resp.Body, maxResponseBodyBytes))
-	return resp.StatusCode, string(raw), true
+	return resp.StatusCode, string(raw), nil
 }
 
 // undelivered counts the raw requests of a probe that drew nothing from the
@@ -774,20 +796,49 @@ const (
 
 var errResponseTooLarge = errors.New("response headers larger than 2 MiB")
 
+// errStatusUnder100 marks an answer whose status code is under 100, which
+// net/http's parser reads from "000", "+00" or "-00" without an error: no
+// HTTP answer, so no status a check may judge.
+var errStatusUnder100 = errors.New("malformed HTTP status line")
+
+// statusUnder100 is the error for a response whose status code is under 100.
+func statusUnder100(resp *http.Response) error {
+	return fmt.Errorf("%w %q: a status code under 100", errStatusUnder100, truncate(resp.Proto+" "+resp.Status, 80))
+}
+
+// maxInformational is how many informational (1xx) responses readResponse
+// reads past before it gives up on a final one, as net/http's client does.
+const maxInformational = 5
+
 // readResponse reads a response from a raw connection, failing once the status
-// line and headers pass maxResponseHeaderBytes. The caller still limits the
-// body to maxResponseBodyBytes.
+// lines and headers pass maxResponseHeaderBytes. It reads past informational
+// responses (1xx, but 101, which switches protocols), as an HTTP client does:
+// a request answered "100 Continue" and nothing more is not answered, an
+// error wrapping errNoAnswer. A status code under 100 is refused as a status
+// line that does not parse: net/http's parser reads "000", "+00" and "-00"
+// as a status of 0 without an error, which is no HTTP answer. The caller
+// still limits the body to maxResponseBodyBytes.
 func readResponse(conn net.Conn) (*http.Response, error) {
 	limited := &io.LimitedReader{R: conn, N: maxResponseHeaderBytes}
-	resp, err := http.ReadResponse(bufio.NewReader(limited), nil)
-	if err != nil {
-		if limited.N <= 0 {
+	reader := bufio.NewReader(limited)
+	for range maxInformational + 1 {
+		resp, err := http.ReadResponse(reader, nil)
+		switch {
+		case err != nil && limited.N <= 0:
 			return nil, errResponseTooLarge
+		case err != nil:
+			return nil, err
+		case resp.StatusCode < 100:
+			_ = resp.Body.Close()
+			return nil, statusUnder100(resp)
+		case resp.StatusCode < 200 && resp.StatusCode != http.StatusSwitchingProtocols:
+			_ = resp.Body.Close() // an informational response has no body
+			continue
 		}
-		return nil, err
+		limited.N = maxResponseBodyBytes
+		return resp, nil
 	}
-	limited.N = maxResponseBodyBytes
-	return resp, nil
+	return nil, fmt.Errorf("%w: %d informational (1xx) responses and no final one", errNoAnswer, maxInformational+1)
 }
 
 // budgetConn fails reads past a byte budget, so the WebSocket handshake, which
@@ -891,6 +942,11 @@ func (s *Scanner) discover() []Finding {
 	}
 	hostRefused := hostCheckRefusal(status) || hostCheckRefusal(cfg)
 	s.kula = (health.err == nil && strings.Contains(health.body, "kula is healthy")) || hasAuthRequired || hostRefused
+	if !s.kula && !s.https {
+		if f, ok := s.httpsPortFinding(health, status); ok {
+			return []Finding{f}
+		}
+	}
 	if !s.kula {
 		return []Finding{finding("DISC-001", SevInfo, StatusError,
 			fmt.Sprintf("%s answers HTTP but does not look like Kula: /health does not say \"kula is healthy\" and /api/auth/status carries no auth_required.", s.urlFor(""))).
@@ -954,15 +1010,72 @@ func (s *Scanner) discover() []Finding {
 	}
 
 	// Plaintext transport with auth enabled means credentials cross the wire in
-	// the clear unless a TLS-terminating proxy sits in front.
+	// the clear, unless clients reach Kula over HTTPS some other way: Kula's
+	// own listener (web.tls) speaks nothing but TLS, so that way is a
+	// TLS-terminating proxy in front of this address.
 	if s.authEnabled && !s.https {
 		out = append(out, finding("DISC-002", SevMedium, StatusWarn,
-			"authentication is enabled but the target was reached over plain HTTP; login credentials and session cookies are exposed unless a TLS-terminating reverse proxy sits in front.").
-			withRemediation("Serve kula behind HTTPS (reverse proxy + trust_proxy, or terminate TLS) so the Secure cookie flag and HSTS apply.").
+			"authentication is enabled but the target was reached over plain HTTP; login credentials and session cookies cross the wire in the clear, unless clients reach Kula only through a TLS-terminating reverse proxy.").
+			withRemediation("Serve HTTPS from Kula itself (web.tls), or from a TLS-terminating reverse proxy in front (with web.trust_proxy), so the session cookie is marked Secure; then scan the https:// URL.").
 			expecting("tls"))
 	}
 
 	return out
+}
+
+// plainHTTPRefusals are the bodies with which a server that speaks HTTPS on
+// a port refuses plain HTTP: net/http's (Kula's own listener with
+// web.tls.redirect_http off, Caddy) and nginx's.
+var plainHTTPRefusals = []string{
+	"Client sent an HTTP request to an HTTPS server.",
+	"The plain HTTP request was sent to HTTPS port",
+}
+
+// httpsPortFinding is DISC-001 for a target scanned by an http:// URL that
+// does not look like Kula, when its answers to /health and
+// /api/auth/status, results, say that it wants HTTPS: a redirect to https://
+// on the target's host name, as Kula's own listener (web.tls) answers plain
+// HTTP on its port, or a refusal of plain HTTP sent to an HTTPS port. It is
+// an ERROR that says so and names the https:// URL to scan; ok is false when
+// the answers say nothing of HTTPS.
+func (s *Scanner) httpsPortFinding(results ...httpResult) (Finding, bool) {
+	var evidence []string
+	httpsURL, samePort := "", false
+	for i, r := range results {
+		path := []string{"/health", "/api/auth/status"}[min(i, 1)]
+		if r.err != nil {
+			evidence = append(evidence, path+": "+r.err.Error())
+			continue
+		}
+		answer := fmt.Sprintf("%s: HTTP %d", path, r.status)
+		if loc := r.header.Get("Location"); loc != "" {
+			answer += fmt.Sprintf(", Location: %q", truncate(loc, 200))
+		}
+		evidence = append(evidence, answer)
+		if httpsURL != "" {
+			continue
+		}
+		loc := r.header.Get("Location")
+		u, err := url.Parse(loc)
+		switch {
+		case r.status >= 300 && r.status < 400 && err == nil && strings.EqualFold(u.Scheme, "https") && s.sameHostname(u.Hostname()):
+			samePort = u.Port() != "" && u.Port() == s.base.Port()
+			httpsURL = "https://" + u.Host + s.base.Path + "/"
+		case r.status == http.StatusBadRequest && slices.ContainsFunc(plainHTTPRefusals, func(refusal string) bool { return strings.Contains(r.body, refusal) }):
+			samePort = true
+			httpsURL = "https://" + s.base.Host + s.base.Path + "/"
+		}
+	}
+	if httpsURL == "" {
+		return Finding{}, false
+	}
+	detail := fmt.Sprintf("%s does not look like Kula: it redirects plain HTTP to %s, so the scan would judge the redirect, not Kula. Scan that URL instead.", s.urlFor(""), httpsURL)
+	if samePort {
+		detail = fmt.Sprintf("the port of %s speaks HTTPS: it answers plain HTTP with a redirect or a refusal, as Kula's own listener (web.tls) does, so the scan would judge that answer, not Kula. Scan %s instead.", s.urlFor(""), httpsURL)
+	}
+	return finding("DISC-001", SevInfo, StatusError, detail).
+		withEvidence("%s", strings.Join(evidence, "; ")).
+		withRemediation(fmt.Sprintf("Scan the https:// URL: %s (with -insecure for a self-signed certificate, which gives up checking whom the scan speaks to).", httpsURL)), true
 }
 
 // targetInfo returns what discovery learnt, and behind auth what the run's
@@ -998,7 +1111,8 @@ func (s *Scanner) apiMissing() string {
 // posture: TLS, below HTTP; /metrics, which Kula serves whatever web.ui says
 // and guards with its own bearer token; REDIR-001, whose crafted paths reach
 // the router and the base-path redirect on any route; the slow-request,
-// oversized-header and idle-connection probes, which judge the connection
+// oversized-header, idle-connection and silent-connection probes, those of
+// the TLS port's plain HTTP side among them, which judge the connection
 // handling with /health as their liveness probe; FUZZ-PATH, which fuzzes
 // whatever routes the server has; and FUZZ-LIVENESS, which asks /health.
 // Every other check reads the UI page, the API, the WebSocket or the static
@@ -1011,7 +1125,8 @@ func runsWithoutAPI(c check) bool {
 	}
 	for _, id := range c.ids {
 		switch id {
-		case "REDIR-001", "DOS-SLOWLORIS", "DOS-HEADERBOMB", "DOS-CONNFLOOD", "FUZZ-PATH", "FUZZ-LIVENESS":
+		case "REDIR-001", "DOS-SLOWLORIS", "DOS-HEADERBOMB", "DOS-CONNFLOOD",
+			"DOS-SILENT", "DOS-PLAINSLOW", "DOS-PLAINBOMB", "FUZZ-PATH", "FUZZ-LIVENESS":
 			return true
 		}
 	}

@@ -57,16 +57,23 @@ func (s *Scanner) refusedHostReason() string {
 // remain meaningful: the header checks, which read headers the refusal
 // carries too; the auth check, since a refused /api/auth/status itself shows
 // auth is off; TLS, below HTTP; HOST-001, which sends foreign names anyway;
-// and the slow-request and idle-connection probes, whose requests never
-// complete, with /health as their liveness probe. Every other check reads an
-// answer the refusal replaces, and would report it as its own safeguard (a
-// 403 from CSRF-001, CSRF-002 or WS-002) or as a missing one.
+// the slow-request, idle-connection and silent-connection probes, whose
+// requests never complete, with /health as their liveness probe; and the
+// probes of the TLS port's plain HTTP side, which the check does not reach.
+// Every other check reads an answer the refusal replaces, and would report
+// it as its own safeguard (a 403 from CSRF-001, CSRF-002 or WS-002) or as a
+// missing one.
 func runsUnderRefusedHost(c check) bool {
 	switch c.entry().Category {
 	case "headers", "auth", "tls", "host":
 		return true
 	}
-	return slices.Contains(c.ids, "DOS-SLOWLORIS") || slices.Contains(c.ids, "DOS-CONNFLOOD")
+	for _, id := range []string{"DOS-SLOWLORIS", "DOS-CONNFLOOD", "DOS-SILENT", "DOS-PLAINSLOW", "DOS-PLAINBOMB"} {
+		if slices.Contains(c.ids, id) {
+			return true
+		}
+	}
+	return false
 }
 
 // explicitlySkipped reports whether -skip names id or its category.
@@ -188,9 +195,11 @@ func describeHostAnswer(r httpResult) string {
 // hostRequest sends GET path (below the base path) over a raw connection
 // with host as its Host header, followed by the -H headers. An error means
 // the request was not delivered. Otherwise silent is true when the target
-// neither answered nor closed the connection within -timeout: it has not
-// answered at all. A status of 0 that is not silent means the target closed
-// or reset the connection without an answer, which refuses the request.
+// neither answered nor closed the connection within -timeout, or sent only
+// informational responses (errNoAnswer): it has not answered at all. A status of 0
+// that is not silent means the target closed or reset the connection
+// without an answer, or answered with something that is not HTTP, which
+// refuses the request.
 func (s *Scanner) hostRequest(path, host string) (r httpResult, silent bool, err error) {
 	conn, err := s.dialRaw()
 	if err != nil {
@@ -212,6 +221,10 @@ func (s *Scanner) hostRequest(path, host string) (r httpResult, silent bool, err
 			s.logHostRequest(path, host, "no answer within -timeout: "+err.Error())
 			return httpResult{}, true, nil
 		}
+		if errors.Is(err, errNoAnswer) {
+			s.logHostRequest(path, host, err.Error())
+			return httpResult{}, true, nil
+		}
 		s.logHostRequest(path, host, "closed without an answer: "+err.Error())
 		return httpResult{}, false, nil
 	}
@@ -222,9 +235,10 @@ func (s *Scanner) hostRequest(path, host string) (r httpResult, silent bool, err
 }
 
 // silentDetail says that the target neither answered nor closed the
-// connection within -timeout, for the ERROR of a HOST-001 request.
+// connection within -timeout, for the ERROR of a HOST-001 request; or sent
+// only informational responses, which answer nothing either.
 func (s *Scanner) silentDetail() string {
-	return fmt.Sprintf("the target neither responded nor closed the connection within -timeout (%s)", s.timeout)
+	return fmt.Sprintf("the target neither responded nor closed the connection within -timeout (%s), or sent no final response", s.timeout)
 }
 
 // logHostRequest logs a hostRequest and how it ended, with -v.

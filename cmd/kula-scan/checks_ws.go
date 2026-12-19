@@ -10,11 +10,12 @@ import (
 
 // WebSocket safeguard probes: the /ws upgrade must require authentication (when
 // auth is enabled) and must reject cross-origin upgrades (Cross-Site WebSocket
-// Hijacking, CSWSH) regardless of auth.
+// Hijacking, CSWSH) regardless of auth, over HTTPS from the target's own host
+// over plain HTTP too.
 
 func wsChecks() []check {
 	return []check{{
-		ids: []string{"WS-000", "WS-001", "WS-002"},
+		ids: []string{"WS-000", "WS-001", "WS-002", "WS-003"},
 		run: runWSChecks,
 	}}
 }
@@ -128,8 +129,13 @@ func runWSChecks(s *Scanner) []Finding {
 	}
 
 	if !canTestOrigin {
-		out = append(out, finding("WS-002", SevInfo, StatusSkip,
-			"auth is enabled and no session is available to test the WebSocket origin gate: "+s.noSessionReason()+"."))
+		noSession := "auth is enabled and no session is available to test the WebSocket origin gate: " + s.noSessionReason() + "."
+		out = append(out, finding("WS-002", SevInfo, StatusSkip, noSession))
+		if s.https {
+			out = append(out, finding("WS-003", SevInfo, StatusSkip, noSession))
+		} else {
+			out = append(out, plainOriginUpgradeSkip())
+		}
 		return out
 	}
 
@@ -153,6 +159,8 @@ func runWSChecks(s *Scanner) []Finding {
 			"the cross-origin upgrade was rejected, but not with 403.").withEvidence("status=%s", statusOf(resp)))
 	}
 
+	out = append(out, plainOriginUpgradeFinding(s, hdr))
+
 	// WS-000: positive control — a same-origin (authenticated) upgrade succeeds,
 	// proving the gate is selective rather than blanket-rejecting everything.
 	same := cloneHeader(hdr)
@@ -175,6 +183,51 @@ func runWSChecks(s *Scanner) []Finding {
 	}
 
 	return out
+}
+
+// plainOriginUpgradeSkip is WS-003 over plain HTTP, where an http:// origin
+// is no other origin.
+func plainOriginUpgradeSkip() Finding {
+	return finding("WS-003", SevInfo, StatusSkip,
+		"target is plain HTTP; an http:// origin is another origin only over HTTPS.")
+}
+
+// plainOriginUpgradeFinding is WS-003: over HTTPS, an upgrade whose Origin
+// is the target's own host over plain HTTP comes from another origin, one
+// that anybody on the network path can serve a page from, and is refused
+// with 403, as Kula refuses it. hdr carries the session when auth is on.
+// One that succeeds is a WARN that -expect origin-validation turns into a
+// FAIL, as for CSRF-005: Kula compares the scheme only over HTTPS it can
+// see, and a proxy it does not trust is the operator's choice. WS-000, the
+// same-origin control, runs after it.
+func plainOriginUpgradeFinding(s *Scanner, hdr http.Header) Finding {
+	if !s.https {
+		return plainOriginUpgradeSkip()
+	}
+	plainOrigin := "http://" + s.base.Host
+	headers := cloneHeader(hdr)
+	headers.Set("Origin", plainOrigin)
+	conn, resp, err := s.wsDialRetry("/ws", headers)
+	if conn != nil {
+		s.closeWS(conn)
+	}
+	switch {
+	case err == nil:
+		return finding("WS-003", SevMedium, StatusWarn,
+			"over HTTPS, a WebSocket upgrade from "+plainOrigin+", the target's own host over plain HTTP, succeeded: a page served in the clear under that name, which anybody on the network path can write, may open the live stream.").
+			withRemediation("Keep web.security.origin_validation on. Kula refuses an http:// origin over HTTPS it can see: on its own listener (web.tls), or behind a TLS-terminating proxy only with web.trust_proxy on and the proxy sending X-Forwarded-Proto: https. Kula releases before the one that added web.tls do not compare the scheme: upgrade.").
+			expecting("origin-validation")
+	case resp == nil:
+		return finding("WS-003", SevInfo, StatusError,
+			"could not attempt a WebSocket upgrade from the target's own host over plain HTTP: "+err.Error())
+	case resp.StatusCode == http.StatusForbidden:
+		return finding("WS-003", SevMedium, StatusPass,
+			"over HTTPS, a WebSocket upgrade from "+plainOrigin+", the target's own host over plain HTTP, is rejected with 403.")
+	default:
+		return finding("WS-003", SevMedium, StatusWarn,
+			"the upgrade from the target's own host over plain HTTP was rejected, but not with 403.").
+			withEvidence("status=%s", statusOf(resp))
+	}
 }
 
 // crossOriginUpgradeFinding judges a cross-origin upgrade that succeeded by

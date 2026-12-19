@@ -4,14 +4,19 @@ import (
 	"bytes"
 	"context"
 	"crypto/ecdsa"
+	"crypto/elliptic"
 	"crypto/fips140"
 	"crypto/rsa"
 	"crypto/tls"
 	"crypto/x509"
+	"encoding/binary"
 	"errors"
 	"fmt"
+	"io"
 	"net"
+	"net/http"
 	"slices"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -21,16 +26,33 @@ import (
 // the negotiated version and suite and the certificate; the checks then probe
 // what must not work: handshakes capped at TLS 1.1 and at TLS 1.0, and a TLS
 // 1.2 handshake offering only the suites Go lists as insecure, must all be
-// refused. A refusal is the target's: an alert, or a close or reset after the
-// ClientHello was sent. A probe the scanner's own client cannot make, as in
-// FIPS 140 mode, asks the target nothing, which leaves the check an ERROR.
-// Every probe goes through dial, so -connect, -unix and the run context
-// apply, and closes its connection once the handshake is done. They are
-// read-only and non-aggressive.
+// refused. Kula's own listener (web.tls) goes further, and two more probes
+// hold it to that: a handshake capped at TLS 1.2 is refused, and a client
+// that offers a hybrid post-quantum key exchange agrees one. A proxy may
+// still choose otherwise, which is an operator's choice, never a FAIL. A
+// refusal is the target's: an alert, or a close or reset after the
+// ClientHello was sent. That a server speaks no version of those offered,
+// though, only the protocol_version alert says: one that speaks the version
+// with cipher suites or key exchanges Go's client does not offer (DHE, for
+// one) ends the handshake too, with another alert. A probe the scanner's own
+// client cannot make, as in FIPS 140 mode, asks the target nothing, which
+// leaves the check an ERROR. Plain HTTP is sent to the TLS port, which must
+// serve nothing in the clear (TLS-007), and an HTTP/2 connection must bound
+// the requests it carries at once (TLS-008). Every probe goes through dial,
+// so -connect, -unix and the run context apply, and closes its connection
+// once the handshake or the exchange is done. They are read-only and
+// non-aggressive.
 
 func tlsChecks() []check {
-	return []check{{ids: []string{"TLS-001", "TLS-002", "TLS-003", "TLS-004"}, run: runTLSChecks}}
+	return []check{
+		{ids: slices.Clone(tlsIDs), run: runTLSChecks},
+		{ids: []string{"TLS-007"}, run: runPlainHTTPCheck},
+		{ids: []string{"TLS-008"}, run: runHTTP2StreamsCheck},
+	}
 }
+
+// tlsIDs are the findings runTLSChecks reports, all of them on every path.
+var tlsIDs = []string{"TLS-001", "TLS-002", "TLS-003", "TLS-004", "TLS-005", "TLS-006"}
 
 // verifyRoots is the pool the certificate is verified against when -insecure
 // skips verification in the handshake; nil means the system roots. Tests set
@@ -52,20 +74,41 @@ func tlsVersionName(v uint16) string {
 	}
 }
 
+// serveHTTPS is the remediation for a target reached over plain HTTP.
+const serveHTTPS = "Scan the HTTPS URL, or serve Kula over HTTPS: from its own listener (web.tls), which speaks TLS 1.3 only with a hybrid post-quantum key exchange, or from a TLS-terminating reverse proxy."
+
 func runTLSChecks(s *Scanner) []Finding {
 	if !s.https {
+		// A SKIP each, but where -expect declares a posture only TLS can
+		// give: a SKIP would let that posture pass unjudged.
 		const plain = "target is plain HTTP; no TLS layer to inspect."
 		first := finding("TLS-001", SevInfo, StatusSkip, plain)
 		if s.expects("tls") {
 			first = finding("TLS-001", SevHigh, StatusFail,
 				"target is plain HTTP, but -expect tls declares it is served over TLS.").
-				withRemediation("Scan the HTTPS URL, or serve kula over HTTPS (TLS-terminating reverse proxy).").
+				withRemediation(serveHTTPS).
 				expecting("tls")
+		}
+		tls13 := finding("TLS-005", SevInfo, StatusSkip, plain)
+		if s.expects("tls13") {
+			tls13 = finding("TLS-005", SevLow, StatusFail,
+				"target is plain HTTP, but -expect tls13 declares it speaks TLS 1.3 only.").
+				withRemediation(serveHTTPS).
+				expecting("tls13")
+		}
+		pq := finding("TLS-006", SevInfo, StatusSkip, plain)
+		if s.expects("pq") {
+			pq = finding("TLS-006", SevLow, StatusFail,
+				"target is plain HTTP, but -expect pq declares a modern client agrees a hybrid post-quantum key exchange with it.").
+				withRemediation(serveHTTPS).
+				expecting("pq")
 		}
 		return []Finding{first,
 			finding("TLS-002", SevInfo, StatusSkip, plain),
 			finding("TLS-003", SevInfo, StatusSkip, plain),
 			finding("TLS-004", SevInfo, StatusSkip, plain),
+			tls13,
+			pq,
 		}
 	}
 
@@ -74,12 +117,11 @@ func runTLSChecks(s *Scanner) []Finding {
 	conn, err := s.dialTLS(s.ctx)
 	if err != nil {
 		detail := "could not complete a TLS handshake with the target: " + err.Error()
-		return []Finding{
-			finding("TLS-001", SevInfo, StatusError, detail),
-			finding("TLS-002", SevInfo, StatusError, detail),
-			finding("TLS-003", SevInfo, StatusError, detail),
-			finding("TLS-004", SevInfo, StatusError, detail),
+		out := make([]Finding, 0, len(tlsIDs))
+		for _, id := range tlsIDs {
+			out = append(out, finding(id, SevInfo, StatusError, detail))
 		}
+		return out
 	}
 	st := conn.ConnectionState()
 	_ = conn.Close()
@@ -89,6 +131,8 @@ func runTLSChecks(s *Scanner) []Finding {
 		weakSuiteFinding(s, st),
 		certificateFinding(st.PeerCertificates, time.Now()),
 		trustFinding(s, st),
+		tls13OnlyFinding(s, st),
+		keyExchangeFinding(s),
 	}
 }
 
@@ -99,6 +143,9 @@ type handshake struct {
 	// refused: the client sent its ClientHello and the target ended the
 	// handshake, with an alert or by closing or resetting the connection.
 	refused bool
+	// alert is the alert a refusal came with, as Go names it ("tls:
+	// protocol version not supported"); "" for a close or a reset.
+	alert string
 	// local: the scanner's own TLS client failed before it sent anything,
 	// so the target was never asked. In FIPS 140 mode, for one, Go's client
 	// builds no handshake below TLS 1.2.
@@ -106,6 +153,28 @@ type handshake struct {
 	// A handshake that is none of these taught nothing: the dial failed,
 	// the target did not answer in time, or it answered with something the
 	// client could not take, which is no refusal.
+}
+
+// protocolVersionAlert is how Go names the protocol_version alert (70),
+// which a server sends when it speaks none of the versions a client offers.
+var protocolVersionAlert = tls.AlertError(70).Error()
+
+// versionRefused reports whether the target refused the handshake with the
+// protocol_version alert: it speaks none of the versions offered. Any other
+// refusal, an alert such as handshake_failure or a close, may come from a
+// server that speaks the version with cipher suites or key exchanges the
+// client did not offer, so it says nothing of the version.
+func (h handshake) versionRefused() bool {
+	return h.refused && h.alert == protocolVersionAlert
+}
+
+// refusalName says how the target ended a refused handshake, for a detail:
+// the alert it sent, or that it closed the connection without one.
+func (h handshake) refusalName() string {
+	if h.alert != "" {
+		return "the alert \"" + strings.TrimPrefix(h.alert, "tls: ") + "\""
+	}
+	return "a close without an alert"
 }
 
 // sentConn notes whether the TLS client wrote to the connection, which it
@@ -120,12 +189,23 @@ func (c *sentConn) Write(p []byte) (int, error) {
 	return c.Conn.Write(p)
 }
 
-// remoteAlert reports whether err is a TLS alert the target sent: Go's
-// client reports one as a *net.OpError whose Op is "remote error".
-func remoteAlert(err error) bool {
+// remoteAlert returns the TLS alert the target sent, as Go names it, and
+// whether err is one: Go's client reports one as a *net.OpError whose Op is
+// "remote error" and whose Err is the alert.
+func remoteAlert(err error) (string, bool) {
 	var opErr *net.OpError
-	return errors.As(err, &opErr) && opErr.Op == "remote error"
+	if !errors.As(err, &opErr) || opErr.Op != "remote error" {
+		return "", false
+	}
+	if opErr.Err == nil {
+		return "tls: alert", true
+	}
+	return opErr.Err.Error(), true
 }
+
+// probeClient makes the TLS client of tryHandshake and clientOffer. A
+// variable so that tests can make the scanner's own client fail.
+var probeClient = tls.Client
 
 // tryHandshake connects through dial and attempts a TLS handshake under cfg,
 // then closes the connection. -timeout bounds the dial and the handshake
@@ -138,7 +218,7 @@ func (s *Scanner) tryHandshake(cfg *tls.Config) handshake {
 		return handshake{err: err}
 	}
 	conn := &sentConn{Conn: raw}
-	tlsConn := tls.Client(conn, cfg)
+	tlsConn := probeClient(conn, cfg)
 	if err := tlsConn.HandshakeContext(ctx); err != nil {
 		_ = conn.Close()
 		h := handshake{err: err}
@@ -148,7 +228,8 @@ func (s *Scanner) tryHandshake(cfg *tls.Config) handshake {
 		case !conn.sent.Load():
 			h.local = true
 		default:
-			h.refused = remoteAlert(err) || isHangUp(err)
+			alert, isAlert := remoteAlert(err)
+			h.refused, h.alert = isAlert || isHangUp(err), alert
 		}
 		return h
 	}
@@ -161,18 +242,24 @@ func (s *Scanner) tryHandshake(cfg *tls.Config) handshake {
 // with.
 var errHelloRead = errors.New("ClientHello read")
 
-// clientOffer returns the cipher suites a ClientHello built under cfg
-// offers. Go's client leaves out, without an error, each configured suite it
-// will not offer, as in FIPS 140 mode it does every suite that is not
+// helloOffer is what a ClientHello offers.
+type helloOffer struct {
+	suites []uint16      // cipher suites
+	curves []tls.CurveID // key exchanges (supported groups)
+}
+
+// clientOffer returns what a ClientHello built under cfg offers. Go's client
+// leaves out, without an error, each configured suite or key exchange it
+// will not offer, as in FIPS 140 mode it does every one that is not
 // approved. The scanner's own TLS client builds the hello and sends it over
 // a pipe to an in-process server that reads it and ends the handshake, so
 // nothing reaches the target. err is the client's failure to build a hello.
-func clientOffer(cfg *tls.Config) ([]uint16, error) {
+func clientOffer(cfg *tls.Config) (helloOffer, error) {
 	client, server := net.Pipe()
 	deadline := time.Now().Add(5 * time.Second)
 	_ = client.SetDeadline(deadline)
 	_ = server.SetDeadline(deadline)
-	offered := make(chan []uint16, 1)
+	offered := make(chan helloOffer, 1)
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
@@ -182,19 +269,19 @@ func clientOffer(cfg *tls.Config) ([]uint16, error) {
 		// nosemgrep: missing-ssl-minversion
 		_ = tls.Server(server, &tls.Config{
 			GetConfigForClient: func(hello *tls.ClientHelloInfo) (*tls.Config, error) {
-				offered <- slices.Clone(hello.CipherSuites)
+				offered <- helloOffer{suites: slices.Clone(hello.CipherSuites), curves: slices.Clone(hello.SupportedCurves)}
 				return nil, errHelloRead
 			},
 		}).Handshake()
 	}()
-	err := tls.Client(client, cfg).Handshake()
+	err := probeClient(client, cfg).Handshake()
 	_ = client.Close() // a client that sent nothing leaves the server waiting
 	<-done
 	select {
-	case suites := <-offered:
-		return suites, nil
+	case offer := <-offered:
+		return offer, nil
 	default:
-		return nil, err
+		return helloOffer{}, err
 	}
 }
 
@@ -202,14 +289,15 @@ func clientOffer(cfg *tls.Config) ([]uint16, error) {
 // make, why it may not have: FIPS 140 mode restricts it.
 func clientLimits() string {
 	if fips140.Enabled() {
-		return " The scanner runs in FIPS 140 mode (GODEBUG=fips140), whose TLS client offers no version below TLS 1.2 and only approved cipher suites; run it without that mode to make these probes."
+		return " The scanner runs in FIPS 140 mode (GODEBUG=fips140), whose TLS client offers no version below TLS 1.2 and only approved cipher suites and key exchanges; run it without that mode to make these probes."
 	}
 	return ""
 }
 
 // insecureProbeConfig returns a clone of the scanner's TLS configuration,
 // with its server name, that offers only versions minVersion to maxVersion
-// and the given cipher suites. It does not verify the certificate: a probe
+// and the given cipher suites (nil: Go's defaults; at TLS 1.3 Go's own,
+// whatever the list). It does not verify the certificate: a probe
 // asks whether the target agrees to these terms, which it has done once it
 // presents a certificate under them; the modern handshake and TLS-004 judge
 // the certificate. A probe sends nothing over the connection.
@@ -241,14 +329,17 @@ func suiteIDs(suites []*tls.CipherSuite) []uint16 {
 var legacyVersions = []uint16{tls.VersionTLS11, tls.VersionTLS10}
 
 // legacyVersionFinding is TLS-001: handshakes capped at TLS 1.1 and at TLS
-// 1.0, each offering every suite Go implements, must be refused. Accepted is
-// the finding; refused, the pass; a probe that could not be made, by the
-// scanner's own client or for want of an answer, leaves the check an ERROR.
-// modern is the modern client's handshake, for the evidence.
+// 1.0, each offering every suite Go implements, must be refused with the
+// protocol_version alert. Accepted is the finding; refused so, the pass. A
+// refusal of another kind may come from a server that speaks the version
+// with suites Go does not implement (DHE, for one), and a probe that could
+// not be made, by the scanner's own client or for want of an answer, says
+// nothing either: each leaves the check an ERROR. modern is the modern
+// client's handshake, for the evidence.
 func legacyVersionFinding(s *Scanner, modern tls.ConnectionState) Finding {
 	everySuite := append(suiteIDs(tls.CipherSuites()), suiteIDs(tls.InsecureCipherSuites())...)
 	evidence := []string{"a modern client negotiates " + tlsVersionName(modern.Version)}
-	var accepted, unmade, unknown []string
+	var accepted, unmade, unknown, ended []string
 	for _, version := range legacyVersions {
 		name := tlsVersionName(version)
 		h := s.tryHandshake(s.insecureProbeConfig(version, version, everySuite))
@@ -256,8 +347,11 @@ func legacyVersionFinding(s *Scanner, modern tls.ConnectionState) Finding {
 		case h.err == nil:
 			accepted = append(accepted, name)
 			evidence = append(evidence, fmt.Sprintf("%s accepted with %s", name, tls.CipherSuiteName(h.state.CipherSuite)))
-		case h.refused:
+		case h.versionRefused():
 			evidence = append(evidence, fmt.Sprintf("%s refused (%v)", name, h.err))
+		case h.refused:
+			ended = append(ended, fmt.Sprintf("%s with %s", name, h.refusalName()))
+			evidence = append(evidence, fmt.Sprintf("%s ended (%v)", name, h.err))
 		case h.local:
 			unmade = append(unmade, name)
 			evidence = append(evidence, fmt.Sprintf("%s not sent (%v)", name, h.err))
@@ -271,7 +365,7 @@ func legacyVersionFinding(s *Scanner, modern tls.ConnectionState) Finding {
 		return finding("TLS-001", SevHigh, StatusFail,
 			"the server completes handshakes at deprecated protocol versions: "+strings.Join(accepted, " and ")+".").
 			withEvidence("%s", strings.Join(evidence, "; ")).
-			withRemediation("Terminate TLS with a proxy configured for TLS 1.2+ only (nginx: ssl_protocols TLSv1.2 TLSv1.3).")
+			withRemediation("Serve HTTPS from Kula's own listener (web.tls), which speaks TLS 1.3 only; or configure the proxy in front for TLS 1.2 and later only (nginx: ssl_protocols TLSv1.2 TLSv1.3).")
 	case len(unmade) > 0:
 		return finding("TLS-001", SevInfo, StatusError,
 			"the probe for "+strings.Join(unmade, " and ")+" could not be made: the scanner's own TLS client failed before it sent anything, so the server was not asked."+clientLimits()).
@@ -280,9 +374,18 @@ func legacyVersionFinding(s *Scanner, modern tls.ConnectionState) Finding {
 		return finding("TLS-001", SevInfo, StatusError,
 			"could not learn whether the server accepts "+strings.Join(unknown, " or ")+": the probing handshake ended without the server refusing or completing it.").
 			withEvidence("%s", strings.Join(evidence, "; "))
+	case len(ended) > 0:
+		handshakes, them := "handshake", "it"
+		if len(ended) > 1 {
+			handshakes, them = "handshakes", "them"
+		}
+		return finding("TLS-001", SevInfo, StatusError,
+			fmt.Sprintf("the server ended the %s at %s, not with the protocol_version alert of a server that speaks no version offered: one that speaks %s only with cipher suites Go's client does not offer (DHE, for one) ends %s so too, so whether the server speaks %s is not known.",
+				handshakes, strings.Join(ended, " and "), them, them, them)).
+			withEvidence("%s", strings.Join(evidence, "; "))
 	default:
 		return finding("TLS-001", SevMedium, StatusPass,
-			"the server refuses handshakes at TLS 1.1 and TLS 1.0.").
+			"the server refuses handshakes at TLS 1.1 and TLS 1.0 with the protocol_version alert: it speaks neither.").
 			withEvidence("%s", strings.Join(evidence, "; "))
 	}
 }
@@ -314,14 +417,14 @@ func weakSuiteFinding(s *Scanner, modern tls.ConnectionState) Finding {
 	insecure := suiteIDs(tls.InsecureCipherSuites())
 	total := len(insecure)
 	evidence := "a modern client negotiates " + tls.CipherSuiteName(modern.CipherSuite)
-	offered, err := clientOffer(s.insecureProbeConfig(tls.VersionTLS12, tls.VersionTLS12, insecure))
+	hello, err := clientOffer(s.insecureProbeConfig(tls.VersionTLS12, tls.VersionTLS12, insecure))
 	if err != nil {
 		return finding("TLS-002", SevInfo, StatusError,
 			"the probe for insecure cipher suites could not be made: the scanner's own TLS client could not build a TLS 1.2 handshake offering them, so the server was not asked."+clientLimits()).
 			withEvidence("%s; %v", evidence, err)
 	}
-	offer := slices.DeleteFunc(slices.Clone(insecure), func(id uint16) bool { return !slices.Contains(offered, id) })
-	unoffered := slices.DeleteFunc(slices.Clone(insecure), func(id uint16) bool { return slices.Contains(offered, id) })
+	offer := slices.DeleteFunc(slices.Clone(insecure), func(id uint16) bool { return !slices.Contains(hello.suites, id) })
+	unoffered := slices.DeleteFunc(slices.Clone(insecure), func(id uint16) bool { return slices.Contains(hello.suites, id) })
 	if len(unoffered) > 0 {
 		evidence += "; not offered by the scanner's TLS client: " + strings.Join(suiteNames(unoffered), ", ")
 	}
@@ -351,17 +454,18 @@ func weakSuiteFinding(s *Scanner, modern tls.ConnectionState) Finding {
 
 	names := suiteNames(accepted)
 	broken := slices.ContainsFunc(accepted, brokenSuite)
+	const restrict = "Serve HTTPS from Kula's own listener (web.tls): TLS 1.3 only, whose cipher suites all have forward secrecy and an AEAD cipher. Or restrict the proxy in front to AEAD cipher suites with forward secrecy (ECDHE with AES-GCM or ChaCha20-Poly1305), or to TLS 1.3."
 	switch {
 	case broken:
 		return finding("TLS-002", SevHigh, StatusFail,
 			"the server accepts a broken cipher suite (RC4 or 3DES) at TLS 1.2: "+strings.Join(names, ", ")+".").
 			withEvidence("%s; accepted at TLS 1.2: %s", evidence, strings.Join(names, ", ")).
-			withRemediation("Restrict the proxy to AEAD cipher suites with forward secrecy (ECDHE with AES-GCM or ChaCha20-Poly1305), or serve TLS 1.3 only.")
+			withRemediation(restrict)
 	case len(accepted) > 0:
 		return finding("TLS-002", SevMedium, StatusWarn,
 			"the server still enables cipher suites Go lists as insecure at TLS 1.2: "+strings.Join(names, ", ")+".").
 			withEvidence("%s; accepted at TLS 1.2: %s", evidence, strings.Join(names, ", ")).
-			withRemediation("Restrict the proxy to AEAD cipher suites with forward secrecy (ECDHE with AES-GCM or ChaCha20-Poly1305), or serve TLS 1.3 only.")
+			withRemediation(restrict)
 	case failed != nil:
 		return finding("TLS-002", SevInfo, StatusError,
 			"could not learn whether the server accepts an insecure cipher suite: the probing handshake ended without the server refusing or completing it.").
@@ -380,9 +484,11 @@ func weakSuiteFinding(s *Scanner, modern tls.ConnectionState) Finding {
 
 // certificateFinding is TLS-003, judged at now on the chain the server
 // presented: the leaf must be within its validity window for 14 more days,
-// and no certificate in the chain may carry an RSA key under 2048 bits or a
-// SHA-1 (or MD5) signature. A self-signed root sent along with the chain is
-// not judged: its signature verifies nothing.
+// and no certificate in the chain may carry an RSA key under 2048 bits, an
+// ECDSA key on a curve TLS 1.3 does not sign with (P-256, P-384 and P-521
+// are those), or a SHA-1 (or MD5) signature: the chains Kula's own listener
+// refuses to present (weakChain in internal/web/tls.go). A self-signed root
+// sent along with the chain is not judged: its signature verifies nothing.
 func certificateFinding(chain []*x509.Certificate, now time.Time) Finding {
 	if len(chain) == 0 {
 		return finding("TLS-003", SevInfo, StatusError, "the server presented no certificate.")
@@ -406,8 +512,15 @@ func certificateFinding(chain []*x509.Certificate, now time.Time) Finding {
 		if i > 0 {
 			which = fmt.Sprintf("the intermediate %q", cert.Subject.CommonName)
 		}
-		if key, ok := cert.PublicKey.(*rsa.PublicKey); ok && key.N.BitLen() < 2048 {
-			weak = append(weak, fmt.Sprintf("%s has a %d-bit RSA key", which, key.N.BitLen()))
+		switch key := cert.PublicKey.(type) {
+		case *rsa.PublicKey:
+			if key.N.BitLen() < 2048 {
+				weak = append(weak, fmt.Sprintf("%s has a %d-bit RSA key", which, key.N.BitLen()))
+			}
+		case *ecdsa.PublicKey:
+			if c := key.Curve; c != elliptic.P256() && c != elliptic.P384() && c != elliptic.P521() {
+				weak = append(weak, fmt.Sprintf("%s has an ECDSA key on %s, a curve TLS 1.3 does not sign with", which, c.Params().Name))
+			}
 		}
 		if weakSignature(cert.SignatureAlgorithm) {
 			weak = append(weak, fmt.Sprintf("%s is signed with %s", which, cert.SignatureAlgorithm))
@@ -426,7 +539,7 @@ func certificateFinding(chain []*x509.Certificate, now time.Time) Finding {
 	case len(weak) > 0:
 		return finding("TLS-003", SevMedium, StatusFail, "the server certificate is weak: "+problems+".").
 			withEvidence("%s", evidence).
-			withRemediation("Reissue the certificate with an RSA key of 2048 bits or more (or an ECDSA key) and a SHA-256 or stronger signature.")
+			withRemediation("Reissue the certificate with an RSA key of 2048 bits or more, or an ECDSA key on P-256 or P-384, and a SHA-256 or stronger signature.")
 	case len(expiring) > 0:
 		return finding("TLS-003", SevMedium, StatusWarn, "the server certificate "+strings.TrimPrefix(problems, "it ")+".").
 			withEvidence("%s", evidence).
@@ -513,4 +626,569 @@ func trustProblem(err error) string {
 	default:
 		return "the chain does not verify"
 	}
+}
+
+// tls12Suites returns every cipher suite Go implements for TLS 1.2, secure
+// and insecure.
+func tls12Suites() []uint16 {
+	var ids []uint16
+	for _, suite := range append(tls.CipherSuites(), tls.InsecureCipherSuites()...) {
+		if slices.Contains(suite.SupportedVersions, tls.VersionTLS12) {
+			ids = append(ids, suite.ID)
+		}
+	}
+	return ids
+}
+
+// tls13OnlyFinding is TLS-005: a handshake capped at TLS 1.2, offering every
+// cipher suite Go implements for it, must be refused with the
+// protocol_version alert, as Kula's own listener (web.tls) refuses every
+// version before TLS 1.3. One the server completes is a WARN, not a FAIL:
+// TLS 1.2 with sound suites (TLS-002) is no flaw, and a proxy may keep it for
+// older clients; -expect tls13 declares it may not. A modern client that
+// gets TLS 1.2 shows that without a probe. A refusal of another kind, such
+// as handshake_failure, is what a server that speaks TLS 1.2 only with
+// suites Go does not implement (DHE, for one) sends, so it says nothing of
+// the version and leaves the check an ERROR. The scanner's client may leave
+// some of the suites out of its offer (clientOffer); a refusal then says
+// nothing of those, and no pass is given without them. modern is the modern
+// client's handshake.
+func tls13OnlyFinding(s *Scanner, modern tls.ConnectionState) Finding {
+	const remediation = "Serve HTTPS from Kula's own listener (web.tls), which speaks TLS 1.3 only; or, once no client needs TLS 1.2, restrict the proxy in front to TLS 1.3 (nginx: ssl_protocols TLSv1.3)."
+	evidence := "a modern client negotiates " + tlsVersionName(modern.Version)
+	if modern.Version < tls.VersionTLS13 {
+		return finding("TLS-005", SevLow, StatusWarn,
+			fmt.Sprintf("the server does not speak TLS 1.3: a modern client negotiates %s, with %s.",
+				tlsVersionName(modern.Version), tls.CipherSuiteName(modern.CipherSuite))).
+			withEvidence("%s", evidence).
+			withRemediation(remediation).
+			expecting("tls13")
+	}
+
+	suites := tls12Suites()
+	cfg := s.insecureProbeConfig(tls.VersionTLS12, tls.VersionTLS12, suites)
+	hello, err := clientOffer(cfg)
+	if err != nil {
+		return finding("TLS-005", SevInfo, StatusError,
+			"the probe for TLS 1.2 could not be made: the scanner's own TLS client could not build a TLS 1.2 handshake, so the server was not asked."+clientLimits()).
+			withEvidence("%s; %v", evidence, err)
+	}
+	unoffered := slices.DeleteFunc(slices.Clone(suites), func(id uint16) bool { return slices.Contains(hello.suites, id) })
+	if len(unoffered) > 0 {
+		evidence += "; not offered by the scanner's TLS client: " + strings.Join(suiteNames(unoffered), ", ")
+	}
+
+	h := s.tryHandshake(cfg)
+	switch {
+	case h.err == nil:
+		suite := tls.CipherSuiteName(h.state.CipherSuite)
+		return finding("TLS-005", SevLow, StatusWarn,
+			"the server completes a TLS 1.2 handshake, with "+suite+": it does not speak TLS 1.3 only.").
+			withEvidence("%s; TLS 1.2 accepted with %s", evidence, suite).
+			withRemediation(remediation).
+			expecting("tls13")
+	case h.local:
+		return finding("TLS-005", SevInfo, StatusError,
+			"the probe for TLS 1.2 could not be made: the scanner's own TLS client failed before it sent anything, so the server was not asked."+clientLimits()).
+			withEvidence("%s; TLS 1.2 not sent (%v)", evidence, h.err)
+	case !h.refused:
+		return finding("TLS-005", SevInfo, StatusError,
+			"could not learn whether the server accepts TLS 1.2: the probing handshake ended without the server refusing or completing it.").
+			withEvidence("%s; TLS 1.2 not learnt (%v)", evidence, h.err)
+	case !h.versionRefused():
+		return finding("TLS-005", SevInfo, StatusError,
+			"the server ended a TLS 1.2 handshake with "+h.refusalName()+", not with the protocol_version alert of a server that speaks no TLS 1.2: one that speaks it only with cipher suites or key exchanges Go's client does not offer (DHE, for one) ends it so too, so whether the server speaks TLS 1.3 only is not known.").
+			withEvidence("%s; TLS 1.2 ended (%v)", evidence, h.err)
+	case len(unoffered) > 0:
+		return finding("TLS-005", SevInfo, StatusError,
+			fmt.Sprintf("the server refuses a TLS 1.2 handshake offering the %d of the %d TLS 1.2 cipher suites Go implements that the scanner's TLS client offers, but the client does not offer the other %d, so whether the server accepts TLS 1.2 with one of those is not known.",
+				len(suites)-len(unoffered), len(suites), len(unoffered))+clientLimits()).
+			withEvidence("%s; TLS 1.2 refused (%v)", evidence, h.err)
+	default:
+		return finding("TLS-005", SevLow, StatusPass,
+			fmt.Sprintf("the server refuses a TLS 1.2 handshake offering every one of the %d cipher suites Go implements for it with the protocol_version alert: it speaks TLS 1.3 only.", len(suites))).
+			withEvidence("%s; TLS 1.2 refused (%v)", evidence, h.err)
+	}
+}
+
+// hybridKeyExchanges are the hybrid post-quantum key exchanges, ML-KEM with
+// a curve, that Kula's own listener agrees with every client that offers one;
+// classicalKeyExchanges are the curves alone, which a modern client offers
+// beside them.
+var (
+	hybridKeyExchanges    = []tls.CurveID{tls.X25519MLKEM768, tls.SecP256r1MLKEM768, tls.SecP384r1MLKEM1024}
+	classicalKeyExchanges = []tls.CurveID{tls.X25519, tls.CurveP256, tls.CurveP384, tls.CurveP521}
+)
+
+// hybrid reports whether id is one of hybridKeyExchanges.
+func hybrid(id tls.CurveID) bool {
+	return slices.Contains(hybridKeyExchanges, id)
+}
+
+// keyExchangeName names a key exchange for a finding.
+func keyExchangeName(id tls.CurveID) string {
+	switch id {
+	case 0:
+		return "RSA key exchange" // TLS 1.2 without ECDHE
+	case tls.CurveP256:
+		return "P-256"
+	case tls.CurveP384:
+		return "P-384"
+	case tls.CurveP521:
+		return "P-521"
+	}
+	return id.String()
+}
+
+// keyExchangeNames names the key exchanges ids, comma-separated.
+func keyExchangeNames(ids []tls.CurveID) string {
+	names := make([]string, 0, len(ids))
+	for _, id := range ids {
+		names = append(names, keyExchangeName(id))
+	}
+	return strings.Join(names, ", ")
+}
+
+// keyExchangeFinding is TLS-006: a client that offers the hybrid
+// post-quantum key exchanges beside the classical ones, as current browsers
+// do, must agree a hybrid, as Kula's own listener does. A classical one
+// leaves the session keys of traffic recorded now to a future quantum
+// computer; it is a WARN, not a FAIL, since a proxy whose TLS library has no
+// hybrid yet is an operator's choice, and -expect pq declares it may not.
+// The offer is named in the configuration and read back from the
+// ClientHello (clientOffer), for the client may leave some out: a scanner
+// built with Go 1.26 follows the environment's GODEBUG even for a named
+// offer, and GODEBUG=tlsmlkem=0 takes every hybrid out of it
+// (tlssecpmlkem=0 the two on the NIST curves); from Go 1.27 a named offer no
+// longer follows GODEBUG. FIPS 140 mode may leave some out too. A client
+// that offers no hybrid learns nothing from the server's choice, which
+// leaves the check an ERROR. So does a handshake that fails.
+func keyExchangeFinding(s *Scanner) Finding {
+	cfg := s.insecureProbeConfig(tls.VersionTLS12, tls.VersionTLS13, nil)
+	cfg.CurvePreferences = append(slices.Clone(hybridKeyExchanges), classicalKeyExchanges...)
+	hello, err := clientOffer(cfg)
+	if err != nil {
+		return finding("TLS-006", SevInfo, StatusError,
+			"the probe for a post-quantum key exchange could not be made: the scanner's own TLS client could not build its handshake, so the server was not asked."+clientLimits()).
+			withEvidence("%v", err)
+	}
+	evidence := "offered " + keyExchangeNames(hello.curves)
+	if !slices.ContainsFunc(hello.curves, hybrid) {
+		return finding("TLS-006", SevInfo, StatusError,
+			"the probe for a post-quantum key exchange could not be made: the scanner's own TLS client offers none of the hybrid key exchanges ("+
+				keyExchangeNames(hybridKeyExchanges)+"), so the server's choice says nothing of them. "+
+				"GODEBUG=tlsmlkem=0 in the scanner's environment takes them out of the offer of a scanner built with Go before 1.27; run it without that setting."+clientLimits()).
+			withEvidence("%s", evidence)
+	}
+
+	h := s.tryHandshake(cfg)
+	switch {
+	case h.local:
+		return finding("TLS-006", SevInfo, StatusError,
+			"the probe for a post-quantum key exchange could not be made: the scanner's own TLS client failed before it sent anything, so the server was not asked."+clientLimits()).
+			withEvidence("%s; %v", evidence, h.err)
+	case h.err != nil:
+		return finding("TLS-006", SevInfo, StatusError,
+			"the handshake of a client offering hybrid post-quantum key exchanges did not complete, so which key exchange the server agrees is not known.").
+			withEvidence("%s; %v", evidence, h.err)
+	}
+	agreed := keyExchangeName(h.state.CurveID)
+	evidence = fmt.Sprintf("%s agreed at %s; %s", agreed, tlsVersionName(h.state.Version), evidence)
+	const remediation = "Serve HTTPS from Kula's own listener (web.tls), which agrees a hybrid post-quantum key exchange by itself; or enable TLS 1.3 with X25519MLKEM768 on the proxy in front (nginx with OpenSSL 3.5 or later: ssl_ecdh_curve X25519MLKEM768:X25519:prime256v1)."
+	switch {
+	case hybrid(h.state.CurveID):
+		return finding("TLS-006", SevLow, StatusPass,
+			"a modern client agrees the hybrid post-quantum key exchange "+agreed+".").
+			withEvidence("%s", evidence)
+	case h.state.Version < tls.VersionTLS13:
+		return finding("TLS-006", SevLow, StatusWarn,
+			"the server negotiates TLS 1.2, which has no post-quantum key exchange: a modern client agrees the classical "+agreed+".").
+			withEvidence("%s", evidence).
+			withRemediation(remediation).
+			expecting("pq")
+	default:
+		return finding("TLS-006", SevLow, StatusWarn,
+			"a modern client that offers hybrid post-quantum key exchanges agrees the classical "+agreed+": traffic recorded now could be decrypted by a future quantum computer.").
+			withEvidence("%s", evidence).
+			withRemediation(remediation).
+			expecting("pq")
+	}
+}
+
+// plainAnswer is how the TLS port answered one plain HTTP request.
+type plainAnswer struct {
+	status   int    // the answer's status; 0 without an HTTP answer
+	line     string // its status line, e.g. "HTTP/1.1 307 Temporary Redirect"
+	location string // its Location header
+	body     string // the start of a 2xx answer's body, for the evidence
+	// ended is how the target ended the connection without an HTTP answer:
+	// a close, a reset, or bytes that are not HTTP, such as a TLS alert or a
+	// status line whose code is under 100.
+	ended error
+	// lost says why the request drew nothing: it was not delivered, or the
+	// target neither answered nor ended the connection within -timeout, or
+	// sent no final answer: informational (1xx) ones only, or a switch to a
+	// protocol the request did not ask for (errNoAnswer). Silence is no
+	// refusal.
+	lost error
+}
+
+// plainExchange writes request, plain HTTP, on a connection of its own made
+// through dial, without TLS, and reads the answer. -timeout bounds the dial
+// and the exchange together, and an interrupt ends them.
+func (s *Scanner) plainExchange(request string) plainAnswer {
+	ctx, cancel := context.WithTimeout(s.ctx, s.timeout)
+	defer cancel()
+	conn, err := s.dial(ctx)
+	if err != nil {
+		return plainAnswer{lost: err}
+	}
+	defer func() { _ = conn.Close() }()
+	deadline, _ := ctx.Deadline()
+	_ = conn.SetDeadline(deadline)
+	stop := context.AfterFunc(ctx, func() { _ = conn.Close() })
+	defer stop()
+
+	if _, err := io.WriteString(conn, request); err != nil {
+		return plainAnswer{lost: err}
+	}
+	resp, err := readResponse(conn)
+	switch {
+	case err != nil && (ctx.Err() != nil || isReadTimeout(err)):
+		return plainAnswer{lost: fmt.Errorf("%w within -timeout (%s): the target neither responded nor closed the connection", errNoAnswer, s.timeout)}
+	case errors.Is(err, errNoAnswer):
+		return plainAnswer{lost: err}
+	case err != nil:
+		return plainAnswer{ended: err}
+	}
+	defer func() { _ = resp.Body.Close() }()
+	line := truncate(resp.Proto+" "+resp.Status, 80)
+	if resp.StatusCode == http.StatusSwitchingProtocols {
+		// The connection now speaks something else, and answers nothing
+		// in HTTP.
+		return plainAnswer{lost: fmt.Errorf("%w: the target answered %q, a switch to a protocol the request did not ask for, and no final answer", errNoAnswer, line)}
+	}
+	a := plainAnswer{status: resp.StatusCode, line: resp.Proto + " " + resp.Status, location: resp.Header.Get("Location")}
+	if a.status >= 200 && a.status < 300 {
+		head, _ := io.ReadAll(io.LimitReader(resp.Body, 64))
+		a.body = string(head)
+	}
+	return a
+}
+
+// plainRedirectProblem says where a browser that follows loc, the Location
+// of an answer to plain HTTP, goes when that is not https:// on the host the
+// request named, with or without a port; "" when it is.
+func (s *Scanner) plainRedirectProblem(loc string) string {
+	host, offTarget := locationHost(loc, "http")
+	scheme := locationScheme(loc)
+	quoted := fmt.Sprintf("%q", truncate(loc, 200))
+	switch {
+	case !offTarget:
+		return "plain HTTP on the same port: " + quoted + " is relative to the plain request"
+	case scheme != "" && scheme != "http" && scheme != "https":
+		return "a " + scheme + ": URL, " + quoted
+	case !s.sameHostname(host) && scheme == "https":
+		return "another host, " + host + ": " + quoted
+	case !s.sameHostname(host):
+		return "plain HTTP on another host, " + host + ": " + quoted
+	case scheme != "https":
+		return "plain HTTP: " + quoted
+	}
+	return ""
+}
+
+// plainProbe is one plain HTTP request plainHTTPFinding sends.
+type plainProbe struct {
+	method       string // GET, or POST with a small JSON body
+	path         string // under the base path
+	credentialed bool   // with a made-up Authorization header
+}
+
+// program reports whether p is a request a program sends, not a browser
+// following a link: one with credentials, or with a body.
+func (p plainProbe) program() bool {
+	return p.credentialed || p.method != http.MethodGet
+}
+
+// runPlainHTTPCheck is TLS-007, which over plain HTTP has no TLS port to send
+// plain HTTP to.
+func runPlainHTTPCheck(s *Scanner) []Finding {
+	if !s.https {
+		return []Finding{finding("TLS-007", SevInfo, StatusSkip, "target is plain HTTP; no TLS port to send plain HTTP to.")}
+	}
+	return []Finding{plainHTTPFinding(s)}
+}
+
+// plainHTTPFinding is TLS-007: plain HTTP sent to the TLS port serves
+// nothing in the clear. Kula's own listener (web.tls) redirects a GET or HEAD
+// without credentials to https:// on the same host and port, and refuses
+// anything else with a 400; with web.tls.redirect_http off, net/http refuses
+// a request that starts like HTTP with its own 400 and closes the connection
+// on anything else, as a proxy that terminates TLS does. Two requests a
+// browser could send, for /health, which Kula answers without auth, and for
+// the page, must get no 2xx and no redirect to plain HTTP or to another host:
+// each of those is a FAIL. Two more are a program's: a GET carrying a
+// made-up bearer token, and a POST with a body. Redirected, either is a WARN,
+// since the program keeps working and sends its secret or its data in the
+// clear again at each request, where a refusal makes it fail and be fixed.
+// It has no -expect key: Kula refuses them whatever its configuration, and
+// they crossed the wire before any answer could protect them; a proxy that
+// redirects every plain request is the operator's choice.
+//
+// A close, a reset or an answer that is not HTTP, such as a TLS alert, is
+// the target's refusal; a request left unanswered within -timeout proves
+// nothing and leaves the check an ERROR. The requests cross the wire in the
+// clear, so they carry no -H header, no session and nothing secret.
+func plainHTTPFinding(s *Scanner) Finding {
+	probes := []plainProbe{
+		{method: http.MethodGet, path: "/health"},
+		{method: http.MethodGet, path: "/"},
+		{method: http.MethodGet, path: "/health", credentialed: true},
+		{method: http.MethodPost, path: "/health"},
+	}
+	var evidence, served, misdirected, unanswered, programs []string
+	redirected := 0 // browser requests sent on to https:// on the same host
+	for _, p := range probes {
+		target := s.base.Path + p.path
+		name := p.method + " " + target
+		header := "Host: " + s.base.Host + "\r\n"
+		body := ""
+		if p.credentialed {
+			name += " with a made-up Authorization header"
+			header += "Authorization: Bearer " + randToken(32) + "\r\n"
+		}
+		if p.method == http.MethodPost {
+			name += " with a body"
+			body = "{}"
+			header += "Content-Type: application/json\r\nContent-Length: " + strconv.Itoa(len(body)) + "\r\n"
+		}
+		a := s.plainExchange(p.method + " " + target + " HTTP/1.1\r\n" + header + "Connection: close\r\n\r\n" + body)
+		switch {
+		case a.lost != nil:
+			unanswered = append(unanswered, name)
+			evidence = append(evidence, fmt.Sprintf("%s: no answer (%v)", name, a.lost))
+			continue
+		case a.ended != nil || a.status < 100:
+			// An answer that is not HTTP is quoted in the error, as long
+			// as the target made its first line.
+			how := "no reason given"
+			if a.ended != nil {
+				how = truncate(a.ended.Error(), 120)
+			}
+			evidence = append(evidence, fmt.Sprintf("%s: the connection ended without an HTTP answer (%s)", name, how))
+			continue
+		}
+		line := truncate(a.line, 80)
+		answer := name + ": " + line
+		if a.location != "" {
+			answer += fmt.Sprintf(", Location: %q", truncate(a.location, 200))
+		}
+		if a.status >= 200 && a.status < 300 {
+			answer += fmt.Sprintf(", body %q", truncate(a.body, 40))
+		}
+		evidence = append(evidence, answer)
+
+		redirect := a.status >= 300 && a.status < 400 && a.location != ""
+		problem := ""
+		if redirect {
+			problem = s.plainRedirectProblem(a.location)
+		}
+		switch {
+		case a.status >= 200 && a.status < 300:
+			served = append(served, name+" was answered "+line)
+		case !redirect:
+			// Refused: any other answer serves nothing and sends the
+			// browser nowhere.
+		case problem != "":
+			misdirected = append(misdirected, name+" was redirected to "+problem)
+		case p.program():
+			programs = append(programs, name)
+		default:
+			redirected++
+		}
+	}
+
+	note := unreachedNote(unanswered)
+	switch {
+	case len(served) > 0:
+		return finding("TLS-007", SevHigh, StatusFail,
+			"the TLS port serves plain HTTP: "+strings.Join(append(served, misdirected...), "; ")+note+".").
+			withEvidence("%s", strings.Join(evidence, "; ")).
+			withRemediation("Serve nothing in the clear on the HTTPS port. Kula's own listener (web.tls) never does: it redirects plain HTTP to https:// on the same host, or refuses it with a 400 (web.tls.redirect_http: false); a proxy that terminates TLS on the port refuses it with a 400 by default (nginx, Caddy). Check what else answers on that port.")
+	case len(misdirected) > 0:
+		return finding("TLS-007", SevHigh, StatusFail,
+			"plain HTTP sent to the TLS port is redirected where it should not be: "+strings.Join(misdirected, "; ")+note+".").
+			withEvidence("%s", strings.Join(evidence, "; ")).
+			withRemediation("Refuse plain HTTP on the HTTPS port with a 400, as nginx and Caddy do by default and Kula does with web.tls.redirect_http: false; or redirect only a GET or HEAD without credentials, and only to https:// on the host the request named, as Kula's own listener does (web.tls.redirect_http).")
+	case len(programs) > 0:
+		return finding("TLS-007", SevLow, StatusWarn,
+			"a plain HTTP request that carries credentials or a body is redirected to HTTPS, not refused ("+strings.Join(programs, "; ")+
+				"): a program that sends a secret or data in the clear keeps working, and sends it in the clear again at each request"+note+".").
+			withEvidence("%s", strings.Join(evidence, "; ")).
+			withRemediation("Refuse a plain HTTP request that carries credentials or a body with a 400, as Kula's own listener does: web.tls.redirect_http redirects only a GET or HEAD without an Authorization header, so that a program sending a secret in the clear fails and is fixed. Behind a proxy that redirects every plain request, refuse those that carry an Authorization header, or use a method other than GET and HEAD, first.")
+	case len(unanswered) == len(probes):
+		return finding("TLS-007", SevInfo, StatusError,
+			unansweredDetail(unanswered, len(probes), "plain HTTP requests to the TLS port")+
+				"; whether the port serves anything in the clear is not known.").
+			withEvidence("%s", strings.Join(evidence, "; "))
+	case len(unanswered) > 0:
+		return finding("TLS-007", SevInfo, StatusError,
+			unansweredDetail(unanswered, len(probes), "plain HTTP requests to the TLS port")+
+				"; the others serve nothing in the clear, which says nothing of them.").
+			withEvidence("%s", strings.Join(evidence, "; "))
+	case redirected > 0:
+		return finding("TLS-007", SevMedium, StatusPass,
+			"the TLS port serves nothing in the clear: it redirects plain HTTP to https:// on the same host, and refuses a request that carries credentials or a body.").
+			withEvidence("%s", strings.Join(evidence, "; "))
+	default:
+		return finding("TLS-007", SevMedium, StatusPass,
+			"the TLS port serves nothing in the clear: it refuses plain HTTP.").
+			withEvidence("%s", strings.Join(evidence, "; "))
+	}
+}
+
+// HTTP/2 as TLS-008 speaks it (RFC 9113): the client connection preface,
+// followed by an empty SETTINGS frame, and what it reads of the server's.
+const (
+	h2Preface = "PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n" + "\x00\x00\x00\x04\x00\x00\x00\x00\x00"
+
+	h2FrameSettings = 0x4
+	h2FlagAck       = 0x1
+	// h2MaxConcurrentStreams is SETTINGS_MAX_CONCURRENT_STREAMS.
+	h2MaxConcurrentStreams = 0x3
+	// h2MaxFrame is the largest frame a client takes until it says
+	// otherwise, which the preface does not.
+	h2MaxFrame = 16384
+)
+
+// maxH2Streams is the most concurrent streams on one HTTP/2 connection
+// TLS-008 passes. Kula allows 100 (http2MaxStreams in internal/web/tls.go),
+// nginx 128 and Go's net/http 250 by default.
+const maxH2Streams = 1000
+
+// runHTTP2StreamsCheck is TLS-008: a server that speaks HTTP/2 bounds the
+// requests one connection carries at once, with SETTINGS_MAX_CONCURRENT_STREAMS
+// in the SETTINGS frame it begins the connection with. Without it a
+// connection may carry any number at once, each holding the server's memory
+// and a worker until it is done. Kula's own listener always says 100, so no
+// bound, like one above maxH2Streams, is what a proxy in front does: a WARN,
+// the heavier of the two, and no FAIL of a Kula that is correct behind it. A
+// server that does not offer HTTP/2 has no streams to bound, a SKIP. The probe sends the preface
+// and an empty SETTINGS frame, no request, so the Host name it would carry
+// does not matter.
+func runHTTP2StreamsCheck(s *Scanner) []Finding {
+	if !s.https {
+		return []Finding{finding("TLS-008", SevInfo, StatusSkip,
+			"target is plain HTTP; HTTP/2 is offered behind TLS only.")}
+	}
+	settings, proto, err := s.http2Settings()
+	if err != nil {
+		return []Finding{finding("TLS-008", SevInfo, StatusError,
+			"could not read the server's HTTP/2 settings: "+err.Error())}
+	}
+	if proto != "h2" {
+		chose := "none"
+		if proto != "" {
+			chose = strconv.Quote(proto)
+		}
+		return []Finding{finding("TLS-008", SevInfo, StatusSkip,
+			"the server does not offer HTTP/2, so it has no streams to bound.").
+			withEvidence("ALPN offered h2 and http/1.1; the server chose %s", chose)}
+	}
+	streams, ok := settings[h2MaxConcurrentStreams]
+	evidence := fmt.Sprintf("ALPN h2; SETTINGS_MAX_CONCURRENT_STREAMS %d", streams)
+	const remediation = "Serve HTTPS from Kula's own listener (web.tls), which allows 100 requests at once on one HTTP/2 connection; or bound them on the proxy in front (nginx: http2_max_concurrent_streams, 128 by default)."
+	switch {
+	case !ok:
+		return []Finding{finding("TLS-008", SevMedium, StatusWarn,
+			"the server's HTTP/2 SETTINGS carry no SETTINGS_MAX_CONCURRENT_STREAMS: it announces no bound on the requests one connection carries at once, each holding memory and a worker until it is done.").
+			withEvidence("ALPN h2; SETTINGS %s", h2SettingsText(settings)).
+			withRemediation(remediation)}
+	case streams > maxH2Streams:
+		return []Finding{finding("TLS-008", SevLow, StatusWarn,
+			fmt.Sprintf("the server allows %d requests at once on one HTTP/2 connection, far more than the 100 to 250 servers commonly allow.", streams)).
+			withEvidence("%s", evidence).
+			withRemediation(remediation)}
+	default:
+		return []Finding{finding("TLS-008", SevMedium, StatusPass,
+			fmt.Sprintf("the server allows at most %d requests at once on one HTTP/2 connection.", streams)).
+			withEvidence("%s", evidence)}
+	}
+}
+
+// h2SettingsText lists HTTP/2 settings as "id=value", by identifier, or says
+// there are none.
+func h2SettingsText(settings map[uint16]uint32) string {
+	if len(settings) == 0 {
+		return "empty"
+	}
+	ids := make([]uint16, 0, len(settings))
+	for id := range settings {
+		ids = append(ids, id)
+	}
+	slices.Sort(ids)
+	parts := make([]string, 0, len(ids))
+	for _, id := range ids {
+		parts = append(parts, fmt.Sprintf("0x%x=%d", id, settings[id]))
+	}
+	return strings.Join(parts, ", ")
+}
+
+// http2Settings opens a TLS connection through dial that offers HTTP/2 by
+// ALPN, verifying the certificate unless -insecure, as the modern handshake
+// does. When the server chooses h2 it sends the client preface and an empty
+// SETTINGS frame, and reads the server's first frame, which HTTP/2 requires
+// to be its SETTINGS. It returns those settings by identifier, the protocol
+// the server chose ("" for none), and err when the handshake or the exchange
+// failed. -timeout bounds it, and an interrupt ends it.
+func (s *Scanner) http2Settings() (map[uint16]uint32, string, error) {
+	ctx, cancel := context.WithTimeout(s.ctx, s.timeout)
+	defer cancel()
+	raw, err := s.dial(ctx)
+	if err != nil {
+		return nil, "", err
+	}
+	cfg := s.tlsConfig().Clone()
+	cfg.NextProtos = []string{"h2", "http/1.1"}
+	conn := tls.Client(raw, cfg)
+	defer func() { _ = conn.Close() }()
+	if err := conn.HandshakeContext(ctx); err != nil {
+		return nil, "", fmt.Errorf("the TLS handshake failed: %w", err)
+	}
+	proto := conn.ConnectionState().NegotiatedProtocol
+	if proto != "h2" {
+		return nil, proto, nil
+	}
+	stop := context.AfterFunc(ctx, func() { _ = conn.Close() })
+	defer stop()
+	deadline, _ := ctx.Deadline()
+	_ = conn.SetDeadline(deadline)
+
+	if _, err := io.WriteString(conn, h2Preface); err != nil {
+		return nil, proto, fmt.Errorf("sending the HTTP/2 preface failed: %w", err)
+	}
+	var head [9]byte
+	if _, err := io.ReadFull(conn, head[:]); err != nil {
+		return nil, proto, fmt.Errorf("the server sent no HTTP/2 frame within -timeout (%s): %w", s.timeout, err)
+	}
+	length := int(head[0])<<16 | int(head[1])<<8 | int(head[2])
+	kind, flags := head[3], head[4]
+	stream := binary.BigEndian.Uint32(head[5:]) & 0x7fffffff
+	switch {
+	case kind != h2FrameSettings || flags&h2FlagAck != 0 || stream != 0:
+		return nil, proto, fmt.Errorf("the server's first HTTP/2 frame is not its SETTINGS (type %d, flags 0x%02x, stream %d), which HTTP/2 requires", kind, flags, stream)
+	case length%6 != 0 || length > h2MaxFrame:
+		return nil, proto, fmt.Errorf("the server's SETTINGS frame is %d bytes long, which is no list of settings", length)
+	}
+	payload := make([]byte, length)
+	if _, err := io.ReadFull(conn, payload); err != nil {
+		return nil, proto, fmt.Errorf("reading the server's SETTINGS frame failed: %w", err)
+	}
+	settings := make(map[uint16]uint32, length/6)
+	for i := 0; i < length; i += 6 {
+		// A setting named twice takes its last value (RFC 9113, 6.5).
+		settings[binary.BigEndian.Uint16(payload[i:])] = binary.BigEndian.Uint32(payload[i+2:])
+	}
+	return settings, proto, nil
 }

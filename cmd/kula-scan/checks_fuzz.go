@@ -170,6 +170,10 @@ func classifyError(r httpResult) judgement {
 	err := r.err
 	var netErr net.Error
 	switch {
+	case errors.Is(err, errStatusUnder100):
+		// An answer, but not HTTP; its status line, which the target
+		// wrote, must not be read for the words below.
+		return judgement{outcome: outFailed}
 	case errors.Is(err, syscall.ECONNREFUSED):
 		return judgement{outcome: outUnsent, refused: true}
 	case r.unsent, errors.Is(err, context.Canceled):

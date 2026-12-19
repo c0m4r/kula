@@ -69,7 +69,7 @@ func TestScanJudgesAKulaWithoutTheUI(t *testing.T) {
 				return argv([]string{"-aggressive", "-fuzz"}, slowSkip, k.url)
 			},
 			want: realScanWant{
-				skip:   skipped(),
+				skip:   skipped(slowSilent),
 				silent: idsOf(never, slowSilent),
 			},
 		}, {

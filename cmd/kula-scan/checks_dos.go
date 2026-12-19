@@ -34,6 +34,9 @@ func dosChecks() []check {
 		{ids: []string{"DOS-SLOWLORIS"}, run: runSlowlorisCheck, hint: dosWaitHint},
 		{ids: []string{"DOS-HEADERBOMB"}, run: runHeaderBombCheck},
 		{ids: []string{"DOS-CONNFLOOD"}, run: runConnFloodCheck, hint: dosWaitHint},
+		{ids: []string{"DOS-SILENT"}, run: runSilentConnCheck, hint: dosWaitHint},
+		{ids: []string{"DOS-PLAINSLOW"}, run: runPlainSlowCheck, hint: dosWaitHint},
+		{ids: []string{"DOS-PLAINBOMB"}, run: runPlainBombCheck},
 		{ids: []string{"WS-MSGBOMB"}, run: runWSMsgBombCheck},
 	}
 }
@@ -418,6 +421,253 @@ func runConnFloodCheck(s *Scanner) []Finding {
 		fmt.Sprintf("the server stayed responsive, but %d/%d idle connections were still open after %s.", len(opened)-reaped, len(opened), s.dosWait)+s.proxyHint(health.header)).
 		withEvidence("%d/%d idle sockets reaped", reaped, len(opened)).
 		withRemediation("Ensure http.Server.IdleTimeout/ReadTimeout are set so idle sockets cannot accumulate.")}
+}
+
+// The probes of the TLS port below speak to it without TLS: every one of
+// dialRaw's connections completes a handshake first, so the listener's own
+// handling of a connection before its handshake, Kula's first-byte wait and
+// its plain HTTP side (web.tls.redirect_http), is not exercised by the probes
+// above. Over plain HTTP they would repeat DOS-CONNFLOOD, DOS-SLOWLORIS and
+// DOS-HEADERBOMB, and skip.
+
+// heldConns is how many connections DOS-SILENT and DOS-PLAINSLOW hold.
+const heldConns = 8
+
+// plainBombSize is the header block DOS-PLAINBOMB sends: eight times the
+// 8 KiB Kula's plain HTTP side reads (newRedirectServer in
+// internal/web/redirect.go).
+const plainBombSize = 64 << 10
+
+// dialPlain opens a connection to the target through dial, without TLS
+// whatever its scheme, tied to the run as dialRaw's are.
+func (s *Scanner) dialPlain() (net.Conn, error) {
+	conn, err := s.dial(s.ctx)
+	if err != nil {
+		return nil, err
+	}
+	return s.closeOnCancel(conn), nil
+}
+
+// holdPlain opens n connections without TLS (dialPlain), writes prefix on
+// each ("" writes nothing), and returns those it holds, with the first error
+// that kept one from opening.
+func (s *Scanner) holdPlain(n int, prefix string) ([]net.Conn, error) {
+	var held []net.Conn
+	var firstErr error
+	for range n {
+		c, err := s.dialPlain()
+		if err == nil && prefix != "" {
+			_ = c.SetWriteDeadline(time.Now().Add(s.timeout))
+			if _, err = io.WriteString(c, prefix); err != nil {
+				_ = c.Close()
+			}
+		}
+		if err != nil {
+			if firstErr == nil {
+				firstErr = err
+			}
+			continue
+		}
+		held = append(held, c)
+	}
+	return held, firstErr
+}
+
+// heldProbe is one of the probes that hold connections open on the TLS port
+// and judge whether the server drops them, for heldFinding.
+type heldProbe struct {
+	id   string
+	what string // what each connection did, after "connections that"
+	// remediation, for a server that keeps them, or is starved by them
+	remediation string
+}
+
+// runHeldProbe opens heldConns connections without TLS, each writing prefix,
+// asks /health on a new connection meanwhile, waits -dos-wait for the server
+// to drop them, and judges it (heldFinding).
+func (s *Scanner) runHeldProbe(p heldProbe, prefix string) []Finding {
+	held, err := s.holdPlain(heldConns, prefix)
+	defer func() {
+		for _, c := range held {
+			_ = c.Close()
+		}
+	}()
+	if len(held) == 0 {
+		return []Finding{finding(p.id, SevInfo, StatusError,
+			fmt.Sprintf("could not open any connections to the target: %v", err))}
+	}
+	health := s.freshHealth()
+	start := time.Now()
+	reaped := awaitReaping(held, s.dosWait)
+	return []Finding{s.heldFinding(p, health, len(held), reaped, time.Since(start).Round(time.Second))}
+}
+
+// heldFinding judges a heldProbe as slowlorisFinding judges DOS-SLOWLORIS:
+// held connections, reaped of them dropped within -dos-wait, the last after
+// elapsed, and health the request made on a new connection while they were
+// held. None dropped behind what the responses name as a proxy, within a
+// -dos-wait shorter than proxyDoSWait, is a WARN: the proxy's own timeouts
+// decide.
+func (s *Scanner) heldFinding(p heldProbe, health httpResult, held, reaped int, elapsed time.Duration) Finding {
+	healthOK := health.err == nil && (health.status == http.StatusOK || health.status == http.StatusNotFound)
+	switch {
+	case !healthOK:
+		return finding(p.id, SevHigh, StatusFail,
+			fmt.Sprintf("while %d connections that %s were held open, a normal request to /health on a new connection failed: they hold up other clients.", held, p.what)).
+			withEvidence("health status=%d err=%v", health.status, health.err).
+			withRemediation(p.remediation)
+	case reaped == held:
+		return finding(p.id, SevMedium, StatusPass,
+			fmt.Sprintf("the server dropped all %d connections that %s, and kept answering meanwhile.", held, p.what)).
+			withEvidence("%d/%d dropped within %s; /health answered on a new connection", reaped, held, elapsed)
+	case reaped == 0 && len(proxyBanner(health.header)) > 0 && s.dosWait < proxyDoSWait:
+		return finding(p.id, SevMedium, StatusWarn,
+			fmt.Sprintf("none of %d connections that %s were dropped within %s, which is shorter than the 60s a reverse proxy commonly waits.", held, p.what, s.dosWait)+s.proxyHint(health.header)).
+			withEvidence("0/%d dropped within %s; %s", held, s.dosWait, strings.Join(proxyBanner(health.header), ", ")).
+			withRemediation(fmt.Sprintf("Run again with -dos-wait %.0fs or longer, past the proxy's own timeout, or scan Kula directly (-connect to its own address).", proxyDoSWait.Seconds()))
+	case reaped == 0:
+		return finding(p.id, SevHigh, StatusFail,
+			fmt.Sprintf("none of %d connections that %s were dropped within %s: the server holds them, and as many more as a client opens.", held, p.what, s.dosWait)+s.proxyHint(health.header)).
+			withEvidence("0/%d dropped within %s", held, s.dosWait).
+			withRemediation(p.remediation)
+	default:
+		return finding(p.id, SevMedium, StatusWarn,
+			fmt.Sprintf("only %d of %d connections that %s were dropped within %s.", reaped, held, p.what, s.dosWait)+s.proxyHint(health.header)).
+			withEvidence("%d/%d dropped", reaped, held).
+			withRemediation(p.remediation)
+	}
+}
+
+// runSilentConnCheck is DOS-SILENT: connections to the TLS port that never
+// send a byte, not even a ClientHello, are dropped while the server keeps
+// answering. Kula's own listener drops one after 10s without a first byte
+// with web.tls.redirect_http on, which reads that byte on a goroutine of the
+// connection's own, and after 30s without a handshake (its ReadTimeout)
+// with it off.
+func runSilentConnCheck(s *Scanner) []Finding {
+	if !s.https {
+		return []Finding{finding("DOS-SILENT", SevInfo, StatusSkip,
+			"target is plain HTTP; DOS-CONNFLOOD's idle connections send no byte there either.")}
+	}
+	return s.runHeldProbe(heldProbe{
+		id:          "DOS-SILENT",
+		what:        "never sent a byte, not even a ClientHello,",
+		remediation: "Bound how long a connection may take to begin and finish its TLS handshake, and read its first byte apart from accepting others. Kula's own listener (web.tls) drops a connection without a first byte after 10s, or without a handshake after 30s; a proxy in front needs a handshake timeout of its own.",
+	}, "")
+}
+
+// runPlainSlowCheck is DOS-PLAINSLOW: plain HTTP requests sent to the TLS
+// port whose headers never end are dropped while the server keeps
+// answering. Kula's plain HTTP side (web.tls.redirect_http) waits 5s for a
+// request's headers; with it off, net/http's TLS listener refuses a request
+// that starts like HTTP at once. The requests cross the wire in the clear:
+// they carry no -H header.
+func runPlainSlowCheck(s *Scanner) []Finding {
+	if !s.https {
+		return []Finding{finding("DOS-PLAINSLOW", SevInfo, StatusSkip,
+			"target is plain HTTP; DOS-SLOWLORIS holds slow requests there.")}
+	}
+	prefix := fmt.Sprintf("GET %s/ HTTP/1.1\r\nHost: %s\r\nX-Slowloris: keep-", s.base.Path, s.base.Host)
+	return s.runHeldProbe(heldProbe{
+		id:          "DOS-PLAINSLOW",
+		what:        "sent plain HTTP to the TLS port and never ended its headers",
+		remediation: "Bound how long plain HTTP on the HTTPS port may take to send its headers, or refuse it at once. Kula's own listener drops it after 5s (web.tls.redirect_http), or refuses it with a 400 at once (web.tls.redirect_http: false).",
+	}, prefix)
+}
+
+// runPlainBombCheck is DOS-PLAINBOMB: a plain HTTP request with a 64 KiB
+// header block, sent to the TLS port, is refused, as Kula's plain HTTP side
+// refuses one past 8 KiB with 431 and net/http's TLS listener refuses any
+// plain request with a 400. A refusal is one of the statuses
+// headerBombStatusFinding passes, a close, or an answer that is not HTTP,
+// such as a TLS alert. Any other answer was given after the whole block was
+// read: a WARN, since 64 KiB is no exhaustion, but the plain side reads far
+// more than it has any use for. The request crosses the wire in the clear:
+// it carries no -H header.
+func runPlainBombCheck(s *Scanner) []Finding {
+	if !s.https {
+		return []Finding{finding("DOS-PLAINBOMB", SevInfo, StatusSkip,
+			"target is plain HTTP; DOS-HEADERBOMB sends oversized headers there.")}
+	}
+	conn, err := s.dialPlain()
+	if err != nil {
+		return []Finding{finding("DOS-PLAINBOMB", SevInfo, StatusError,
+			"could not connect to the target: "+err.Error())}
+	}
+	defer func() { _ = conn.Close() }()
+	_ = conn.SetDeadline(time.Now().Add(s.timeout))
+
+	// The server may refuse the block and close the connection before it is
+	// all written, which fails the write: written reports, once the writer is
+	// done, whether the whole block went out.
+	written := make(chan bool, 1)
+	go func() {
+		_, err := fmt.Fprintf(conn, "GET %s/ HTTP/1.1\r\nHost: %s\r\nX-Bomb: %s\r\n\r\n",
+			s.base.Path, s.base.Host, strings.Repeat("A", plainBombSize))
+		written <- err == nil
+	}()
+
+	resp, err := readResponse(conn)
+	if err != nil {
+		return []Finding{plainBombReadFinding(s, err, written)}
+	}
+	_ = resp.Body.Close()
+	line := truncate(resp.Proto+" "+resp.Status, 80)
+	code := resp.StatusCode
+	switch code {
+	case http.StatusRequestHeaderFieldsTooLarge, http.StatusBadRequest, http.StatusRequestEntityTooLarge:
+		return []Finding{finding("DOS-PLAINBOMB", SevMedium, StatusPass,
+			fmt.Sprintf("a 64 KiB header block sent in plain HTTP to the TLS port is refused with %d.", code)).
+			withEvidence("%s", line)}
+	case http.StatusRequestTimeout, http.StatusTooManyRequests, http.StatusServiceUnavailable:
+		return []Finding{finding("DOS-PLAINBOMB", SevInfo, StatusError,
+			fmt.Sprintf("plain HTTP with a 64 KiB header block was answered %d, a refusal for another reason than its size, so whether the TLS port caps it is not known.", code)).
+			withEvidence("%s", line)}
+	default:
+		return []Finding{finding("DOS-PLAINBOMB", SevMedium, StatusWarn,
+			fmt.Sprintf("the TLS port read a whole 64 KiB header block sent in plain HTTP and answered it with %d, instead of refusing it: whatever answers plain HTTP there reads far more than a redirect needs.", code)).
+			withEvidence("%s", line).
+			withRemediation("Refuse plain HTTP on the HTTPS port with a 400, or cap the headers it may send. Kula's own listener reads no more than 8 KiB of them (web.tls.redirect_http), and refuses plain HTTP at once with web.tls.redirect_http: false.")}
+	}
+}
+
+// plainBombReadFinding judges DOS-PLAINBOMB when it drew no HTTP response:
+// err is how reading one ended, and written reports, once the writer is
+// done, whether the whole block went out.
+func plainBombReadFinding(s *Scanner, err error, written <-chan bool) Finding {
+	var sent bool
+	select {
+	case sent = <-written:
+	default: // still writing: the server stopped reading the block
+	}
+	switch {
+	case errors.Is(err, errResponseTooLarge):
+		return finding("DOS-PLAINBOMB", SevInfo, StatusError,
+			"the TLS port answered plain HTTP with response headers over 2 MiB, which the scanner does not read; this is not Kula's answer.")
+	case errors.Is(err, errNoAnswer):
+		return finding("DOS-PLAINBOMB", SevInfo, StatusError,
+			"the TLS port answered plain HTTP with a 64 KiB header block with informational responses only, which say nothing of its header cap: "+err.Error())
+	case isReadTimeout(err) && sent:
+		return finding("DOS-PLAINBOMB", SevMedium, StatusWarn,
+			fmt.Sprintf("the TLS port took a whole 64 KiB header block sent in plain HTTP and neither answered nor closed the connection within %s.", s.timeout)).
+			withEvidence("%v", err).
+			withRemediation("Refuse plain HTTP on the HTTPS port, or cap its headers and the time it may take: Kula's own listener reads no more than 8 KiB of them, for 5s at most (web.tls.redirect_http).")
+	case isReadTimeout(err):
+		return finding("DOS-PLAINBOMB", SevMedium, StatusWarn,
+			fmt.Sprintf("the TLS port stopped reading a 64 KiB header block sent in plain HTTP but neither refused it nor closed the connection within %s; the connection is held open.", s.timeout)).
+			withEvidence("%v", err).
+			withRemediation("Refuse plain HTTP on the HTTPS port, or cap its headers and the time it may take: Kula's own listener reads no more than 8 KiB of them, for 5s at most (web.tls.redirect_http).")
+	default:
+		// A close, a reset, or bytes that are not HTTP (a TLS alert): the
+		// block was not answered as a request.
+		how := "after it was sent, without an HTTP answer"
+		if !sent {
+			how = "while it was being sent"
+		}
+		return finding("DOS-PLAINBOMB", SevMedium, StatusPass,
+			"the TLS port refused a 64 KiB header block sent in plain HTTP: it ended the connection "+how+".").
+			withEvidence("%s", truncate(err.Error(), 160))
+	}
 }
 
 // WS-MSGBOMB's message and the ping that follows it.

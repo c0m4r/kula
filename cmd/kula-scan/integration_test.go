@@ -3,10 +3,17 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
 	"crypto/rand"
+	"crypto/tls"
+	"crypto/x509"
+	"crypto/x509/pkix"
 	"encoding/hex"
+	"encoding/pem"
 	"fmt"
 	"io"
+	"math/big"
 	"net"
 	"net/http"
 	"os"
@@ -22,9 +29,11 @@ import (
 	"time"
 )
 
-// slowScanEnv set to 1 makes TestScanJudgesTheRealKula run DOS-SLOWLORIS and
-// DOS-CONNFLOOD too. Each waits out Kula's 30 s read timeout, so they are
-// left out of the default run.
+// slowScanEnv set to 1 makes TestScanJudgesTheRealKula run DOS-SLOWLORIS,
+// DOS-CONNFLOOD and DOS-SILENT too. Each waits out one of Kula's timeouts,
+// its 30 s read timeout or, for DOS-SILENT, its 10 s wait for a first byte
+// (30 s with web.tls.redirect_http off), so they are left out of the default
+// run.
 const slowScanEnv = "KULA_SCAN_SLOW"
 
 // The finding IDs a sound Kula reports as something other than a PASS, by
@@ -39,12 +48,19 @@ var (
 	realAuthOnly = []string{"DISC-002", "AUTH-001", "AUTH-002", "AUTH-003", "AUTH-004", "AUTH-005",
 		"AUTH-007", "AUTH-008", "AUTH-010", "CSRF-003", "CSRF-004", "WS-001"}
 	// Skipped over plain HTTP; AUTH-009, the Secure cookie, is not reported.
-	realTLSOnly = []string{"HDR-008", "TLS-001", "TLS-002", "TLS-003", "TLS-004"}
+	realTLSOnly = []string{"HDR-008", "TLS-001", "TLS-002", "TLS-003", "TLS-004", "TLS-005", "TLS-006", "TLS-007", "TLS-008",
+		"CSRF-005", "WS-003"}
+	// Of realAggressive, those skipped over plain HTTP too: the probes of the
+	// TLS port without TLS.
+	realTLSOnlyAggressive = []string{"DOS-SILENT", "DOS-PLAINSLOW", "DOS-PLAINBOMB"}
+	// Not reported over HTTPS: DISC-002 warns of plain HTTP only.
+	realPlainOnly = []string{"DISC-002"}
 	// Run with -aggressive only.
 	realAggressive = []string{"AUTH-006", "INPUT-AGG", "INPUT-CHAT", "WS-FLOOD", "WS-MSGBOMB", "RATE-OLLAMA",
-		"RATE-LOGIN", "RATE-CHAT", "DOS-SLOWLORIS", "DOS-HEADERBOMB", "DOS-CONNFLOOD", "DOS-HISTORY", "BYPASS-XFF"}
-	// The aggressive checks that wait out Kula's read timeout (slowScanEnv).
-	realSlow = []string{"DOS-SLOWLORIS", "DOS-CONNFLOOD"}
+		"RATE-LOGIN", "RATE-CHAT", "DOS-SLOWLORIS", "DOS-HEADERBOMB", "DOS-CONNFLOOD", "DOS-SILENT", "DOS-PLAINSLOW",
+		"DOS-PLAINBOMB", "DOS-HISTORY", "BYPASS-XFF"}
+	// The aggressive checks that wait out one of Kula's timeouts (slowScanEnv).
+	realSlow = []string{"DOS-SLOWLORIS", "DOS-CONNFLOOD", "DOS-SILENT"}
 	// The aggressive checks of the login endpoint, which Kula serves with
 	// auth only.
 	realLogin = []string{"AUTH-006", "INPUT-AGG", "RATE-LOGIN", "BYPASS-XFF"}
@@ -59,19 +75,23 @@ var (
 	realFreshStore = []string{"INPUT-002"}
 	// Skipped when Kula refuses the scanner's Host name (DISC-003): they would
 	// read the refusal as their own safeguard holding.
-	realRefusedHost = []string{"CSRF-001", "CSRF-002", "CSRF-003", "CSRF-004", "CORS-001", "CORS-002", "CORS-003",
-		"TRAV-000", "TRAV-001", "TRAV-002", "PROM-001", "PROM-002", "PROM-003", "WS-000", "WS-001", "WS-002",
+	realRefusedHost = []string{"CSRF-001", "CSRF-002", "CSRF-003", "CSRF-004", "CSRF-005", "CORS-001", "CORS-002", "CORS-003",
+		"TRAV-000", "TRAV-001", "TRAV-002", "PROM-001", "PROM-002", "PROM-003", "WS-000", "WS-001", "WS-002", "WS-003",
 		"INPUT-001", "INPUT-002", "INPUT-003", "REDIR-001", "SRI-001", "SRI-002"}
 )
 
 // realKulaSetup is the configuration of one `kula serve` the test starts.
 type realKulaSetup struct {
-	auth     bool     // web.auth, with the test's admin account
-	metrics  bool     // web.prometheus_metrics, with the test's token
-	ai       bool     // ollama, at a closed local port; logs at debug level, which shows a chat starting
-	basePath string   // web.base_path
-	unix     bool     // web.unix_socket instead of a TCP port
-	security []string // lines under web.security
+	auth        bool     // web.auth, with the test's admin account
+	metrics     bool     // web.prometheus_metrics, with the test's token
+	ai          bool     // ollama, at a closed local port; logs at debug level, which shows a chat starting
+	basePath    string   // web.base_path
+	unix        bool     // web.unix_socket instead of a TCP port
+	tls         bool     // web.tls, with a certificate for 127.0.0.1 the test's CA issues
+	selfSigned  bool     // web.tls with neither cert nor key: Kula makes its own certificate (trustSelfSigned)
+	redirectOff bool     // web.tls.redirect_http: false
+	hsts        bool     // web.tls.hsts: true
+	security    []string // lines under web.security
 }
 
 // realScanWant is what one scan of the real Kula must report: its exit
@@ -107,18 +127,32 @@ type realPosture struct {
 }
 
 // realPostures returns the postures TestScanJudgesTheRealKula scans. slow
-// adds DOS-SLOWLORIS and DOS-CONNFLOOD to the -aggressive scans.
+// adds DOS-SLOWLORIS, DOS-CONNFLOOD and DOS-SILENT to the -aggressive scans.
 func realPostures(slow bool) []realPosture {
-	// The aggressive scans leave out the two slow probes unless slow.
+	// The aggressive scans leave out the slow probes unless slow.
 	var slowSkip, slowSilent []string
 	if !slow {
 		slowSkip, slowSilent = []string{"-skip", strings.Join(realSlow, ",")}, realSlow
 	}
+	// Over plain HTTP the aggressive scans skip the probes of the TLS port
+	// without TLS, but those left out.
+	plainAggressiveSkip := without(realTLSOnlyAggressive, slowSilent...)
 	authOffSilent := idsOf(realOnlyWhenWrong, realAuthOnly, []string{"AUTH-009", "PROM-002"})
 	authOnSilent := idsOf(realOnlyWhenWrong, []string{"AUTH-000", "AUTH-009"})
 	// The posture a sound Kula declares with -expect.
 	authOffExpect := []string{"-expect", "origin-validation,frame-protection,host-check"}
 	authOnExpect := []string{"-expect", "auth,origin-validation,frame-protection,metrics-token"}
+	// Over Kula's own HTTPS listener: TLS 1.3 only, a hybrid post-quantum
+	// key exchange. -insecure because the scans run in this process, whose
+	// system roots cannot be swapped: TLS-004 verifies the chain against the
+	// test's CA itself (verifyRoots). HSTS is web.tls.hsts, off by default,
+	// so HDR-008 warns but where the posture turns it on.
+	tlsExpect := []string{"-insecure", "-expect", "auth,tls,tls13,pq,origin-validation,frame-protection,metrics-token"}
+	hstsExpect := []string{"-insecure", "-expect", "auth,tls,tls13,pq,hsts,origin-validation,frame-protection,metrics-token"}
+	// The same without tls, which a certificate no client trusts does not
+	// hold.
+	selfSignedExpect := []string{"-insecure", "-expect", "auth,tls13,pq,origin-validation,frame-protection,metrics-token"}
+	tlsSilent := idsOf(realOnlyWhenWrong, realPlainOnly, []string{"AUTH-000"})
 	asAdmin := []string{"-username", "admin"} // the password comes from passwordEnv
 
 	return []realPosture{
@@ -147,7 +181,7 @@ func realPostures(slow bool) []realPosture {
 					warn:   []string{"AUTH-000"},
 					// HDR-010: every response is the refusal, which carries
 					// nothing to keep out of a cache.
-					skip: idsOf(realTLSOnly, realAggressive, realFuzz, realRefusedHost, []string{"HDR-010"}),
+					skip: idsOf(without(realTLSOnly, realRefusedHost...), realAggressive, realFuzz, realRefusedHost, []string{"HDR-010"}),
 					silent: idsOf([]string{"HDR-000", "HDR-009", "AUTH-009"},
 						without(realAuthOnly, realRefusedHost...)),
 				},
@@ -178,7 +212,7 @@ func realPostures(slow bool) []realPosture {
 				},
 				want: realScanWant{
 					warn:   []string{"DISC-002"},
-					skip:   idsOf(realTLSOnly, realFreshStore, []string{"HOST-001"}),
+					skip:   idsOf(realTLSOnly, plainAggressiveSkip, realFreshStore, []string{"HOST-001"}),
 					silent: idsOf(authOnSilent, slowSilent),
 				},
 			}},
@@ -193,7 +227,7 @@ func realPostures(slow bool) []realPosture {
 				},
 				want: realScanWant{
 					warn:   []string{"AUTH-000"},
-					skip:   idsOf(realTLSOnly, realFreshStore, realNoMetrics, realLogin),
+					skip:   idsOf(realTLSOnly, plainAggressiveSkip, realFreshStore, realNoMetrics, realLogin),
 					silent: idsOf(authOffSilent, slowSilent),
 				},
 			}},
@@ -235,6 +269,98 @@ func realPostures(slow bool) []realPosture {
 					warn:   []string{"DISC-002"},
 					skip:   idsOf(realTLSOnly, realFreshStore, realAggressive, []string{"HOST-001"}),
 					silent: authOnSilent,
+				},
+			}},
+		},
+		{
+			// Every safeguard holds over HTTPS and HTTP/2, the Secure cookie
+			// (AUTH-009), the bound on HTTP/2 streams (TLS-008), the scheme of
+			// an origin (CSRF-005, WS-003) and HSTS (HDR-008, web.tls.hsts)
+			// included. With the redirect off, plain HTTP on the port gets
+			// net/http's 400 at once (TLS-007, DOS-PLAINSLOW, DOS-PLAINBOMB),
+			// and a silent connection waits out the handshake's timeout
+			// (DOS-SILENT).
+			name: "web.tls redirect_http off",
+			kula: realKulaSetup{auth: true, metrics: true, ai: true, tls: true, redirectOff: true, hsts: true},
+			scans: []realScan{{
+				name: "-aggressive -fuzz, every TLS posture expected",
+				args: func(_ *testing.T, k *realKula) []string {
+					return argv(asAdmin, hstsExpect, []string{"-aggressive", "-fuzz"}, slowSkip, k.url)
+				},
+				want: realScanWant{
+					skip:   idsOf(realFreshStore, []string{"HOST-001"}),
+					silent: idsOf(tlsSilent, slowSilent),
+				},
+			}},
+		},
+		{
+			// The DoS, limit and fuzz probes over HTTPS: raw TLS connections
+			// and the HTTP client's HTTP/2. The redirect is on, as by default:
+			// every connection is sorted by its first byte, and plain HTTP on
+			// the port is redirected to https:// (TLS-007), or refused when
+			// slow or oversized (DOS-PLAINSLOW, DOS-PLAINBOMB). HSTS is off,
+			// as by default: HDR-008 warns, and fails under -expect hsts.
+			name: "web.tls, aggressive",
+			kula: realKulaSetup{auth: true, metrics: true, ai: true, tls: true},
+			scans: []realScan{{
+				name: "-aggressive -fuzz",
+				args: func(_ *testing.T, k *realKula) []string {
+					return argv(asAdmin, tlsExpect, []string{"-aggressive", "-fuzz"}, slowSkip, k.url)
+				},
+				want: realScanWant{
+					warn:   []string{"HDR-008"},
+					skip:   idsOf(realFreshStore, []string{"HOST-001"}),
+					silent: idsOf(tlsSilent, slowSilent),
+				},
+			}, {
+				name: "-expect hsts",
+				args: func(_ *testing.T, k *realKula) []string {
+					return []string{"-insecure", "-only", "HDR-008", "-expect", "hsts", k.url}
+				},
+				want: realScanWant{
+					exit:     exitFailing,
+					fail:     []string{"HDR-008"},
+					expected: "hsts",
+					silent:   allIDsBut("DISC-001", "HDR-008"),
+				},
+			}, {
+				// The scanner's http:// URL of the HTTPS port meets the
+				// redirect, and says to scan the https:// URL.
+				name: "an http:// URL",
+				args: func(_ *testing.T, k *realKula) []string { return []string{"http://" + k.addr + "/"} },
+				want: realScanWant{
+					exit:   exitUsage,
+					errors: []string{"DISC-001"},
+					silent: allIDsBut("DISC-001"),
+				},
+			}},
+		},
+		{
+			// web.tls without a certificate of the operator's: Kula makes
+			// its own, which leads to no root a client trusts (TLS-004
+			// verifies it against the test's CA, which did not issue it), a
+			// WARN that -expect tls turns into a FAIL. Everything else holds
+			// as with the CA's certificate, the redirect included.
+			name: "web.tls self-signed",
+			kula: realKulaSetup{auth: true, metrics: true, selfSigned: true},
+			scans: []realScan{{
+				name: "default",
+				args: func(_ *testing.T, k *realKula) []string { return argv(asAdmin, selfSignedExpect, k.url) },
+				want: realScanWant{
+					warn:   []string{"TLS-004", "HDR-008"},
+					skip:   idsOf(realFreshStore, realAggressive, realFuzz, []string{"HOST-001"}),
+					silent: tlsSilent,
+				},
+			}, {
+				name: "-expect tls",
+				args: func(_ *testing.T, k *realKula) []string { return argv(asAdmin, tlsExpect, k.url) },
+				want: realScanWant{
+					exit:     exitFailing,
+					fail:     []string{"TLS-004"},
+					expected: "tls",
+					warn:     []string{"HDR-008"},
+					skip:     idsOf(realFreshStore, realAggressive, realFuzz, []string{"HOST-001"}),
+					silent:   tlsSilent,
 				},
 			}},
 		},
@@ -363,11 +489,18 @@ func TestScanJudgesTheRealKula(t *testing.T) {
 	// instances share them, so the postures can run in parallel.
 	t.Setenv(passwordEnv, creds.password)
 	t.Setenv(metricsTokenEnv, creds.token)
+	// One CA issues every web.tls instance's certificate, and the scans'
+	// TLS-004 verifies against it. verifyRoots is set before the postures
+	// start and restored after they all end, so no scan reads it as it
+	// changes.
+	ca := newRealCA(t)
+	verifyRoots = ca.pool
+	t.Cleanup(func() { verifyRoots = nil })
 
 	for _, p := range realPostures(os.Getenv(slowScanEnv) == "1") {
 		t.Run(p.name, func(t *testing.T) {
 			t.Parallel()
-			k := startRealKula(t, bin, p.kula, creds)
+			k := startRealKula(t, bin, p.kula, creds, ca)
 			for _, sc := range p.scans {
 				t.Run(sc.name, func(t *testing.T) { runRealScan(t, sc, sc.args(t, k)) })
 			}
@@ -588,6 +721,96 @@ func randomHex(t *testing.T, n int) string {
 	return hex.EncodeToString(b)
 }
 
+// realCA is the certificate authority that issues the certificates the
+// web.tls instances present.
+type realCA struct {
+	cert *x509.Certificate
+	key  *ecdsa.PrivateKey
+	pool *x509.CertPool // holds cert alone
+}
+
+// newRealCA makes a CA with an ECDSA P-256 key, valid for a year.
+func newRealCA(t *testing.T) *realCA {
+	t.Helper()
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	template := &x509.Certificate{
+		SerialNumber:          randomSerial(t),
+		Subject:               pkix.Name{CommonName: "kula-scan test CA"},
+		NotBefore:             time.Now().Add(-time.Hour),
+		NotAfter:              time.Now().Add(365 * 24 * time.Hour),
+		KeyUsage:              x509.KeyUsageCertSign | x509.KeyUsageCRLSign,
+		BasicConstraintsValid: true,
+		IsCA:                  true,
+		MaxPathLenZero:        true,
+	}
+	der, err := x509.CreateCertificate(rand.Reader, template, template, &key.PublicKey, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cert, err := x509.ParseCertificate(der)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pool := x509.NewCertPool()
+	pool.AddCert(cert)
+	return &realCA{cert: cert, key: key, pool: pool}
+}
+
+// issue writes a server certificate for 127.0.0.1 that ca signs, valid for
+// 90 days (TLS-003 wants 14 left), and its ECDSA P-256 key into dir, which it
+// creates, and returns their paths: the PEM files web.tls.cert and
+// web.tls.key name.
+func (ca *realCA) issue(t *testing.T, dir string) (certPath, keyPath string) {
+	t.Helper()
+	if err := os.Mkdir(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	template := &x509.Certificate{
+		SerialNumber: randomSerial(t),
+		Subject:      pkix.Name{CommonName: "127.0.0.1"},
+		IPAddresses:  []net.IP{net.IPv4(127, 0, 0, 1)},
+		NotBefore:    time.Now().Add(-time.Hour),
+		NotAfter:     time.Now().Add(90 * 24 * time.Hour),
+		KeyUsage:     x509.KeyUsageDigitalSignature,
+		ExtKeyUsage:  []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
+	}
+	der, err := x509.CreateCertificate(rand.Reader, template, ca.cert, &key.PublicKey, ca.key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	keyDER, err := x509.MarshalPKCS8PrivateKey(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	certPath, keyPath = filepath.Join(dir, "fullchain.pem"), filepath.Join(dir, "privkey.pem")
+	for path, block := range map[string]*pem.Block{
+		certPath: {Type: "CERTIFICATE", Bytes: der},
+		keyPath:  {Type: "PRIVATE KEY", Bytes: keyDER},
+	} {
+		if err := os.WriteFile(path, pem.EncodeToMemory(block), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return certPath, keyPath
+}
+
+// randomSerial returns a random 128-bit certificate serial number.
+func randomSerial(t *testing.T) *big.Int {
+	t.Helper()
+	serial, err := rand.Int(rand.Reader, new(big.Int).Lsh(big.NewInt(1), 128))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return serial
+}
+
 // realKulaEnv is the environment kula runs in: the test's, without any
 // KULA_ variable that would override its config, and with KULA_DIRECTORY
 // naming storage, so it never falls back to ~/.kula.
@@ -632,10 +855,11 @@ func closedPort(t *testing.T) int {
 // realKula is a `kula serve` the test started.
 type realKula struct {
 	setup   realKulaSetup
-	url     string // what a scan names: http://127.0.0.1:<port><base path>, or http://localhost<base path> on the socket
+	url     string // what a scan names: http://127.0.0.1:<port><base path> (https:// with web.tls), or http://localhost<base path> on the socket
 	addr    string // 127.0.0.1:<port>; empty on a Unix socket
 	port    string
-	socket  string // web.unix_socket
+	socket  string         // web.unix_socket
+	roots   *x509.CertPool // the CA behind web.tls, or Kula's own certificate; nil without web.tls
 	logPath string
 	cmd     *exec.Cmd
 	exited  chan struct{} // closed when the process has exited
@@ -644,9 +868,10 @@ type realKula struct {
 }
 
 // startRealKula writes the config for setup, starts `kula serve` with it and
-// waits until /health answers. The instance is stopped when the test ends,
-// and its output printed when the test failed.
-func startRealKula(t *testing.T, bin string, setup realKulaSetup, creds realCredentials) *realKula {
+// waits until /health answers. With setup.tls, ca issues the certificate it
+// presents; with setup.selfSigned, Kula makes its own. The instance is stopped when the test ends, and its output
+// printed when the test failed.
+func startRealKula(t *testing.T, bin string, setup realKulaSetup, creds realCredentials, ca *realCA) *realKula {
 	t.Helper()
 	dir := t.TempDir()
 	storage := filepath.Join(dir, "storage")
@@ -679,6 +904,22 @@ web:
 		k.addr = "127.0.0.1:" + k.port
 		fmt.Fprintf(&cfg, "  listen: 127.0.0.1\n  port: %s\n", k.port)
 		k.url = "http://" + k.addr + setup.basePath
+	}
+	if setup.tls || setup.selfSigned {
+		cfg.WriteString("  tls:\n    enabled: true\n")
+		if setup.tls {
+			// In a directory of their own, which the sandbox opens to Kula.
+			cert, key := ca.issue(t, filepath.Join(dir, "tls"))
+			fmt.Fprintf(&cfg, "    cert: %q\n    key: %q\n", cert, key)
+			k.roots = ca.pool
+		}
+		if setup.redirectOff {
+			cfg.WriteString("    redirect_http: false\n")
+		}
+		if setup.hsts {
+			cfg.WriteString("    hsts: true\n")
+		}
+		k.url = "https://" + k.addr + setup.basePath
 	}
 	if setup.basePath != "" {
 		fmt.Fprintf(&cfg, "  base_path: %q\n", setup.basePath)
@@ -731,13 +972,58 @@ web:
 	})
 	t.Cleanup(func() { k.stop(t) })
 
+	if setup.selfSigned {
+		k.roots = k.trustSelfSigned(t, filepath.Join(storage, "tls", "cert.pem"))
+	}
 	k.waitHealthy(t)
 	return k
 }
 
-// client returns an HTTP client that reaches the instance.
+// trustSelfSigned waits until Kula has written the certificate it makes for
+// itself to path, and returns a pool that holds it alone: a client that
+// trusts it reaches the instance, as a user does who checked its
+// fingerprint. Kula renames the file into place whole.
+func (k *realKula) trustSelfSigned(t *testing.T, path string) *x509.CertPool {
+	t.Helper()
+	deadline := time.Now().Add(30 * time.Second)
+	for {
+		data, err := os.ReadFile(path)
+		if err == nil {
+			block, _ := pem.Decode(data)
+			if block == nil || block.Type != "CERTIFICATE" {
+				t.Fatalf("%s holds no PEM certificate", path)
+			}
+			cert, err := x509.ParseCertificate(block.Bytes)
+			if err != nil {
+				t.Fatalf("%s: %v", path, err)
+			}
+			pool := x509.NewCertPool()
+			pool.AddCert(cert)
+			return pool
+		}
+		select {
+		case <-k.exited:
+			t.Fatalf("kula serve exited before it wrote %s: %v", path, k.waitErr)
+		default:
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("kula serve wrote no certificate to %s within 30s: %v", path, err)
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+}
+
+// client returns an HTTP client that reaches the instance, and trusts the
+// test's CA, or Kula's own certificate, behind web.tls. Kula's own names
+// localhost and kula.local, not the address: the client asks for localhost.
 func (k *realKula) client() *http.Client {
 	transport := &http.Transport{DisableKeepAlives: true}
+	if k.roots != nil {
+		transport.TLSClientConfig = &tls.Config{RootCAs: k.roots, MinVersion: tls.VersionTLS13}
+		if k.setup.selfSigned {
+			transport.TLSClientConfig.ServerName = "localhost"
+		}
+	}
 	if k.socket != "" {
 		transport.DialContext = func(ctx context.Context, _, _ string) (net.Conn, error) {
 			var d net.Dialer
@@ -805,6 +1091,11 @@ func (k *realKula) checkLog(t *testing.T) {
 	for _, line := range strings.Split(text, "\n") {
 		if strings.Contains(line, "http: panic serving") || strings.Contains(line, " panicked: ") {
 			t.Errorf("kula panicked under the scan: %s", line)
+		}
+		// A page Kula could not render: a HEAD over HTTP/2 once was logged
+		// so, and as a 500, though the client got its 200.
+		if strings.Contains(line, "Template execution error") {
+			t.Errorf("kula failed to render a page under the scan: %s", line)
 		}
 	}
 	if !k.setup.ai {

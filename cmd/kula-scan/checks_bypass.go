@@ -35,17 +35,7 @@ func (s *Scanner) sameHostname(host string) bool {
 // not; so "/\host" is a host to a browser, not a path. A scheme other than
 // http(s) yields that scheme in place of a host.
 func locationHost(loc, baseScheme string) (host string, offTarget bool) {
-	loc = strings.TrimFunc(loc, func(r rune) bool { return r <= ' ' })
-	loc = strings.Map(func(r rune) rune {
-		switch r {
-		case '\t', '\n', '\r':
-			return -1
-		case '\\':
-			return '/'
-		}
-		return r
-	}, loc)
-
+	loc = browserLocation(loc)
 	rest := loc
 	if i := strings.IndexByte(loc, ':'); i > 0 && isScheme(loc[:i]) {
 		scheme := strings.ToLower(loc[:i])
@@ -76,6 +66,33 @@ func locationHost(loc, baseScheme string) (host string, offTarget bool) {
 		return "", false // no host: not a URL a browser follows
 	}
 	return host, true
+}
+
+// browserLocation returns a Location header as a browser reads it before it
+// resolves it: leading and trailing control characters and spaces stripped,
+// tabs and newlines dropped, a backslash read as a slash.
+func browserLocation(loc string) string {
+	loc = strings.TrimFunc(loc, func(r rune) bool { return r <= ' ' })
+	return strings.Map(func(r rune) rune {
+		switch r {
+		case '\t', '\n', '\r':
+			return -1
+		case '\\':
+			return '/'
+		}
+		return r
+	}, loc)
+}
+
+// locationScheme returns the scheme a Location header names, lower-cased, as
+// a browser reads it (browserLocation), or "" when it names none: a path, or
+// a "//host" URL, which takes the scheme of the request it answers.
+func locationScheme(loc string) string {
+	loc = browserLocation(loc)
+	if i := strings.IndexByte(loc, ':'); i > 0 && isScheme(loc[:i]) {
+		return strings.ToLower(loc[:i])
+	}
+	return ""
 }
 
 // isScheme reports whether s is a URL scheme: a letter, then letters, digits,

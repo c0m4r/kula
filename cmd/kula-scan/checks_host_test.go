@@ -406,7 +406,7 @@ func TestScannersOwnHostRefused(t *testing.T) {
 func TestRefusedHostNameAndSelection(t *testing.T) {
 	// The refusal skipped what was asked for: DISC-003 says why.
 	code, report, _ := scanUnderForeignName(t, refusingKula(), "-only", "csrf")
-	if got := strings.Join(reportedIDs(report), ","); got != "DISC-001,DISC-003,CSRF-001,CSRF-002,CSRF-003,CSRF-004" || code != exitInconclusive {
+	if got := strings.Join(reportedIDs(report), ","); got != "DISC-001,DISC-003,CSRF-001,CSRF-002,CSRF-003,CSRF-004,CSRF-005" || code != exitInconclusive {
 		t.Errorf("-only csrf: exit %d, reported %s", code, got)
 	}
 	// It skipped nothing asked for.

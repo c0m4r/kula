@@ -211,6 +211,11 @@ func runChatBodyCapCheck(s *Scanner) []Finding {
 		return []Finding{finding("INPUT-CHAT", SevInfo, StatusError, "the answer to an oversized chat body could not be read: "+err.Error())}
 	}
 	_ = resp.Body.Close()
+	if resp.StatusCode < 100 {
+		// net/http reads "000" as a status of 0 without an error.
+		return []Finding{finding("INPUT-CHAT", SevInfo, StatusError,
+			"the answer to an oversized chat body could not be read: "+statusUnder100(resp).Error())}
+	}
 	if s.verbose {
 		_, _ = fmt.Fprintf(s.log, "    POST %s (%d bytes, raw) -> %d\n", chatPath, size, resp.StatusCode)
 	}

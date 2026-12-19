@@ -22,8 +22,10 @@ type expectKey struct {
 var expectKeys = []expectKey{
 	{"auth", "web.auth is enabled", []string{"AUTH-000"}},
 	{"tls", "the target is served over HTTPS with a certificate clients trust", []string{"DISC-002", "TLS-001", "TLS-004"}},
+	{"tls13", "the target speaks TLS 1.3 only", []string{"TLS-005"}},
+	{"pq", "a modern client agrees a hybrid post-quantum key exchange", []string{"TLS-006"}},
 	{"hsts", "the target is served over HTTPS with Strict-Transport-Security", []string{"HDR-008"}},
-	{"origin-validation", "a state change without an Origin, or from a foreign one, and a WebSocket upgrade from a foreign Origin are refused", []string{"CSRF-001", "CSRF-002", "WS-002"}},
+	{"origin-validation", "a state change without an Origin, or from a foreign one, and a WebSocket upgrade from a foreign Origin are refused; over HTTPS, the target's own host over http:// is a foreign origin", []string{"CSRF-001", "CSRF-002", "CSRF-005", "WS-002", "WS-003"}},
 	{"frame-protection", "responses forbid framing with X-Frame-Options: DENY and the CSP's frame-ancestors 'none'", []string{"HDR-002", "HDR-007"}},
 	{"metrics-token", "/metrics requires a bearer token", []string{"PROM-001"}},
 	{"host-check", "Kula refuses Host names a public DNS server could answer for: the DNS-rebinding check is on", []string{"HOST-001"}},

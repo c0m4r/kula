@@ -1,6 +1,7 @@
 package main
 
 import (
+	"crypto/tls"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -82,23 +83,31 @@ func TestExpectationTags(t *testing.T) {
 	cases := []struct {
 		key, id string
 		handler http.Handler
-		tls     bool
-		run     func(*Scanner) []Finding
+		// serverTLS serves the handler over TLS with this configuration
+		// (httptest's certificate when it names none); nil, plain HTTP.
+		serverTLS *tls.Config
+		run       func(*Scanner) []Finding
 	}{
-		{"auth", "AUTH-000", authOffMock(false, &loginHits, &chatHits), false, runAuthChecks},
-		{"origin-validation", "CSRF-001", insecureMock(), false, runCSRFChecks},
-		{"origin-validation", "CSRF-002", insecureMock(), false, runCSRFChecks},
-		{"metrics-token", "PROM-001", insecureMock(), false, runMetricsChecks},
-		{"host-check", "HOST-001", authOffMock(false, &loginHits, &chatHits), false, runHostCheck},
-		{"frame-protection", "HDR-007", weakCSP, false, runHeaderChecks},
-		{"hsts", "HDR-008", weakCSP, true, runHeaderChecks},
-		{"tls", "DISC-002", secureMock(), false, func(s *Scanner) []Finding { return s.discover() }},
-		{"tls", "TLS-001", secureMock(), false, runTLSChecks},
+		{"auth", "AUTH-000", authOffMock(false, &loginHits, &chatHits), nil, runAuthChecks},
+		{"origin-validation", "CSRF-001", insecureMock(), nil, runCSRFChecks},
+		{"origin-validation", "CSRF-002", insecureMock(), nil, runCSRFChecks},
+		{"metrics-token", "PROM-001", insecureMock(), nil, runMetricsChecks},
+		{"host-check", "HOST-001", authOffMock(false, &loginHits, &chatHits), nil, runHostCheck},
+		{"frame-protection", "HDR-007", weakCSP, nil, runHeaderChecks},
+		{"hsts", "HDR-008", weakCSP, &tls.Config{}, runHeaderChecks},
+		{"tls", "DISC-002", secureMock(), nil, func(s *Scanner) []Finding { return s.discover() }},
+		{"tls", "TLS-001", secureMock(), nil, runTLSChecks},
+		// Go's defaults speak TLS 1.2 too.
+		{"tls13", "TLS-005", secureMock(), &tls.Config{}, runTLSChecks},
+		{"pq", "TLS-006", secureMock(), &tls.Config{CurvePreferences: []tls.CurveID{tls.X25519}}, runTLSChecks},
 	}
 	for _, c := range cases {
 		var ts *httptest.Server
-		if c.tls {
-			ts = httptest.NewTLSServer(c.handler)
+		if c.serverTLS != nil {
+			ts = httptest.NewUnstartedServer(c.handler)
+			ts.TLS = c.serverTLS
+			ts.Config.ErrorLog = discardLog() // the refused handshakes
+			ts.StartTLS()
 		} else {
 			ts = httptest.NewServer(c.handler)
 		}

@@ -262,13 +262,16 @@ const minHSTSMaxAge = 180 * 24 * 60 * 60
 // hstsFinding judges HDR-008. HSTS means something only over TLS: over plain
 // HTTP the finding is a SKIP, or a FAIL when -expect hsts declares it. Over
 // HTTPS a missing, invalid or zero max-age, or one under 180 days, is a WARN
-// that -expect hsts turns into a FAIL.
+// that -expect hsts turns into a FAIL. Kula's own listener (web.tls) sends
+// none unless web.tls.hsts asks for it, so a default one WARNs: HSTS binds
+// every port and subdomain of the host name, which only its operator may
+// decide.
 func hstsFinding(s *Scanner, h http.Header) Finding {
 	if !s.https {
 		if s.expects("hsts") {
 			return finding("HDR-008", SevLow, StatusFail,
 				"the target was reached over plain HTTP, where no Strict-Transport-Security applies.").
-				withRemediation("Serve Kula over HTTPS (TLS or a TLS-terminating proxy with trust_proxy), and scan it by its https:// URL.").
+				withRemediation("Serve HTTPS from Kula itself (web.tls, with web.tls.hsts: true), or from a TLS-terminating reverse proxy in front (with web.trust_proxy), and scan it by its https:// URL.").
 				expecting("hsts")
 		}
 		return finding("HDR-008", SevInfo, StatusSkip,
@@ -277,8 +280,9 @@ func hstsFinding(s *Scanner, h http.Header) Finding {
 	value := h.Get("Strict-Transport-Security")
 	if value == "" {
 		return finding("HDR-008", SevLow, StatusWarn,
-			"served over HTTPS but no Strict-Transport-Security header.").
-			withRemediation("Enable web.security.headers; HSTS is emitted automatically over TLS.").
+			"served over HTTPS but no Strict-Transport-Security header, so a browser is not told to keep to HTTPS for this host. Kula's own listener (web.tls) sends none unless web.tls.hsts is on.").
+			withRemediation("On Kula's own listener, set web.tls.hsts: true (with web.security.headers on) once nothing on this host name needs plain HTTP: a browser that trusts the certificate then speaks only HTTPS to the name, on every port and its subdomains, for a year. " +
+				"Behind a TLS-terminating proxy, Kula sends it with web.trust_proxy on and the proxy sending X-Forwarded-Proto: https, or the proxy can send it itself.").
 			expecting("hsts")
 	}
 	maxAge, ok := hstsMaxAge(value)
@@ -287,19 +291,19 @@ func hstsFinding(s *Scanner, h http.Header) Finding {
 		return finding("HDR-008", SevLow, StatusWarn,
 			"Strict-Transport-Security carries no valid max-age, so browsers ignore it.").
 			withEvidence("Strict-Transport-Security: %s", value).
-			withRemediation("Send a max-age of at least 15552000 seconds (180 days); Kula sends one year.").
+			withRemediation("Send a max-age of at least 15552000 seconds (180 days); Kula sends one year (web.tls.hsts).").
 			expecting("hsts")
 	case maxAge == 0:
 		return finding("HDR-008", SevLow, StatusWarn,
 			"Strict-Transport-Security has max-age=0, which tells browsers to forget HSTS for this host.").
 			withEvidence("Strict-Transport-Security: %s", value).
-			withRemediation("Send a max-age of at least 15552000 seconds (180 days); Kula sends one year.").
+			withRemediation("Send a max-age of at least 15552000 seconds (180 days); Kula sends one year (web.tls.hsts).").
 			expecting("hsts")
 	case maxAge < minHSTSMaxAge:
 		return finding("HDR-008", SevLow, StatusWarn,
 			fmt.Sprintf("Strict-Transport-Security max-age is %d seconds (%d days), under 180 days.", maxAge, maxAge/86400)).
 			withEvidence("Strict-Transport-Security: %s", value).
-			withRemediation("Send a max-age of at least 15552000 seconds (180 days); Kula sends one year. A proxy in front may be rewriting the header.").
+			withRemediation("Send a max-age of at least 15552000 seconds (180 days); Kula sends one year (web.tls.hsts). A proxy in front may be rewriting the header.").
 			expecting("hsts")
 	default:
 		return finding("HDR-008", SevLow, StatusPass,
@@ -750,7 +754,7 @@ func cookieAttributeFindings(s *Scanner) []Finding {
 		} else {
 			out = append(out, finding("AUTH-009", SevHigh, StatusFail,
 				"served over HTTPS but the session cookie is not Secure; it can leak over a downgraded request.").
-				withRemediation("Ensure TLS/trust_proxy is detected so cookies get the Secure flag."))
+				withRemediation("Kula's own listener (web.tls) marks the cookie Secure by itself; behind a TLS-terminating proxy, enable web.trust_proxy and have the proxy send X-Forwarded-Proto: https."))
 		}
 	}
 	return out
@@ -895,7 +899,80 @@ func csrfChecks() []check {
 	return []check{{
 		ids: []string{"CSRF-001", "CSRF-002", "CSRF-003", "CSRF-004"},
 		run: runCSRFChecks,
+	}, {
+		ids: []string{"CSRF-005"},
+		run: runPlainOriginCheck,
 	}}
+}
+
+// runPlainOriginCheck is CSRF-005: over HTTPS, a state change from the
+// target's own host over plain HTTP is another origin's, one that anybody on
+// the network path can serve a page from, and is refused with 403 as Kula
+// refuses it whether the browser names it in Origin or, without one, in
+// Referer. A POST to the logout with the target's https:// Origin is the
+// control: refused too, the refusals say nothing of the scheme. The
+// requests go to the logout with no session, which ends nothing and spends
+// no login. A target that accepts them is a WARN that -expect
+// origin-validation turns into a FAIL: Kula compares the scheme only over
+// HTTPS it can see, its own listener (web.tls) or a proxy it trusts
+// (web.trust_proxy, with X-Forwarded-Proto: https), and a proxy it does not
+// trust is the operator's choice. Over plain HTTP there is no other scheme to
+// refuse: a SKIP.
+func runPlainOriginCheck(s *Scanner) []Finding {
+	if !s.https {
+		return []Finding{finding("CSRF-005", SevInfo, StatusSkip,
+			"target is plain HTTP; an http:// origin is another origin only over HTTPS.")}
+	}
+	plainOrigin := "http://" + s.base.Host
+	probes := []struct{ name, header, value string }{
+		{"Origin: " + plainOrigin, "Origin", plainOrigin},
+		{"no Origin, Referer: " + plainOrigin + "/", "Referer", plainOrigin + "/"},
+	}
+	var evidence, admitted, unreached []string
+	for _, p := range probes {
+		r := s.do(http.MethodPost, "/api/logout", map[string]string{p.header: p.value}, "")
+		evidence = append(evidence, p.name+": "+describeResult(r))
+		switch {
+		case r.err != nil:
+			unreached = append(unreached, p.name)
+		case r.status != http.StatusForbidden:
+			admitted = append(admitted, fmt.Sprintf("%s (HTTP %d)", p.name, r.status))
+		}
+	}
+	httpsOrigin := "https://" + s.base.Host
+	control := s.do(http.MethodPost, "/api/logout", map[string]string{"Origin": httpsOrigin}, "")
+	evidence = append(evidence, "control, Origin: "+httpsOrigin+": "+describeResult(control))
+
+	switch {
+	case len(admitted) > 0:
+		return []Finding{finding("CSRF-005", SevMedium, StatusWarn,
+			"over HTTPS, a POST from the target's own host over plain HTTP was not rejected with 403: "+strings.Join(admitted, ", ")+
+				". A page served in the clear under that name, which anybody on the network path can write, may then post to Kula"+unreachedNote(unreached)+".").
+			withEvidence("%s", strings.Join(evidence, "; ")).
+			withRemediation("Keep web.security.origin_validation on. Kula refuses an http:// origin over HTTPS it can see: on its own listener (web.tls), or behind a TLS-terminating proxy only with web.trust_proxy on and the proxy sending X-Forwarded-Proto: https. Kula releases before the one that added web.tls do not compare the scheme: upgrade.").
+			expecting("origin-validation")}
+	case len(unreached) == len(probes):
+		return []Finding{finding("CSRF-005", SevInfo, StatusError,
+			"could not send a POST from the target's own host over plain HTTP.").
+			withEvidence("%s", strings.Join(evidence, "; "))}
+	case len(unreached) > 0:
+		return []Finding{finding("CSRF-005", SevInfo, StatusError,
+			unansweredDetail(unreached, len(probes), "POSTs from the target's own host over plain HTTP")+
+				"; every answer was 403, which says nothing of them.").
+			withEvidence("%s", strings.Join(evidence, "; "))}
+	case control.err != nil:
+		return []Finding{finding("CSRF-005", SevInfo, StatusError,
+			"the POSTs from the target's own host over plain HTTP were rejected with 403, but the control from its https:// origin could not be sent, so whether the scheme refused them is not known: "+control.err.Error()).
+			withEvidence("%s", strings.Join(evidence, "; "))}
+	case control.status == http.StatusForbidden:
+		return []Finding{finding("CSRF-005", SevInfo, StatusError,
+			"the POSTs from the target's own host over plain HTTP were rejected with 403, but so was the control from its https:// origin, so the refusals say nothing of the scheme.").
+			withEvidence("%s", strings.Join(evidence, "; "))}
+	default:
+		return []Finding{finding("CSRF-005", SevMedium, StatusPass,
+			"over HTTPS, a POST from the target's own host over plain HTTP, named in Origin or Referer, is rejected with 403, and one from its https:// origin is not.").
+			withEvidence("%s", strings.Join(evidence, "; "))}
+	}
 }
 
 func runCSRFChecks(s *Scanner) []Finding {
