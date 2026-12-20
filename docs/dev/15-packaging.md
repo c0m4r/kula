@@ -17,7 +17,9 @@ run the builders."
    `init/`, and `man/`, and produces both a `.tar.gz` (its members owned by uid/gid 0, so a root
    extraction does not hand the files to the builder's uid) and a gzipped single binary. Each
    `kula-scan` binary ships alone, gzipped, as `kula-scan-linux-<ver>-<arch>.gz`: it is an
-   operator tool, so the bundle, the packages, the snap and the Docker image leave it out.
+   operator tool, so the bundle, the packages, the snap and the Docker image leave it out. The
+   single binaries are gzipped without their name and timestamp (`gzip -n`), so the same
+   binary gives the same `.gz` in every build.
 5. Builds `.deb` and `.rpm` packages for amd64, arm64 and riscv64 from the `kula` binaries, then
    deletes the uncompressed binaries (only the `.gz`/`.tar.gz`/`.deb`/`.rpm` files ship). When
    `docker` or `snapcraft` is installed, the `.snap` set is cross-built from source (in Docker

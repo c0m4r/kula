@@ -37,7 +37,7 @@ for f in kula-linux-* ; do
     cd kula
     ln -s . addons
     cd -
-    gzip -c "$f" > "${f}.gz"
+    gzip -nc "$f" > "${f}.gz"
     g="$(echo "$f" | sed 's/-linux//g;')"
     # Root ownership in the archive: extracted as root (the installer's /opt
     # path, or by hand), the builder's uid would otherwise own the binary.
@@ -48,7 +48,7 @@ done
 # kula-scan ships alone as a gzipped single binary per arch: an operator tool,
 # kept out of the kula bundle, the packages and the Docker image.
 for f in kula-scan-linux-* ; do
-    gzip -c "$f" > "${f}.gz"
+    gzip -nc "$f" > "${f}.gz"
 done
 
 cd ..
