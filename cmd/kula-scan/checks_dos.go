@@ -159,6 +159,13 @@ func (s *Scanner) proxyHint(h http.Header) string {
 	return hint + "."
 }
 
+// minDoSWait is what -dos-wait must exceed: Kula's ReadTimeout, which is how
+// long it holds a connection that sends nothing, a request whose headers
+// never end, or a TLS handshake that never completes (internal/web/server.go).
+// Within a shorter wait a correct Kula has dropped none of them yet, which
+// the slow-connection probes would report as a FAIL.
+const minDoSWait = 30 * time.Second
+
 // proxyDoSWait is the -dos-wait proxyHint suggests: past the 60s nginx
 // (client_header_timeout) and Caddy (read_header) wait by default for a
 // request's headers.

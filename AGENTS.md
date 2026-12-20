@@ -241,7 +241,9 @@ the root `kula` package, for its version).
 - A check passes only when every request it sent was answered: some unanswered, with nothing
   wrong in the rest, is an ERROR naming them (`unansweredDetail`, exit 3). It never FAILs a
   correct Kula: an operator's choice is a WARN tagged `expecting(key)`, which `-expect` gates,
-  and that key's `expectKeys` entry lists the ID (`TestExpectKeysNameTheirFindings`).
+  and that key's `expectKeys` entry lists the ID (`TestExpectKeysNameTheirFindings`). A flag
+  value under which a correct Kula would FAIL is a usage error (`limitsError`: a `-dos-wait`
+  not over `minDoSWait`).
 - `ReportOptions` and `TargetInfo` go into the JSON, JUnit and SARIF reports alike: an option
   that shapes a run is recorded there, and what the run did not learn is `null`, never `false`
   (`TestTargetInfoIsNullForWhatWasNotLearnt`). The text report prints a `fix:` for an ERROR too.

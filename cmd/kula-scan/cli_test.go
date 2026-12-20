@@ -146,6 +146,47 @@ func TestJSONReportCarriesItsMetadata(t *testing.T) {
 	}
 }
 
+// TestLimitsThatCannotRunAreUsageErrors: a -timeout, -dos-wait or -fuzz-iter
+// of zero or less is refused, not replaced by its default without a word; and
+// so is a -dos-wait that ends before Kula drops a stalled connection, which
+// would fail a correct Kula. Nothing is sent.
+func TestLimitsThatCannotRunAreUsageErrors(t *testing.T) {
+	var requests atomic.Int64
+	mock := secureMock()
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests.Add(1)
+		mock.ServeHTTP(w, r)
+	}))
+	defer ts.Close()
+
+	for _, tc := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"-timeout", "0"}, "invalid -timeout 0s"},
+		{[]string{"-timeout", "-5s"}, "invalid -timeout -5s"},
+		{[]string{"-fuzz", "-fuzz-iter", "0"}, "invalid -fuzz-iter 0"},
+		{[]string{"-fuzz-iter", "-3"}, "invalid -fuzz-iter -3"},
+		{[]string{"-dos-wait", "0"}, "invalid -dos-wait 0s"},
+		{[]string{"-aggressive", "-dos-wait", "5s"}, "invalid -dos-wait 5s: Kula drops a stalled connection after 30s"},
+		{[]string{"-dos-wait", "30s"}, "give more than 30s"},
+	} {
+		code, stdout, stderr := runCaptured(t, append(tc.args, ts.URL)...)
+		if code != exitUsage || stdout != "" || !strings.Contains(stderr, tc.want) {
+			t.Errorf("%v: exit %d, want %d with no report and %q on stderr\nstdout:\n%s\nstderr:\n%s",
+				tc.args, code, exitUsage, tc.want, stdout, stderr)
+		}
+	}
+	if n := requests.Load(); n != 0 {
+		t.Errorf("%d requests were sent by command lines that were refused", n)
+	}
+
+	// Just over Kula's own wait is taken.
+	if code, _, stderr := runCaptured(t, "-only", "headers", "-dos-wait", "31s", "-timeout", "1s", "-fuzz-iter", "1", ts.URL); code != exitClean {
+		t.Errorf("-dos-wait 31s -timeout 1s -fuzz-iter 1: exit %d; stderr:\n%s", code, stderr)
+	}
+}
+
 func TestVersionFlag(t *testing.T) {
 	code, stdout, _ := runCaptured(t, "-version")
 	if code != 0 || stdout != "kula-scan "+kula.Version+"\n" {

@@ -77,7 +77,7 @@ misplaced `-expect` cannot pass unread.
 | `-connect host:port` | Connect here instead of the URL's address; the URL still gives the `Host` header, the TLS server name and certificate name, the `Origin` values and the base path. |
 | `-unix PATH` | Connect over this Unix socket (`web.unix_socket`); the URL still gives the `Host` header and base path. |
 | `-H 'Name: value'` | A header sent on every request, for a gateway in front of Kula. Repeatable; values are never printed. See [Reaching the target](#reaching-the-target). |
-| `-timeout D` | Per-request timeout (default `10s`). |
+| `-timeout D` | Per-request timeout (default `10s`), above zero. |
 | `-insecure` | Skip TLS certificate verification in the handshake; `TLS-004` then verifies the chain itself. The scan no longer knows whom it speaks to: the password, the `-metrics-token` and every `-H` value go to whoever answers at the address, which a warning on stderr says before the scan and every report records (`options.insecure`; a line under the text report's heading). See [A self-signed Kula](#a-self-signed-kula) for a way without it. |
 
 **Credentials**
@@ -95,9 +95,9 @@ misplaced `-expect` cannot pass unread.
 | `-only LIST` | Categories and/or finding IDs to run, comma-separated, case-insensitive. |
 | `-skip LIST` | Categories and/or finding IDs not to run or report. |
 | `-aggressive` | Enable the disruptive checks (see [costs](#what-a-run-costs-the-target)). |
-| `-dos-wait D` | How long the slow-connection probes wait for Kula to drop a stalled connection (default `35s`, for Kula's 30 s `ReadTimeout`). |
+| `-dos-wait D` | How long the slow-connection probes wait for Kula to drop a stalled connection (default `35s`, for Kula's 30 s `ReadTimeout`). It must be over 30 s: a shorter wait ends before a correct Kula has dropped anything, and would fail it. The wait ends as soon as every connection is dropped, so a long one costs time only against a target that holds them. |
 | `-fuzz` | Enable blind fault injection. |
-| `-fuzz-iter N` | Requests per randomized fuzz probe (default 200). |
+| `-fuzz-iter N` | Requests per randomized fuzz probe (default 200), above zero. |
 | `-seed N` | PRNG seed for fuzzing; 0 picks one and reports it. |
 
 **Gate**
@@ -127,7 +127,8 @@ warning there names what the scan sends to an address it has not verified.
 
 An unknown flag, category, finding ID, `-expect` key, `-format` or `-fail-on` value, a malformed
 `-H`, `-connect` or base path, `-connect` with `-unix`, `-username` without a password,
-`-password` without `-username`, and an `-expect` key the run cannot judge
+`-password` without `-username`, a `-timeout` or `-fuzz-iter` of zero or less, a `-dos-wait` of
+30 s or less, and an `-expect` key the run cannot judge
 ([below](#declaring-the-posture--expect)) are usage errors (exit 2) before anything is sent.
 
 ## Statuses

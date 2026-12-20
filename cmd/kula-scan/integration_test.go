@@ -390,6 +390,10 @@ func realPostures(slow bool) []realPosture {
 				args:       func(_ *testing.T, k *realKula) []string { return []string{"-only", "headrs", k.url} },
 				usageError: `-only: unknown category or finding ID "headrs"`,
 			}, {
+				name:       "a -dos-wait Kula outlasts",
+				args:       func(_ *testing.T, k *realKula) []string { return []string{"-aggressive", "-dos-wait", "5s", k.url} },
+				usageError: "invalid -dos-wait 5s: Kula drops a stalled connection after 30s",
+			}, {
 				name: "an unreachable port",
 				args: func(t *testing.T, _ *realKula) []string {
 					return []string{"-timeout", "2s", "http://127.0.0.1:" + strconv.Itoa(closedPort(t)) + "/"}

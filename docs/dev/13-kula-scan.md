@@ -22,7 +22,7 @@ that is unreachable or not Kula, 3 inconclusive (an ERROR), 130 interrupted.
 
 | File | Holds |
 |------|-------|
-| `main.go` | Flags, `printUsage`, `credentialsError`, the `-insecure`, `-aggressive` and `-fuzz` banners, `runCLI` (stdout gets the report and nothing else) |
+| `main.go` | Flags, `printUsage`, `credentialsError`, `limitsError`, the `-insecure`, `-aggressive` and `-fuzz` banners, `runCLI` (stdout gets the report and nothing else) |
 | `catalog.go` | `catalog`: every finding ID with its category, mode, title and description; `-list` |
 | `expect.go` | `expectKeys` (each key with the findings that judge it), `unjudgedExpectations` and `applyExpectations` (`-expect`) |
 | `selection.go` | `-only`, `-skip`, `-ignore` |
@@ -41,8 +41,9 @@ that is unreachable or not Kula, 3 inconclusive (an ERROR), 130 interrupted.
 ## A run
 
 1. `runCLI` parses every flag before anything is sent: an unknown category, ID, `-expect` key or
-   format, a bad `-H`, `-connect` or base path, and half a set of credentials
-   (`credentialsError`) are exit 2. `NewScanner` folds a URL path into the base path and decides
+   format, a bad `-H`, `-connect` or base path, half a set of credentials
+   (`credentialsError`), and a `-timeout` or `-fuzz-iter` of zero or less or a `-dos-wait` that
+   ends before Kula drops a stalled connection (`limitsError`, `minDoSWait`) are exit 2. `NewScanner` folds a URL path into the base path and decides
    where every connection goes (`dialTarget`: the URL's address, `-connect` or `-unix`).
    `unjudgedExpectations` refuses, with exit 2 too, a declared `-expect` key whose findings the
    selection, `-ignore` or the modes all leave out. With `-o`, the file is opened now.

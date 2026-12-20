@@ -176,6 +176,10 @@ func runCLI(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		_, _ = fmt.Fprintf(stderr, "error: invalid -fail-on %q (want info|low|medium|high|critical)\n", f.failOn)
 		return 2
 	}
+	if err := limitsError(f); err != nil {
+		_, _ = fmt.Fprintf(stderr, "error: %v\n", err)
+		return 2
+	}
 
 	sel, err := newSelection(f.only, f.skip)
 	if err != nil {
@@ -316,6 +320,24 @@ func runCLI(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		_, _ = fmt.Fprintln(stderr, reason)
 	}
 	return report.ExitCode
+}
+
+// limitsError returns the usage error of a -timeout, -dos-wait or -fuzz-iter
+// the scan cannot run with, or nil. Replaced by its default without a word,
+// a value of zero or less would run another scan than the one asked for; and
+// a -dos-wait that ends before Kula drops a stalled connection fails a
+// correct Kula (minDoSWait).
+func limitsError(f *cliFlags) error {
+	switch {
+	case f.timeout <= 0:
+		return fmt.Errorf("invalid -timeout %s: want a duration above zero, such as 10s", f.timeout)
+	case f.fuzzIter <= 0:
+		return fmt.Errorf("invalid -fuzz-iter %d: want a number above zero", f.fuzzIter)
+	case f.dosWait <= minDoSWait:
+		return fmt.Errorf("invalid -dos-wait %s: Kula drops a stalled connection after %s, so a wait that is not longer fails a correct Kula; "+
+			"give more than %s (the wait ends as soon as the target has dropped every connection)", f.dosWait, minDoSWait, minDoSWait)
+	}
+	return nil
 }
 
 // nonNil returns list, or an empty list for nil, so JSON shows [] not null.
@@ -489,7 +511,8 @@ Flags:
                       of the same name wins, except Cookie, which carries both. Values are
                       never printed; the JSON report lists the names
   -timeout duration   per-request timeout (default 10s)
-  -dos-wait duration  how long DoS probes wait for a slow/idle connection to be reaped (default 35s)
+  -dos-wait duration  how long DoS probes wait for a slow/idle connection to be reaped (default 35s);
+                      more than the 30s Kula takes, and longer behind a proxy with longer timeouts
   -insecure           skip TLS certificate verification on the scan's connections, for a
                       self-signed instance; TLS-004 still judges the certificate
   -aggressive         enable disruptive checks (login lockout, AI rate and body limits,
