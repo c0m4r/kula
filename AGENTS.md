@@ -267,7 +267,9 @@ the root `kula` package, for its version).
 - A response on a raw connection is read through `readResponse` or `readRawResponse`: net/http
   parses a status line of `000` as status 0 without an error, and a `1xx` is no final answer
   (`TestStatusCodesUnder100AreNoAnswer`, `TestInformationalAnswersAreReadPast`). Code that
-  calls `http.ReadResponse` itself refuses a status under 100 too (`statusUnder100`).
+  calls `http.ReadResponse` itself refuses a status under 100 too (`statusUnder100`). What a
+  target sends is hostile input: `FuzzReadRawResponse` and `FuzzScanPageTags` cover those
+  readers and the SRI page scanner, and a new parser of a target's bytes gets a target too.
 - A fuzz anomaly is the target's own. A 502 or 504 without Kula's JSON error is the answer of a
   gateway in front (`gatewayAnswer`), counted apart and a WARN
   (`TestFuzzPathThroughAProxyWithSmallBuffers`). `FUZZ-LIVENESS` FAILs a target that no longer

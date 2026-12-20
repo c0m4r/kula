@@ -295,7 +295,8 @@ secure and insecure mocks, `kulaMock` for the fuzz and limit probes, `dualTarget
 `dualTargetWith` for `TLS-007` and the plain-side DoS probes (TLS and plain HTTP on one port,
 told apart by the first byte as Kula's listener does, or, to show the fault, in the accept
 loop), and targeted tests for each transport path, report format, exit status and the
-interrupt. A test that must show nothing was dialed listens without accepting
+interrupt. `FuzzReadRawResponse` and `FuzzScanPageTags` fuzz what the scanner reads from a
+target: the answer on a raw connection and the UI page the integrity checks take apart. A test that must show nothing was dialed listens without accepting
 (`unacceptedListener`): the kernel has queued a connection before `Dial` returns.
 `TestScanJudgesTheRealKula` builds and boots the real `kula serve` in thirteen postures and
 asserts every finding's status; `KULA_SCAN_SLOW=1` adds the three probes that wait out one of

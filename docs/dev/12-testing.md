@@ -236,6 +236,7 @@ Go-native fuzz targets (each with a committed seed corpus that also runs under p
 | `web` | `FuzzValidateOrigin`, `FuzzGetClientIP`, `FuzzMinifyJS`, `FuzzMinifyCSS` |
 | `collector` | `FuzzParseNginxStatus`, `FuzzParseApache2Status`, `FuzzParseUintBytes`, `FuzzCustomMessage`, `FuzzCollectProcessesStat` |
 | `storage` | `FuzzDecodeSample`, `FuzzReadRecord`, `FuzzExtractTimestamp`, `FuzzEncodeDecodeRoundTrip`, `FuzzSeekSidecar`, `FuzzOpenTier` |
+| `cmd/kula-scan` | `FuzzReadRawResponse`, `FuzzScanPageTags` (what the scanner reads from a target, which may be hostile) |
 
 Run mutation-based fuzzing across all targets:
 
