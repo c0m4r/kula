@@ -769,6 +769,8 @@ func (s *Server) Listen() error {
 		}
 		if s.cfg.TLS.HSTS && s.cfg.Security.Headers {
 			log.Printf("Security Note: web.tls.hsts is on: a browser that trusts the certificate uses HTTPS only for this host name, on every port, and for its subdomains, for a year.")
+		} else if s.cfg.TLS.HSTS {
+			log.Printf("Warning: web.tls.hsts is on, but Strict-Transport-Security is not sent: web.security.headers is off, which turns off every security header.")
 		}
 	}
 	s.listeners = listeners

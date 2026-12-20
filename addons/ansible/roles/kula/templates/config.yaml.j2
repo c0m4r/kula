@@ -127,7 +127,8 @@ web:
 
     # Send Strict-Transport-Security (default: false). Browsers that trust
     # the certificate then insist on HTTPS for this host name, on every port
-    # and for its subdomains, for a year.
+    # and for its subdomains, for a year. Sent with the other security
+    # headers: not with security.headers off.
     hsts: false
 
   # Compress HTTP responses and WebSockets (default: true)
@@ -242,8 +243,9 @@ web:
       gpu: false        # one chart per GPU
 
   # Access and Performance Logging
-  # Access lines are tagged [API] for JSON/WebSocket endpoints and [WEB]
-  # for served UI content (HTML, JS, CSS, fonts, icons).
+  # Access lines are tagged [API] for JSON/WebSocket endpoints, [WEB] for
+  # served UI content (HTML, JS, CSS, fonts, icons) and, with tls above,
+  # [HTTP] for a plain http:// request to the HTTPS port.
   logging:
     enabled: true
     # "access" (request details)

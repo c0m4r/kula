@@ -293,7 +293,7 @@ self-signed certificate, a CA's certificate or Docker:
   of Kula's is answered in the clear either way
   ([details](17-https.md#plain-http-on-the-https-port)).
 - **`hsts`** sends `Strict-Transport-Security: max-age=31536000; includeSubDomains` (with
-  `security.headers`). A browser that trusts the certificate then uses HTTPS only for the host
+  `security.headers`; with that off it is not sent, and the log warns at startup). A browser that trusts the certificate then uses HTTPS only for the host
   name, on every port and for its subdomains, for a year, also after `web.tls` is turned off;
   other plain-HTTP services under the name stop opening in it. Hence off by default
   ([details](17-https.md#hsts)).

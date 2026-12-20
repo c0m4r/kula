@@ -533,6 +533,24 @@ func TestHSTSIsSentOnlyWhenAsked(t *testing.T) {
 	if got, present := resp.Header["Strict-Transport-Security"]; present {
 		t.Errorf("web.tls by default sent Strict-Transport-Security %q", got)
 	}
+
+	// Asked for with every security header turned off, it is not sent, and
+	// the log says so: nothing else would.
+	logs := captureLog(t)
+	ts = startTLSServer(t, func(cfg *config.WebConfig) { cfg.TLS.HSTS, cfg.Security.Headers = true, false })
+	if resp, err = ts.client().Get("https://" + ts.addr + "/"); err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+	if got, present := resp.Header["Strict-Transport-Security"]; present {
+		t.Errorf("with web.security.headers off, web.tls.hsts sent Strict-Transport-Security %q", got)
+	}
+	if want := "Warning: web.tls.hsts is on, but Strict-Transport-Security is not sent: web.security.headers is off"; !strings.Contains(logs.String(), want) {
+		t.Errorf("the log lacks %q:\n%s", want, logs.String())
+	}
+	if strings.Contains(logs.String(), "Security Note: web.tls.hsts is on") {
+		t.Errorf("the log says that the header is sent:\n%s", logs.String())
+	}
 }
 
 // TestOriginOverHTTPSMustBeHTTPS: over HTTPS, the page at http:// on the
