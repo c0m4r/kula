@@ -39,7 +39,8 @@ func resolveFormat(format string, asJSON bool) (string, error) {
 }
 
 // writeFormat writes the report to w in format. The text report closes with
-// the failing safeguards, and is colored unless noColor is set.
+// what gates the exit status, the failing safeguards and the -expect keys not
+// met, and is colored unless noColor is set.
 func (r *Report) writeFormat(w io.Writer, format string, failOn Severity, noColor bool) error {
 	switch format {
 	case formatJSON:
@@ -51,8 +52,16 @@ func (r *Report) writeFormat(w io.Writer, format string, failOn Severity, noColo
 	default:
 		ew := &errWriter{w: w}
 		r.writeText(ew, noColor)
+		var gating []string
 		if ids := r.failingIDs(failOn); len(ids) > 0 {
-			_, _ = fmt.Fprintf(ew, "\nFAILING safeguards at/above %s: %s\n", failOn, strings.Join(ids, ", "))
+			gating = append(gating, fmt.Sprintf("FAILING safeguards at/above %s: %s", failOn, strings.Join(ids, ", ")))
+		}
+		// A FAIL against -expect gates below -fail-on too.
+		if unmet := r.unmetExpectations(); len(unmet) > 0 {
+			gating = append(gating, "EXPECTED posture not met: "+strings.Join(unmet, ", "))
+		}
+		if len(gating) > 0 {
+			_, _ = fmt.Fprintf(ew, "\n%s\n", strings.Join(gating, "\n"))
 		}
 		return ew.err
 	}

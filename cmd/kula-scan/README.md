@@ -78,7 +78,7 @@ misplaced `-expect` cannot pass unread.
 | `-unix PATH` | Connect over this Unix socket (`web.unix_socket`); the URL still gives the `Host` header and base path. |
 | `-H 'Name: value'` | A header sent on every request, for a gateway in front of Kula. Repeatable; values are never printed. See [Reaching the target](#reaching-the-target). |
 | `-timeout D` | Per-request timeout (default `10s`). |
-| `-insecure` | Skip TLS certificate verification in the handshake; `TLS-004` then verifies the chain itself. The scan no longer knows whom it speaks to: the password, the `-metrics-token` and every `-H` value go to whoever answers at the address. See [A self-signed Kula](#a-self-signed-kula) for a way without it. |
+| `-insecure` | Skip TLS certificate verification in the handshake; `TLS-004` then verifies the chain itself. The scan no longer knows whom it speaks to: the password, the `-metrics-token` and every `-H` value go to whoever answers at the address, which a warning on stderr says before the scan and every report records (`options.insecure`; a line under the text report's heading). See [A self-signed Kula](#a-self-signed-kula) for a way without it. |
 
 **Credentials**
 
@@ -122,7 +122,8 @@ misplaced `-expect` cannot pass unread.
 
 The report goes to stdout and nothing else does. Progress lines (`[7/32] traversal: TRAV-000,
 …`), the `-v` request log, the `-aggressive` and `-fuzz` warnings and errors go to stderr;
-progress lines only when stderr is a terminal or with `-v`.
+progress lines only when stderr is a terminal or with `-v`. With `-insecure` over HTTPS, a
+warning there names what the scan sends to an address it has not verified.
 
 An unknown flag, category, finding ID, `-expect` key, `-format` or `-fail-on` value, a malformed
 `-H`, `-connect` or base path, `-connect` with `-unix`, `-username` without a password,
@@ -149,7 +150,8 @@ informational ones alone, got no answer: the traversal probes (`TRAV-000`–`TRA
 `HOST-001`, `FUZZ-SMUGGLE` and `TLS-007` are then an ERROR, not a pass.
 
 A FAIL or WARN carries a severity (`INFO` to `CRITICAL`), shown in brackets in the text report,
-and usually a `fix:` line. An ID that does not apply may be left out rather than skipped, for
+and usually a `fix:` line; an ERROR has one where something can be changed to get the probe
+through, such as the base path or a proxy's `Host` header. An ID that does not apply may be left out rather than skipped, for
 example: `HDR-000` and `TRAV-000` (the controls the other checks rely on) appear only when the
 control fails, `HDR-009` only when a `Server` header is sent, `HDR-004` only when the CSP carries
 a nonce, `CORS-002` only when CORS headers are sent, `PROM-002` only when `/metrics` asks for a
@@ -319,7 +321,9 @@ The checks that still run need neither the UI nor the API, nor the auth posture:
 ## Reports
 
 **text** (default) groups the findings by category in run order, with detail, `evidence:` and
-`fix:` lines, a summary line, and the IDs that gate the exit status. Anything quoted from the
+`fix:` lines, a summary line, and what gates the exit status: the IDs that fail at or above
+`-fail-on`, and each `-expect` key not met with the findings that contradict it. A scan made
+with `-insecure` over HTTPS says so under its heading. Anything quoted from the
 target (header values, status lines, certificate names) has its control characters, bidi
 controls and invalid UTF-8 shown as escapes (`\x1b`, `\u202e`), so a hostile target cannot
 rewrite earlier lines or set your clipboard.
@@ -331,8 +335,8 @@ rewrite earlier lines or set your clipboard.
 | `scanner` | `name`, `version` |
 | `target` | The URL scanned, with its base path |
 | `started`, `duration_ms` | UTC start (RFC 3339, whole seconds) and duration |
-| `options` | `aggressive`, `fuzz`, `seed` (with `-fuzz`), `only`, `skip`, `ignore`, `expect`, `fail_on`, and `connect`, `unix`, `headers` (names only) when given |
-| `target_info` | What discovery learnt: `https`, `auth_enabled` (`null` while the auth posture is unknown), `ollama`, `version` (when `/api/config` discloses it). Behind auth, `ollama` and `version` are what the run's session read of `/api/config`, and stay unset when the run opened no session |
+| `options` | `aggressive`, `fuzz`, `seed` and `fuzz_iter` (with `-fuzz`), `insecure`, `timeout` and, with `-aggressive`, `dos_wait` (as the flags take them: `"10s"`), `only`, `skip`, `ignore`, `expect`, `fail_on`, and `connect`, `unix`, `headers` (names only) when given |
+| `target_info` | What discovery learnt: `https`, `auth_enabled`, `ollama`, `version` (when `/api/config` discloses it). What the run did not learn is `null`, never `false`: `auth_enabled` while the auth posture is unknown, or when the target did not answer or is not Kula; `ollama` when `/api/config` was not read. Behind auth, `ollama` and `version` are what the run's session read of `/api/config`: a run that opened no session has `"ollama": null` and no `version` |
 | `findings[]` | `id`, `category`, `title`, `severity`, `status`, `detail`, `evidence`, `remediation`, `expectation` (the declared key it was judged against), `ignored` |
 | `summary` | Counts: `pass`, `fail`, `warn`, `skip`, `error`, `ignored` (an ignored finding counts only there) |
 | `interrupted`, `not_run`, `exit_code` | Whether a signal cut the run short, how many checks did not run, and the exit status |
@@ -378,8 +382,8 @@ Mode: **default** runs on every scan; **aggressive** needs `-aggressive`; **fuzz
 `GET /health` (`kula is healthy`), `/api/auth/status` (`auth_required`) and `/api/config`
 (`ollama_enabled`, `version`; open only with auth off). Behind auth, the run's session reads
 `/api/config` once instead, which tells the AI probes whether the assistant is on. A target that
-does not answer, or is not Kula, is a `DISC-001` ERROR and the scan stops (exit 2; the detail
-suggests the base path). An `/api/auth/status` that carries no `auth_required` and is not the
+does not answer, or is not Kula, is a `DISC-001` ERROR and the scan stops (exit 2; its `fix:`
+line suggests the base path). An `/api/auth/status` that carries no `auth_required` and is not the
 `Host` check's refusal leaves the auth posture unknown
 ([above](#when-kula-serves-no-ui-or-api-or-its-auth-posture-cannot-be-read)), and `DISC-001`'s
 detail says why. An `http://` URL of a port that speaks HTTPS, which redirects plain HTTP to
@@ -574,8 +578,8 @@ answer, or fewer than half the planned requests reaching the code, is a WARN.
 | `FUZZ-LIVENESS` | `GET /health` (up to 3 tries) after everything else, the lockout probes included; and once before the first fuzz probe, to know whether the target answered then. |
 
 Every probe draws from one seeded PRNG. The seed is in the `-fuzz` warning, the evidence of the
-randomized probes and the JSON `options.seed`; rerun with `-seed N` and the same `-fuzz-iter`
-and selection to send the same randomized inputs again:
+randomized probes and the JSON `options.seed`, beside `options.fuzz_iter`; rerun with `-seed N`
+and the same `-fuzz-iter` and selection to send the same randomized inputs again:
 
 ```bash
 kula-scan -fuzz -fuzz-iter 500 -username admin http://localhost:27960

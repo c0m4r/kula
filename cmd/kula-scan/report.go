@@ -42,7 +42,11 @@ type ScannerInfo struct {
 type ReportOptions struct {
 	Aggressive bool     `json:"aggressive"`
 	Fuzz       bool     `json:"fuzz"`
-	Seed       int64    `json:"seed,omitempty"` // the fuzz seed, when fuzzing
+	Seed       int64    `json:"seed,omitempty"`      // the fuzz seed, when fuzzing
+	FuzzIter   int      `json:"fuzz_iter,omitempty"` // -fuzz-iter, when fuzzing: with the seed, what repeats the run
+	Insecure   bool     `json:"insecure"`            // -insecure: no certificate was verified in the handshake
+	Timeout    string   `json:"timeout"`             // -timeout, as the flag takes it ("10s")
+	DoSWait    string   `json:"dos_wait,omitempty"`  // -dos-wait, with -aggressive
 	Only       []string `json:"only"`
 	Skip       []string `json:"skip"`
 	Ignore     []string `json:"ignore"`
@@ -54,15 +58,17 @@ type ReportOptions struct {
 }
 
 // TargetInfo is what discovery learnt about the target, and behind auth what
-// the run's session read of /api/config: Ollama and Version stay unset when
-// auth hid it and the run opened no session. AuthEnabled is nil, null in
-// JSON, when the auth posture is unknown: Kula serves no UI or API at the
-// address (web.ui: false), or /api/auth/status could not be read; AUTH-000
-// says which.
+// the run's session read of /api/config. What the run did not learn is nil,
+// null in JSON, never false. AuthEnabled is nil when the auth posture is
+// unknown: the target did not answer or is not Kula, Kula serves no UI or API
+// at the address (web.ui: false), or /api/auth/status could not be read;
+// DISC-001 and AUTH-000 say which. Ollama is nil, and Version unset, when
+// /api/config was not read: auth hid it and the run opened no session, or the
+// read failed.
 type TargetInfo struct {
 	HTTPS       bool   `json:"https"`
 	AuthEnabled *bool  `json:"auth_enabled"`
-	Ollama      bool   `json:"ollama"`
+	Ollama      *bool  `json:"ollama"`
 	Version     string `json:"version,omitempty"` // when /api/config discloses it
 }
 
@@ -151,6 +157,9 @@ func (r *Report) writeText(w io.Writer, noColor bool) {
 		name += " " + r.Scanner.Version
 	}
 	_, _ = fmt.Fprintf(w, "\n%s %s\n", color(cBold, name+" — target:"), printable(r.Target))
+	if r.Options.Insecure && r.TargetInfo.HTTPS {
+		_, _ = fmt.Fprintln(w, color(cYellow, insecureNote))
+	}
 
 	// The ID column is as wide as the longest ID, ten at least, so the
 	// titles line up.
@@ -183,7 +192,8 @@ func (r *Report) writeText(w io.Writer, noColor bool) {
 			if f.Evidence != "" {
 				_, _ = fmt.Fprintf(w, "        %s %s\n", color(cGray, "evidence:"), printable(f.Evidence))
 			}
-			if f.Remediation != "" && (f.Status == StatusFail || f.Status == StatusWarn) {
+			// An ERROR's remediation says how to get the probe through.
+			if f.Remediation != "" && (f.Status == StatusFail || f.Status == StatusWarn || f.Status == StatusError) {
 				_, _ = fmt.Fprintf(w, "        %s %s\n", color(cBlue, "fix:"), printable(f.Remediation))
 			}
 		}
@@ -206,6 +216,10 @@ func (r *Report) writeText(w io.Writer, noColor bool) {
 		_, _ = fmt.Fprintf(w, "%s %s\n", color(cYellow+cBold, "Interrupted:"), notRunText(r.NotRun))
 	}
 }
+
+// insecureNote is the line under the text report's heading for a scan made
+// with -insecure: every finding then judges whoever answered at the address.
+const insecureNote = "-insecure: the certificate was not verified in the handshake, so the scan did not know whom it spoke to (TLS-004 judges the chain)"
 
 // notRunText says how many checks an interrupted run did not run.
 func notRunText(n int) string {

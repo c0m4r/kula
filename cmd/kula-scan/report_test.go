@@ -107,6 +107,68 @@ func TestTextReportEscapesTargetBytes(t *testing.T) {
 	}
 }
 
+// TestTextReportShowsHowToGetAnErrorThrough: an ERROR's remediation is the
+// only hint of what to change so the probe can judge (DISC-001's base path,
+// AUTH-005's proxy headers), so the text report prints its fix: line as it
+// does a FAIL's and a WARN's. A PASS and a SKIP have none to print.
+func TestTextReportShowsHowToGetAnErrorThrough(t *testing.T) {
+	findings := []Finding{
+		finding("DISC-001", SevInfo, StatusError, "does not look like Kula").withRemediation("pass -base-path"),
+		finding("HDR-001", SevMedium, StatusFail, "missing").withRemediation("set nosniff"),
+		finding("HDR-008", SevLow, StatusWarn, "short").withRemediation("raise max-age"),
+		finding("HDR-005", SevLow, StatusPass, "fine").withRemediation("nothing to do"),
+		finding("TLS-001", SevInfo, StatusSkip, "plain HTTP").withRemediation("nothing to judge"),
+	}
+	var output bytes.Buffer
+	newReport("http://target.example", findings).writeText(&output, true)
+	text := output.String()
+	for _, want := range []string{"fix: pass -base-path", "fix: set nosniff", "fix: raise max-age"} {
+		if !strings.Contains(text, want) {
+			t.Errorf("the text report does not show %q:\n%s", want, text)
+		}
+	}
+	for _, not := range []string{"nothing to do", "nothing to judge"} {
+		if strings.Contains(text, not) {
+			t.Errorf("the text report shows the fix of a finding with nothing to fix, %q:\n%s", not, text)
+		}
+	}
+}
+
+// TestTextReportClosesWithEverythingThatGates: a FAIL against -expect sets
+// exit status 1 below -fail-on too, so the closing lines name it beside the
+// safeguards that fail at or above -fail-on.
+func TestTextReportClosesWithEverythingThatGates(t *testing.T) {
+	low := finding("HDR-008", SevLow, StatusFail, "no HSTS").expecting("hsts")
+	medium := finding("AUTH-000", SevMedium, StatusFail, "auth is off").expecting("auth")
+	high := finding("AUTH-001", SevHigh, StatusFail, "served without a session")
+	ignored := finding("TLS-005", SevLow, StatusFail, "speaks TLS 1.2").expecting("tls13")
+	ignored.Ignored = true
+
+	closing := func(failOn Severity, findings ...Finding) string {
+		var output bytes.Buffer
+		if err := newReport("http://target.example", findings).writeFormat(&output, formatText, failOn, true); err != nil {
+			t.Fatal(err)
+		}
+		_, after, _ := strings.Cut(output.String(), "Summary:")
+		_, after, _ = strings.Cut(after, "\n")
+		return after
+	}
+
+	if got, want := closing(SevHigh, low, medium, ignored), "\nEXPECTED posture not met: hsts (HDR-008), auth (AUTH-000)\n"; got != want {
+		t.Errorf("expectations alone close the report with %q, want %q", got, want)
+	}
+	want := "\nFAILING safeguards at/above HIGH: AUTH-001\nEXPECTED posture not met: hsts (HDR-008)\n"
+	if got := closing(SevHigh, low, high); got != want {
+		t.Errorf("a failing safeguard and an expectation close the report with %q, want %q", got, want)
+	}
+	if got, want := closing(SevHigh, high), "\nFAILING safeguards at/above HIGH: AUTH-001\n"; got != want {
+		t.Errorf("a failing safeguard closes the report with %q, want %q", got, want)
+	}
+	if got := closing(SevHigh, ignored, finding("HDR-001", SevMedium, StatusFail, "below -fail-on")); got != "" {
+		t.Errorf("a report nothing gates closes with %q", got)
+	}
+}
+
 // hostileTarget answers every request with an escape sequence in the status
 // line's reason phrase, which Go's client keeps, and C1 controls in a header
 // value, which it does not reject either.

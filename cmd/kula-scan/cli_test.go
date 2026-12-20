@@ -102,17 +102,20 @@ func TestJSONReportCarriesItsMetadata(t *testing.T) {
 	if report.Scanner != (ScannerInfo{Name: "kula-scan", Version: kula.Version}) {
 		t.Errorf("scanner = %+v", report.Scanner)
 	}
+	// The seed and -fuzz-iter repeat a fuzz run, so both are there.
 	want := ReportOptions{
-		Aggressive: false, Fuzz: true, Seed: 42,
+		Aggressive: false, Fuzz: true, Seed: 42, FuzzIter: 3, Timeout: "10s",
 		Only: []string{"headers", "AUTH-000", "FUZZ-LIVENESS"}, Skip: []string{"HDR-009", "HDR-008"},
 		Ignore: []string{"HDR-003"}, Expect: []string{"frame-protection", "auth"}, FailOn: "medium",
 	}
 	if !reflect.DeepEqual(report.Options, want) {
 		t.Errorf("options = %+v, want %+v", report.Options, want)
 	}
+	// Behind auth, without a session, the run did not learn whether the
+	// assistant is on: null, not false.
 	var info map[string]any
 	_ = json.Unmarshal(raw["target_info"], &info)
-	if !reflect.DeepEqual(info, map[string]any{"https": false, "auth_enabled": true, "ollama": false}) {
+	if !reflect.DeepEqual(info, map[string]any{"https": false, "auth_enabled": true, "ollama": nil}) {
 		t.Errorf("target_info = %s", raw["target_info"])
 	}
 	if report.ExitCode != code || report.Interrupted || report.DurationMS < 0 {
@@ -127,8 +130,19 @@ func TestJSONReportCarriesItsMetadata(t *testing.T) {
 	if string(options["skip"]) != "[]" || string(options["expect"]) != "[]" {
 		t.Errorf("unset lists encode as %s and %s, want []", options["skip"], options["expect"])
 	}
-	if _, ok := options["seed"]; ok {
-		t.Errorf("the seed is reported without -fuzz: %s", raw["options"])
+	for _, key := range []string{"seed", "fuzz_iter", "dos_wait"} {
+		if _, ok := options[key]; ok {
+			t.Errorf("%s is reported without the mode it belongs to: %s", key, raw["options"])
+		}
+	}
+	if string(options["insecure"]) != "false" || string(options["timeout"]) != `"10s"` {
+		t.Errorf("insecure and timeout encode as %s and %s, want false and \"10s\"", options["insecure"], options["timeout"])
+	}
+
+	// The waits a run was given are what repeats it.
+	_, stdout, _ = runCaptured(t, "-json", "-aggressive", "-only", "headers", "-timeout", "3s", "-dos-wait", "1m15s", ts.URL)
+	if got := decodeReport(t, stdout).Options; got.Timeout != "3s" || got.DoSWait != "1m15s" {
+		t.Errorf("options = %+v, want timeout 3s and dos_wait 1m15s", got)
 	}
 }
 

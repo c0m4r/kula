@@ -242,6 +242,9 @@ the root `kula` package, for its version).
   wrong in the rest, is an ERROR naming them (`unansweredDetail`, exit 3). It never FAILs a
   correct Kula: an operator's choice is a WARN tagged `expecting(key)`, which `-expect` gates,
   and that key's `expectKeys` entry lists the ID (`TestExpectKeysNameTheirFindings`).
+- `ReportOptions` and `TargetInfo` go into the JSON, JUnit and SARIF reports alike: an option
+  that shapes a run is recorded there, and what the run did not learn is `null`, never `false`
+  (`TestTargetInfoIsNullForWhatWasNotLearnt`). The text report prints a `fix:` for an ERROR too.
 - With the auth posture unknown (`web.ui: false`, an unreadable `/api/auth/status`) only the
   checks `runsWithoutAPI` names run, and under a refused `Host` name only those
   `runsUnderRefusedHost` names. A new check that still judges something there goes in the list,

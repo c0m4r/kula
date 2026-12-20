@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -177,5 +178,68 @@ func TestUnknownAuthPostureInEveryFormat(t *testing.T) {
 		if string(got) != want {
 			t.Errorf("%s: SARIF target_info.auth_enabled = %s, want %s", mode, got, want)
 		}
+	}
+}
+
+// TestTargetInfoIsNullForWhatWasNotLearnt: target_info says null, never
+// false, for what the run did not learn. A target that does not answer has no
+// known auth posture; behind auth, a run without a session did not read
+// whether the assistant is on, and one with a session did.
+func TestTargetInfoIsNullForWhatWasNotLearnt(t *testing.T) {
+	infoOf := func(stdout string) map[string]json.RawMessage {
+		t.Helper()
+		var report struct {
+			TargetInfo map[string]json.RawMessage `json:"target_info"`
+		}
+		if err := json.Unmarshal([]byte(stdout), &report); err != nil {
+			t.Fatalf("not a JSON report (%v):\n%s", err, stdout)
+		}
+		return report.TargetInfo
+	}
+	wantInfo := func(name, stdout, auth, ollama string) {
+		t.Helper()
+		info := infoOf(stdout)
+		if string(info["auth_enabled"]) != auth || string(info["ollama"]) != ollama {
+			t.Errorf("%s: target_info auth_enabled %s, ollama %s; want %s and %s", name, info["auth_enabled"], info["ollama"], auth, ollama)
+		}
+	}
+
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	unreachable := "http://" + ln.Addr().String()
+	_ = ln.Close()
+	code, stdout, _ := runCaptured(t, "-json", "-timeout", "2s", unreachable)
+	if code != exitUsage {
+		t.Errorf("an unreachable target: exit %d, want %d", code, exitUsage)
+	}
+	wantInfo("an unreachable target", stdout, "null", "null")
+
+	// Something that answers HTTP and is not Kula.
+	_, stdout, _ = runCaptured(t, "-json", newServer(t, http.NotFoundHandler()))
+	wantInfo("a target that is not Kula", stdout, "null", "null")
+
+	// Auth off: discovery reads /api/config.
+	_, stdout, _ = runCaptured(t, "-json", "-only", "headers", newServer(t, newKulaMock(false, false)))
+	wantInfo("auth off", stdout, "false", "false")
+	_, stdout, _ = runCaptured(t, "-json", "-only", "headers", newServer(t, newKulaMock(false, true)))
+	wantInfo("auth off, the assistant on", stdout, "false", "true")
+
+	// Auth on: only a session reads it.
+	_, stdout, _ = runCaptured(t, "-json", "-only", "headers", newServer(t, newKulaMock(true, false)))
+	wantInfo("auth on, no session", stdout, "true", "null")
+	t.Setenv(passwordEnv, kmPass)
+	_, stdout, _ = runCaptured(t, "-json", "-only", "auth", "-username", kmUser, newServer(t, newKulaMock(true, false)))
+	wantInfo("auth on, a session", stdout, "true", "false")
+
+	// JUnit and SARIF carry the same null.
+	_, stdout, _ = runCaptured(t, "-format", "junit", "-only", "headers", newServer(t, newKulaMock(true, false)))
+	if got := parseJUnit(t, stdout).properties()["target_info.ollama"]; got != "null" {
+		t.Errorf("JUnit property target_info.ollama = %q, want null", got)
+	}
+	_, stdout, _ = runCaptured(t, "-format", "sarif", "-only", "headers", newServer(t, newKulaMock(true, false)))
+	if got := sarifPath(parseSARIF(t, stdout), "runs", 0, "invocations", 0, "properties", "target_info", "ollama"); got != nil {
+		t.Errorf("SARIF target_info.ollama = %v, want null", got)
 	}
 }

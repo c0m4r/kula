@@ -22,7 +22,7 @@ that is unreachable or not Kula, 3 inconclusive (an ERROR), 130 interrupted.
 
 | File | Holds |
 |------|-------|
-| `main.go` | Flags, `printUsage`, `credentialsError`, the `-aggressive` and `-fuzz` banners, `runCLI` (stdout gets the report and nothing else) |
+| `main.go` | Flags, `printUsage`, `credentialsError`, the `-insecure`, `-aggressive` and `-fuzz` banners, `runCLI` (stdout gets the report and nothing else) |
 | `catalog.go` | `catalog`: every finding ID with its category, mode, title and description; `-list` |
 | `expect.go` | `expectKeys` (each key with the findings that judge it), `unjudgedExpectations` and `applyExpectations` (`-expect`) |
 | `selection.go` | `-only`, `-skip`, `-ignore` |

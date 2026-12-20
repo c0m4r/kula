@@ -67,7 +67,7 @@ func TestAssistantReadOnceWithTheSession(t *testing.T) {
 	if _, withSession := configReads(m); withSession != 1 {
 		t.Errorf("read /api/config with the session %d times, want once", withSession)
 	}
-	if info := s.targetInfo(); !info.Ollama || info.Version != "9.8.7" {
+	if info := s.targetInfo(); info.Ollama == nil || !*info.Ollama || info.Version != "9.8.7" {
 		t.Errorf("target_info = %+v, want ollama and the version the session read", info)
 	}
 }
@@ -122,10 +122,14 @@ func TestAssistantNotReadWithoutASession(t *testing.T) {
 	if _, withSession := configReads(m); withSession != 0 || m.logins() != 0 {
 		t.Errorf("a run without credentials read /api/config with a session %d times, logged in %d times", withSession, m.logins())
 	}
-	if report.TargetInfo.Ollama {
-		t.Errorf("target_info says ollama with nothing read: exit %d, %+v\n%s", code, report.TargetInfo, stderr)
+	// Not read is unknown, null in the report, and never "off".
+	if report.TargetInfo.Ollama != nil {
+		t.Errorf("target_info.ollama = %v with nothing read, want null: exit %d\n%s", *report.TargetInfo.Ollama, code, stderr)
 	}
 }
+
+// isTrue reports whether b, a field of target_info, is known and true.
+func isTrue(b *bool) bool { return b != nil && *b }
 
 // logins returns how many login attempts reached m.
 func (m *kulaMock) logins() int {
@@ -153,7 +157,7 @@ func TestRateOllamaRunsBehindAuth(t *testing.T) {
 		t.Errorf("exit %d; stderr:\n%s", code, stderr)
 	}
 	wantStatus(t, report.Findings, "RATE-OLLAMA", StatusPass)
-	if !report.TargetInfo.Ollama || report.TargetInfo.AuthEnabled == nil || !*report.TargetInfo.AuthEnabled {
+	if !isTrue(report.TargetInfo.Ollama) || !isTrue(report.TargetInfo.AuthEnabled) {
 		t.Errorf("target_info = %+v, want auth and ollama", report.TargetInfo)
 	}
 	if n := m.logins(); n != 1 {
@@ -171,7 +175,7 @@ func TestDefaultRunLearnsTheAssistantForTheReport(t *testing.T) {
 	m := newKulaMock(true, true)
 	t.Setenv(passwordEnv, kmPass)
 	_, report, _ := scanJSON(t, m, "-only", "auth", "-username", kmUser)
-	if n := m.logins(); !report.TargetInfo.Ollama || n != 1 {
+	if n := m.logins(); !isTrue(report.TargetInfo.Ollama) || n != 1 {
 		t.Errorf("target_info = %+v after %d logins, want ollama after one", report.TargetInfo, n)
 	}
 }

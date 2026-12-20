@@ -1085,12 +1085,19 @@ func (s *Scanner) httpsPortFinding(results ...httpResult) (Finding, bool) {
 }
 
 // targetInfo returns what discovery learnt, and behind auth what the run's
-// session read of /api/config (assistantEnabled), for the report. Its
-// AuthEnabled is nil while the auth posture is unknown (s.api).
+// session read of /api/config (assistantEnabled), for the report. What the
+// run did not learn stays nil: AuthEnabled while the auth posture is unknown
+// (s.api, which says nothing before discovery found Kula), Ollama while
+// /api/config was not read.
 func (s *Scanner) targetInfo() TargetInfo {
-	info := TargetInfo{HTTPS: s.https, Ollama: s.ollama, Version: s.version}
-	if s.api == apiServed {
-		info.AuthEnabled = &s.authEnabled
+	info := TargetInfo{HTTPS: s.https, Version: s.version}
+	if s.kula && s.api == apiServed {
+		enabled := s.authEnabled
+		info.AuthEnabled = &enabled
+	}
+	if s.ollamaKnown {
+		enabled := s.ollama
+		info.Ollama = &enabled
 	}
 	return info
 }

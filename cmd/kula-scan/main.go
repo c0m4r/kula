@@ -253,6 +253,9 @@ func runCLI(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	useColor := !f.noColor && textOut && colorEnabled(stdout)
 	bannerColor := !f.noColor && colorEnabled(stderr)
 
+	if f.insecure && scanner.https && textOut {
+		_, _ = fmt.Fprintln(stderr, banner(bannerColor, insecureBanner(f.username != "", scanner.metricsToken != "", len(f.headers) > 0)))
+	}
 	if f.aggressive && textOut {
 		_, _ = fmt.Fprintln(stderr, banner(bannerColor,
 			"AGGRESSIVE MODE: locks out login from your IP for ~5 min, floods connections, history and AI chat requests, and holds slow requests open "+
@@ -277,12 +280,17 @@ func runCLI(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		Ignore:     nonNil(ignoredIDs),
 		Expect:     nonNil(expected),
 		FailOn:     strings.ToLower(failSev.String()),
+		Insecure:   f.insecure,
+		Timeout:    f.timeout.String(),
 		Connect:    f.connect,
 		Unix:       f.unix,
 		Headers:    scanner.extraHeaderNames(),
 	}
+	if f.aggressive {
+		report.Options.DoSWait = f.dosWait.String()
+	}
 	if f.fuzz {
-		report.Options.Seed = scanner.seed
+		report.Options.Seed, report.Options.FuzzIter = scanner.seed, f.fuzzIter
 	}
 	report.TargetInfo = scanner.targetInfo()
 	report.Interrupted, report.NotRun = scanner.interrupted, scanner.notRun
@@ -401,6 +409,34 @@ func fuzzBanner(seed int64) string {
 		"With auth on it spends up to %d of this address's %d login attempts in five minutes (%d with origin validation off), "+
 		"and leaves the refused requests in the target's log; reproduce findings with -seed.",
 		seed, fuzzLoginBodies, kulaLoginAddressLimit, fuzzLoginBodies+1)
+}
+
+// insecureBanner is the -insecure warning: what the scan sends to an address
+// it has not verified, of the password, the metrics token and the -H headers.
+func insecureBanner(password, metricsToken, headers bool) string {
+	var sent []string
+	if password {
+		sent = append(sent, "the password")
+	}
+	if metricsToken {
+		sent = append(sent, "the metrics token")
+	}
+	if headers {
+		sent = append(sent, "the -H header values")
+	}
+	msg := "INSECURE MODE: the certificate is not verified in the handshake, so the scan does not know whom it speaks to, and judges whoever answers at the address"
+	if len(sent) > 0 {
+		msg += ", who is sent " + joinAnd(sent)
+	}
+	return msg + ". TLS-004 still judges the certificate."
+}
+
+// joinAnd joins items as prose: "a", "a and b", "a, b and c".
+func joinAnd(items []string) string {
+	if len(items) < 2 {
+		return strings.Join(items, "")
+	}
+	return strings.Join(items[:len(items)-1], ", ") + " and " + items[len(items)-1]
 }
 
 func banner(color bool, msg string) string {
