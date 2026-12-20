@@ -9,7 +9,8 @@
 // The answer is untrusted: it can echo hostnames and process names from the
 // metrics. Every character of it reaches the output escaped; the only
 // attributes built from it are a fenced block's language, when it is a plain
-// word, and an ordered list's start number. Nothing is clickable.
+// word, and an ordered list's start number. Nothing is clickable. A character
+// reference (&lt;, &#8594;) is shown as its character, escaped like any other.
 //
 // The panel repaints the whole answer (up to 32 KiB) on animation frames
 // while it streams, so every pass is linear: blocks are parsed line by line,
@@ -41,11 +42,23 @@ const THINK = /^[ \t]*<think>/;
 const BLOCK_START = /^[ \t]*[`~*_#|>+\d-]/;
 
 /** Text holding none of these is escaped, and that is all. */
-const INLINE_SYNTAX = /[`\\[*_<\uE000\uE001]|:\/\//;
+const INLINE_SYNTAX = /[`\\[*_<&\uE000\uE001]|:\/\//;
 const BACKSLASH = /\\([!-/:-@[-`{-~])/g;
 const LINK = /!?\[([^[\]]+)\]\([ \t]*([^\s()]+)[ \t]*\)/g;
 const BARE_URL = /\bhttps?:\/\/[^\s<>\uE000\uE001]*[^\s<>\uE000\uE001?!.,:;*_~'"()[\]{}]/gi;
 const BREAK_TAG = /<br[ \t]*\/?>/gi;
+
+// Character references: the named ones models write, and numeric ones.
+const ENTITY = /&(#[0-9]{1,7}|#[xX][0-9A-Fa-f]{1,6}|[A-Za-z][A-Za-z0-9]{1,7});/g;
+const ENTITIES = new Map(Object.entries({
+    amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: '\u00A0',
+    ndash: '\u2013', mdash: '\u2014', hellip: '\u2026', middot: '\u00B7', bull: '\u2022',
+    lsquo: '\u2018', rsquo: '\u2019', ldquo: '\u201C', rdquo: '\u201D',
+    deg: '\u00B0', micro: '\u00B5', times: '\u00D7', divide: '\u00F7', plusmn: '\u00B1',
+    le: '\u2264', ge: '\u2265', ne: '\u2260', asymp: '\u2248',
+    larr: '\u2190', uarr: '\u2191', rarr: '\u2192', darr: '\u2193',
+    copy: '\u00A9', reg: '\u00AE', trade: '\u2122',
+}));
 
 // Emphasis, strongest first; each match's text is formatted by the passes
 // after it. The content of a run never holds its own delimiter pair, so a
@@ -125,7 +138,7 @@ function reasoningBlock(text, open, labels) {
     const body = text.trim();
     if (!body) return ''; // a model told not to reason sends an empty pair
     return `<details class="ai-think"${open ? ' open' : ''}><summary>${labels.reasoning}</summary>`
-        + `<div class="ai-think-body">${escapeHTML(body).replace(/\n/g, '<br>')}</div></details>`;
+        + `<div class="ai-think-body" dir="auto">${escapeHTML(body).replace(/\n/g, '<br>')}</div></details>`;
 }
 
 // ---- Blocks ----
@@ -399,8 +412,8 @@ function renderList(lines, start, depth, labels) {
 
 /**
  * renderInline renders one line of text: code spans first, verbatim, then
- * backslash escapes, links, bare URLs and <br> tags, each held in a
- * placeholder while the escaped rest gets its emphasis.
+ * backslash escapes, links, bare URLs, <br> tags and character references,
+ * each held in a placeholder while the escaped rest gets its emphasis.
  */
 function renderInline(line) {
     if (!INLINE_SYNTAX.test(line)) return escapeHTML(line);
@@ -418,8 +431,27 @@ function renderInline(line) {
 }
 
 function formatText(s, hold, resolve) {
-    const held = s.replace(BARE_URL, (url) => hold(escapeHTML(url))).replace(BREAK_TAG, () => hold('<br>'));
+    const held = s.replace(BARE_URL, (url) => hold(escapeHTML(url))).replace(BREAK_TAG, () => hold('<br>'))
+        .replace(ENTITY, (reference, name) => {
+            const character = entityCharacter(name);
+            return character === null ? reference : hold(escapeHTML(character));
+        });
     return emphasize(escapeHTML(held), 0, hold, resolve);
+}
+
+/**
+ * entityCharacter returns the character a reference names, or null for one
+ * that stays as typed: a name that is not in ENTITIES, a control character,
+ * a surrogate, a private-use character (the placeholders are two) or a
+ * number past Unicode. The character is held, so it is never read as syntax:
+ * &#42;x&#42; is not emphasis and &lt;br&gt; no line break.
+ */
+function entityCharacter(name) {
+    if (name[0] !== '#') return ENTITIES.get(name) ?? null;
+    const hex = name[1] === 'x' || name[1] === 'X';
+    const code = parseInt(name.slice(hex ? 2 : 1), hex ? 16 : 10);
+    if (code < 0x20 || (code >= 0x7F && code <= 0x9F) || (code >= 0xD800 && code <= 0xF8FF) || code > 0x10FFFF) return null;
+    return String.fromCodePoint(code);
 }
 
 function emphasize(s, from, hold, resolve) {

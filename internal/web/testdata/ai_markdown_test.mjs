@@ -31,7 +31,7 @@ const CLASSES = new Set([
 ]);
 const ATTRIBUTES = {
     class: (v) => v !== undefined && v.split(' ').every((c) => CLASSES.has(c) || /^language-[A-Za-z0-9_+-]{1,32}$/.test(c)),
-    dir: (v) => v === 'ltr',
+    dir: (v) => v === 'ltr' || v === 'auto',
     role: (v) => v === 'heading',
     'aria-level': (v) => /^[3-6]$/.test(v),
     start: (v) => /^\d{1,9}$/.test(v),
@@ -337,19 +337,19 @@ check('links are shown as text and their URL, never as links', (render) => {
 check('<think> reasoning is a disclosure, open until it closes (L6)', (render) => {
     assert.equal(
         render('<think>\nThe user asks about **load**.\nCheck CPU.\n</think>\n\n**Answer**'),
-        '<details class="ai-think"><summary>Reasoning</summary><div class="ai-think-body">The user asks about **load**.<br>Check CPU.</div></details><p><strong>Answer</strong></p>',
+        '<details class="ai-think"><summary>Reasoning</summary><div class="ai-think-body" dir="auto">The user asks about **load**.<br>Check CPU.</div></details><p><strong>Answer</strong></p>',
     );
     assert.equal(
         render('<think>\nstill thinking, `code` and <b>'),
-        '<details class="ai-think" open><summary>Reasoning</summary><div class="ai-think-body">still thinking, `code` and &lt;b&gt;</div></details>',
+        '<details class="ai-think" open><summary>Reasoning</summary><div class="ai-think-body" dir="auto">still thinking, `code` and &lt;b&gt;</div></details>',
     );
-    assert.equal(render('<think>a</think>b'), '<details class="ai-think"><summary>Reasoning</summary><div class="ai-think-body">a</div></details><p>b</p>');
+    assert.equal(render('<think>a</think>b'), '<details class="ai-think"><summary>Reasoning</summary><div class="ai-think-body" dir="auto">a</div></details><p>b</p>');
     assert.match(render('<think>x</think>', { reasoningLabel: 'Raisonnement <i>' }), /<summary>Raisonnement &lt;i&gt;<\/summary>/);
     // An empty pair (a model told not to reason) and a tag not yet followed by text show nothing.
     assert.equal(render('<think>\n\n</think>\n\nHello'), '<p>Hello</p>');
     assert.equal(render('<think>'), '');
     // A fence inside reasoning is reasoning text; an answer's code shows the tag as code.
-    assert.equal(render('<think>\n```\nx\n</think>\ny'), '<details class="ai-think"><summary>Reasoning</summary><div class="ai-think-body">```<br>x</div></details><p>y</p>');
+    assert.equal(render('<think>\n```\nx\n</think>\ny'), '<details class="ai-think"><summary>Reasoning</summary><div class="ai-think-body" dir="auto">```<br>x</div></details><p>y</p>');
     assert.deepEqual(codeBlocks(render('```html\n<think>\n```')), [{ language: 'html', text: '<think>' }]);
     // Only a tag starting a line opens reasoning.
     assert.equal(render('Models write `<think>` first.'), '<p>Models write <code dir="ltr">&lt;think&gt;</code> first.</p>');
@@ -384,12 +384,38 @@ check('HTML in the answer is escaped wherever it appears', (render) => {
             const html = render(text);
             assert.doesNotMatch(html, /<(?:script|img|svg|style|a|!--)[\s>/]|\son\w+\s*=\s*"/i, text);
         }
-        // The payload is shown as written.
-        assert.ok(textOf(render(payload)).includes(payload), payload);
+        // The payload is shown as written, its character references as
+        // their characters.
+        const shown = payload.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&#x3C;/g, '<').replace(/&#x3E;/g, '>').replace(/&amp;/g, '&');
+        assert.ok(textOf(render(payload)).includes(shown), payload);
         // A code block holds the payload exactly, ready to copy.
         assert.deepEqual(codeBlocks(render(fenced('html', payload))), [{ language: 'html', text: payload }]);
     }
     assert.equal(render('a & b < c > d " e \' f'), '<p>a &amp; b &lt; c &gt; d &quot; e &#39; f</p>');
+});
+
+check('character references are shown as their characters, never read as syntax', (render) => {
+    assert.equal(render('a &lt;b&gt; &amp; c'), '<p>a &lt;b&gt; &amp; c</p>');
+    assert.equal(textOf(render('5 &gt; 3 &amp;&amp; 2 &lt; 4, 20&nbsp;&deg;C, a &rarr; b, &#8804; &#x2264; &#X2264;')),
+        '5 > 3 && 2 < 4, 20\u00A0°C, a → b, ≤ ≤ ≤');
+    // The character is text: no element, emphasis, line break, code span or table cell comes of it.
+    assert.equal(render('&lt;script&gt;alert(1)&lt;/script&gt;'), '<p>&lt;script&gt;alert(1)&lt;/script&gt;</p>');
+    assert.equal(render('&#42;&#42;not bold&#42;&#42; &#95;nor this&#95; &#96;x&#96;'), '<p>**not bold** _nor this_ `x`</p>');
+    assert.equal(render('a&lt;br&gt;b'), '<p>a&lt;br&gt;b</p>');
+    assert.equal(render('| a&#124;b |\n|---|\n| c |'), '<table class="ai-table"><thead><tr><th>a|b</th></tr></thead><tbody><tr><td>c</td></tr></tbody></table>');
+    assert.equal(render('**a &amp; b** and # &lt;h&gt;'), '<p><strong>a &amp; b</strong> and # &lt;h&gt;</p>');
+    assert.equal(render('# x &amp; y'), '<div class="ai-h ai-h1" role="heading" aria-level="3">x &amp; y</div>');
+    // A reference written to be read stays as typed: escaped, in code, or twice encoded.
+    assert.equal(textOf(render('write \\&lt; or `&lt;` or &amp;lt;')), 'write &lt; or &lt; or &lt;');
+    assert.deepEqual(codeBlocks(render(fenced('html', '&lt;p&gt; &amp;'))), [{ language: 'html', text: '&lt;p&gt; &amp;' }]);
+    assert.equal(textOf(render('<think>&lt;b&gt;</think>x')), 'Reasoning&lt;b&gt;x');
+    // What names no character, or one that is not text, stays as typed.
+    for (const typed of ['&nosuch;', '&valueOf;', '&toString;', '&hasOwn;', '&amp', '& lt;', '&;', '&#;', '&#x;', '&#0;', '&#27;',
+        '&#x1b;', '&#127;', '&#x9F;', '&#xD800;', '&#xDFFF;', '&#xE000;', '&#57345;', '&#xF8FF;', '&#x110000;', '&#9999999;', '&#99999999;']) {
+        assert.equal(textOf(render(`a ${typed} b`)), `a ${typed} b`, typed);
+    }
+    // The placeholders cannot be written this way either.
+    assert.equal(textOf(render('`c` &#xE000;0&#xE001; &#57344;0&#57345;')), 'c &#xE000;0&#xE001; &#57344;0&#57345;');
 });
 
 check('a fence language is a plain word or nothing', (render) => {

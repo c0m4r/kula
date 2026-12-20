@@ -4501,17 +4501,20 @@ html.tv-mode.tv-idle * {
     unicode-bidi: isolate;
 }
 
+/* The copy button has a row of its own above the code: laid over the code,
+   it covered the end of a long first line. */
 .ai-code {
-    position: relative;
+    display: flex;
+    flex-direction: column;
     margin: 0.4em 0;
+    background: var(--ai-code-bg);
+    border: 1px solid color-mix(in srgb, var(--ai-accent) 15%, transparent);
+    border-radius: var(--radius-sm);
 }
 
 .ai-msg-body pre {
     font-family: var(--font-mono);
-    background: var(--ai-code-bg);
-    border: 1px solid color-mix(in srgb, var(--ai-accent) 15%, transparent);
-    border-radius: var(--radius-sm);
-    padding: 0.6em 0.75em;
+    padding: 0.3em 0.75em 0.6em;
     margin: 0;
     font-size: 0.8em;
     overflow-x: auto;
@@ -4528,9 +4531,8 @@ html.tv-mode.tv-idle * {
 }
 
 .ai-code-copy {
-    position: absolute;
-    top: 0.3em;
-    right: 0.3em;
+    align-self: flex-end;
+    margin: 0.3em 0.3em 0;
     font: inherit;
     font-size: 0.68rem;
     color: var(--text-secondary);
@@ -4749,7 +4751,7 @@ html.tv-mode.tv-idle * {
     justify-content: space-between;
     gap: 0.5rem;
     padding: 0 0.75rem 0.45rem;
-    padding-inline-end: 1.5rem; /* clear of the resize grip */
+    padding-right: 1.5rem; /* clear of the resize grip, at the right in either direction */
     font-size: 0.68rem;
     color: var(--text-muted);
     flex-shrink: 0;
@@ -4816,7 +4818,7 @@ html.tv-mode.tv-idle * {
     }
 
     .ai-input-footer {
-        padding-inline-end: 0.75rem;
+        padding-right: 0.75rem;
         padding-bottom: max(0.45rem, env(safe-area-inset-bottom));
     }
 }

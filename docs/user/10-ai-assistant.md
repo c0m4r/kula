@@ -69,8 +69,8 @@ When enabled, a 🤖 button appears in the dashboard header.
 - **Draggable & resizable panel** — drag by the header, resize from the bottom-right grip; the
   position and size are remembered. On a phone the panel is a bottom sheet instead.
 - **Streaming responses** with markdown rendering (code blocks are shown exactly as written,
-  with a **Copy** button; links are shown as text, not made clickable); the model is told which
-  markdown the panel renders. **Copy** under an answer copies its text. The panel shows up to 32,768 characters of an answer; a longer one is cut there with
+  with a **Copy** button; links are shown as text, not made clickable; a character reference
+  such as `&lt;` is shown as its character); the model is told which markdown the panel renders. **Copy** under an answer copies its text. The panel shows up to 32,768 characters of an answer; a longer one is cut there with
   a notice, and its stream is stopped.
 - **Keyboard** — Enter sends, Shift+Enter starts a new line, and an Enter that ends an input
   method's composition does not send. Escape closes the panel while focus is in it, and focus

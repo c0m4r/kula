@@ -384,6 +384,7 @@ function buildMessage(msg, sess) {
         const summary = document.createElement('summary');
         const thinkBody = document.createElement('div');
         thinkBody.className = 'ai-think-body';
+        thinkBody.dir = 'auto';
         think.append(summary, thinkBody);
         // Clicking the summary is the user's choice; repaints then leave it.
         summary.addEventListener('click', () => { msg.thinkOpen = !think.open; });
