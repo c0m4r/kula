@@ -233,7 +233,7 @@ Go-native fuzz targets (each with a committed seed corpus that also runs under p
 | Package | Target |
 |---------|--------|
 | `config` | `FuzzNormalizeBasePath`, `FuzzValidateOllamaURL`, `FuzzParseSize` |
-| `web` | `FuzzValidateOrigin`, `FuzzGetClientIP`, `FuzzMinifyJS`, `FuzzMinifyCSS` |
+| `web` | `FuzzValidateOrigin`, `FuzzGetClientIP`, `FuzzRedirectToHTTPS`, `FuzzMinifyJS`, `FuzzMinifyCSS` |
 | `collector` | `FuzzParseNginxStatus`, `FuzzParseApache2Status`, `FuzzParseUintBytes`, `FuzzCustomMessage`, `FuzzCollectProcessesStat` |
 | `storage` | `FuzzDecodeSample`, `FuzzReadRecord`, `FuzzExtractTimestamp`, `FuzzEncodeDecodeRoundTrip`, `FuzzSeekSidecar`, `FuzzOpenTier` |
 | `cmd/kula-scan` | `FuzzReadRawResponse`, `FuzzScanPageTags` (what the scanner reads from a target, which may be hostile) |
