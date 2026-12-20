@@ -108,7 +108,10 @@ upgrade they run `systemctl daemon-reload` and, when systemd runs the host
 (`/run/systemd/system` exists), `systemctl try-restart kula.service`: a running Kula restarts on
 the new binary and unit, a stopped one stays stopped, and whether it is enabled stays the
 administrator's choice. A failed restart prints a hint naming `journalctl -u kula` and does not
-fail the upgrade. Removal stops and disables the service. The AUR `kula.install` only reloads
+fail the upgrade. Removal stops and disables the service. No script deletes
+`/etc/kula/config.yaml`, what Kula wrote in `/var/lib/kula`, or the `kula` user and group, and
+the `.deb` has no `postrm`, so a purge leaves them too
+([Uninstalling](../user/02-installation.md#uninstalling)). The AUR `kula.install` only reloads
 systemd, on install and upgrade alike, and leaves starting and restarting Kula to the
 administrator.
 
@@ -219,13 +222,23 @@ pass `./addons/check.sh` there.
 
 ## Release checklist
 
-1. Update [`CHANGELOG.md`](../../CHANGELOG.md).
-2. Bump [`VERSION`](../../VERSION).
+1. Update [`CHANGELOG.md`](../../CHANGELOG.md), and give its `## [x.y.z] - Unreleased` heading
+   the release date: `release.sh` ships the file in the tarballs, `.deb` and `.rpm`.
+2. Bump [`VERSION`](../../VERSION), the version [`docs/README.md`](../README.md) says the
+   docs describe ("documents the codebase at version …"), and the month in the first line of
+   [`addons/man/kula.1`](../../addons/man/kula.1).
 3. `./addons/check.sh` — all green.
 4. `./addons/release.sh` — build all artifacts + checksums.
 5. Build/push the Docker image and any distro packages needed.
 6. Publish the GitHub release with `dist/` artifacts and `CHECKSUMS.sha256.txt`.
-7. If the installer changed, it is a new `install_vN.sh` (see
+7. `./addons/build_aur.sh`, with the remote source (`2`): it downloads the source archive of
+   the published release, so it runs only now. Upload `dist/kula-<ver>-aur.tar.gz` to the
+   release, and replace the release's `CHECKSUMS.sha256.txt` with the one it updated.
+8. In [`README.md`](../../README.md), move the tarball, `.deb` and `.rpm` download URLs and
+   their sha256 checksums to the new version, taking the checksums from the release's
+   `CHECKSUMS.sha256.txt`. The checksums exist only once the release is built, so this
+   follows it.
+9. If the installer changed, it is a new `install_vN.sh` (see
    [Install scripts](#install-scripts)); check that every pinned URL and checksum names it, and
    that the earlier installers still hash to what they were published with.
 

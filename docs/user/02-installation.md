@@ -200,6 +200,11 @@ Connecting `kula:docker` hands that root daemon the Docker socket, which control
 [Application Monitoring](08-application-monitoring.md#containers-docker--podman)). The `.deb`,
 `.rpm` and AUR packages run Kula as the unprivileged `kula` user.
 
+The snap keeps its history in `/var/snap/kula/common/data`. For
+[HTTPS](17-https.md#snap), the confined daemon cannot read `/etc/kula/tls`: keep a certificate
+and key of your own in `/var/snap/kula/common/tls`. The self-signed certificate needs no path;
+Kula keeps it in `/var/snap/kula/common/data/tls`.
+
 ---
 
 ## Build from source
@@ -231,5 +236,30 @@ content and restore those modes. The snap keeps its config at
 By default Kula stores its tier files under `/var/lib/kula`. If it can't write there
 (insufficient permissions), it falls back to `~/.kula`. You can override the location with
 `storage.directory` in `config.yaml` or the `KULA_DIRECTORY` environment variable.
+
+## Uninstalling
+
+```bash
+sudo apt remove kula    # .deb
+sudo dnf remove kula    # .rpm
+sudo pacman -R kula     # AUR
+```
+
+Removing the package stops and disables the service and deletes the package's own files. It
+leaves `/etc/kula/config.yaml`, with the password hash and tokens, the `kula` user and group,
+and `/var/lib/kula` with everything Kula wrote there: the history, the sessions, the backups
+and, with `web.tls` and no certificate of your own, the self-signed certificate and its private
+key in `tls/`. The packages have no purge step of their own: `apt purge kula` leaves the same.
+To delete them too:
+
+```bash
+sudo rm -rf /var/lib/kula
+sudo rm -rf /etc/kula    # the config, and a certificate kept in /etc/kula/tls
+sudo userdel kula        # then sudo groupdel kula, if the group remains
+```
+
+`sudo snap remove kula` deletes `/var/snap/kula`, but first saves a snapshot of it, private key
+included: `sudo snap saved` lists it and `sudo snap forget <id>` deletes it.
+`sudo snap remove --purge kula` saves none.
 
 Next: [Quick Start](03-quick-start.md).

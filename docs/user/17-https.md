@@ -278,7 +278,7 @@ as `cert` and `key`, and Kula presents it instead, leaving the files in `tls/` a
 Keep the two files in a directory of their own that Kula's user can read: for the packaged
 service, `/etc/kula/tls`, owned by root with group `kula`, the directory `0750` and the files
 `0640`. A directory of their own is what lets Kula read a renewed file under its sandbox
-([below](#renewal-without-a-restart)).
+([below](#renewal-without-a-restart)). The snap cannot read `/etc/kula/tls`: see [Snap](#snap).
 
 ## Key types
 
@@ -774,6 +774,34 @@ For the [self-signed certificate](#self-signed-certificate) instead, mount nothi
 `cert` and `key`: Kula keeps it in the data volume, under `/app/data/tls`, and it lasts as long
 as the volume does. A container without a volume makes a new one, with a new fingerprint, at
 every start.
+
+## Snap
+
+The snap's daemon runs confined: it reads only what snapd allows it, which is neither
+`/etc/kula/tls` nor `/etc/letsencrypt`. Keep the certificate and key in
+`/var/snap/kula/common/tls`, which it can read and which a refresh of the snap leaves in place:
+
+```bash
+sudo install -d -m 0700 /var/snap/kula/common/tls
+sudo install -m 0600 fullchain.pem privkey.pem /var/snap/kula/common/tls/
+```
+
+with, in `/var/snap/kula/current/config.yaml`:
+
+```yaml
+web:
+  tls:
+    enabled: true
+    cert: /var/snap/kula/common/tls/fullchain.pem
+    key: /var/snap/kula/common/tls/privkey.pem
+```
+
+and run `sudo snap restart kula.daemon`. The daemon runs as root, so the files need no group:
+with the [certbot hook](#lets-encrypt-with-certbot), set `dir=/var/snap/kula/common/tls` and
+`group=root`. A renewed pair is presented [without a restart](#renewal-without-a-restart).
+
+The [self-signed certificate](#self-signed-certificate) needs no path: leave out `cert` and
+`key`, and Kula keeps it in its storage directory, `/var/snap/kula/common/data/tls`.
 
 ## Checking it
 
