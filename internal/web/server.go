@@ -549,7 +549,7 @@ func noStore(next http.Handler) http.Handler {
 // buildHandler assembles the complete HTTP handler chain: the route mux, the
 // optional base-path mount, the security-header middleware, and optional gzip.
 // It performs no I/O and starts no goroutines, so tests can drive the exact
-// production middleware stack (CORS → auth → CSRF → logging → handlers, wrapped
+// production middleware stack (logging → CORS → auth → CSRF → handlers, wrapped
 // by security headers and gzip) through httptest without binding a socket.
 // Start composes the same chain by calling this after wiring up its goroutines.
 func (s *Server) buildHandler() http.Handler {
@@ -575,27 +575,25 @@ func (s *Server) buildHandler() http.Handler {
 		jsonError(w, "not found", http.StatusNotFound)
 	})
 
-	// Wrap apiMux with logging and CSRF protection.
-	loggedApiMux := s.auth.CSRFMiddleware(loggingMiddleware(s.cfg, "API", noStore(apiMux)))
+	// apiMux behind CSRF protection.
+	csrfAPI := s.auth.CSRFMiddleware(noStore(apiMux))
 
-	// Register /ws separately and explicitly through CORS, auth, CSRF and logging.
-	// CORS sits outermost so OPTIONS preflight short-circuits before auth/CSRF.
-	wsHandler := s.corsMiddleware(
-		s.auth.AuthMiddleware(
-			s.auth.CSRFMiddleware(
-				loggingMiddleware(s.cfg, "API", http.HandlerFunc(s.handleWebSocket)),
-			),
-		),
-	)
+	// logged is the outside of every API route. The access log comes first:
+	// a request that CORS, auth or CSRF refuses is logged with its status,
+	// like one a handler answers. Inside them, as it was, a sign-in refused
+	// for its Origin left no line. CORS comes next, so that an OPTIONS
+	// preflight is answered before auth and CSRF refuse it.
+	logged := func(h http.Handler) http.Handler {
+		return loggingMiddleware(s.cfg, "API", s.corsMiddleware(h))
+	}
 
 	if s.cfg.UI {
-		// CORS sits outermost on every /api route so OPTIONS preflight
-		// short-circuits before auth/CSRF reject it.
-		mux.Handle("/api/login", s.corsMiddleware(loggedApiMux))
-		mux.Handle("/api/logout", s.corsMiddleware(loggedApiMux))
-		mux.Handle("/api/auth/status", s.corsMiddleware(loggedApiMux))
-		mux.Handle("/api/", s.corsMiddleware(s.auth.AuthMiddleware(loggedApiMux)))
-		mux.Handle("/ws", wsHandler)
+		mux.Handle("/api/login", logged(csrfAPI))
+		mux.Handle("/api/logout", logged(csrfAPI))
+		mux.Handle("/api/auth/status", logged(csrfAPI))
+		mux.Handle("/api/", logged(s.auth.AuthMiddleware(csrfAPI)))
+		// /ws has its own handler behind the same layers.
+		mux.Handle("/ws", logged(s.auth.AuthMiddleware(s.auth.CSRFMiddleware(http.HandlerFunc(s.handleWebSocket)))))
 
 		// Served UI content (templated HTML and static assets) is logged
 		// under the "WEB" tag so access logs cover the browser-facing

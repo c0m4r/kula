@@ -22,6 +22,7 @@ Types of changes: Added, Changed, Deprecated, Removed, Fixed, Security
 - web: load the AI panel only when the assistant may be used
 - chartjs: update Chart.js to 4.6.1
 - go: update to 1.27.5 (building from source needs it)
+- web: the access log also shows requests refused by auth, the origin check or CORS
 
 ### Fixed
 

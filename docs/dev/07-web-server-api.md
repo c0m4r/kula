@@ -233,7 +233,10 @@ through `corsMiddleware → AuthMiddleware`.
 gzip (if `enable_compression`) wraps `securityMiddleware` (headers), then the base-path mount,
 then, while auth is disabled on a TCP listener, the `Host` check against DNS rebinding (every
 route but `/health` and `/status`; see [Security Model](08-security.md#dns-rebinding)); per
-route the chain is CORS → auth → CSRF → logging (`[API]`/`[WEB]` tagged) → handler. Security headers, CSP nonce, and
+route the chain is logging (`[API]`/`[WEB]` tagged) → CORS → auth → CSRF → handler, so the
+access log has a line for a request one of them refuses
+(`TestAccessLogShowsRefusedRequests`). A refused `Host` is logged once per name instead.
+Security headers, CSP nonce, and
 SRI behavior are detailed in [Security Model](08-security.md). The redirect server of
 `web.tls.redirect_http` has none of this chain, only its own `[HTTP]`-tagged logging
 ([above](#plain-http-on-the-https-port)), which names each request by its peer address whatever

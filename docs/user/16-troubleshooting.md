@@ -70,9 +70,10 @@ syscall filter denies a Landlock call. Kula keeps running without the sandbox. A
 - Make sure the `web.auth.argon2` parameters at hash-generation time match those in the
   running config.
 - Behind a reverse proxy, a sign-in answered `403 invalid origin` (the browser's network tab
-  shows it; Kula's access log has no line for it) means the proxy does not forward the `Host`
-  header as the browser sent it, port included, or serves the page at `http://` in front of
-  `web.tls`: see [Reverse Proxy](13-reverse-proxy.md#tls-termination-at-a-proxy).
+  shows it, and Kula's access log as `[API] … POST /api/login 403`) means the proxy does not
+  forward the `Host` header as the browser sent it, port included, or serves the page at
+  `http://` in front of `web.tls`: see
+  [Reverse Proxy](13-reverse-proxy.md#tls-termination-at-a-proxy).
 
 ## Application metrics show zeros or are missing
 

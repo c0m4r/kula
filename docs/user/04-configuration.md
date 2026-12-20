@@ -457,7 +457,8 @@ applied whenever the browser reports `prefers-reduced-motion`, regardless of thi
     level: "perf"   # access | perf | debug
 ```
 
-- `access` — request lines (`[API]` / `[WEB]` tags, client IP, method, escaped path, status);
+- `access` — request lines (`[API]` / `[WEB]` tags, client IP, method, escaped path, status),
+  also for a request that auth, the origin check or CORS refuses (`401`, `403`);
   with [`web.tls`](#webtls), `[HTTP]` for a plain HTTP request to the HTTPS port.
 - `perf` — adds storage fetch performance for `/api/history`.
 - `debug` — adds collector auto-discovery logging, WebSocket write errors (a dashboard that

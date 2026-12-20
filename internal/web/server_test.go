@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"html"
 	"log"
 	"math"
@@ -436,6 +437,51 @@ func TestAccessLogEscapesThePath(t *testing.T) {
 	}
 	if strings.ContainsAny(got[:len(got)-1], "\r\n") || !strings.Contains(got, "/x%0a2026") {
 		t.Fatalf("access log = %q, want the path escaped on one line", got)
+	}
+}
+
+// TestAccessLogShowsRefusedRequests: a request that the CSRF check, auth or
+// CORS refuses is in the access log with its status. The log sat inside
+// those layers, so a sign-in refused for its Origin, as behind a proxy that
+// does not forward Host, left nothing for the operator to find.
+func TestAccessLogShowsRefusedRequests(t *testing.T) {
+	params := config.Argon2Config{Time: 1, Memory: 8, Threads: 1}
+	cfg := config.WebConfig{
+		UI:      true,
+		Logging: config.LogConfig{Enabled: true, Level: "access"},
+		Auth: config.AuthConfig{
+			Enabled: true, Username: "admin", PasswordHash: HashPassword("secret", "salt", params), PasswordSalt: "salt",
+			Argon2: params, SessionTimeout: time.Hour,
+		},
+		Security: config.SecurityConfig{Headers: true, OriginValidation: true, AllowedOrigins: []string{"https://dash.example.org"}},
+	}
+	h := NewServer(cfg, config.GlobalConfig{}, nil, nil, t.TempDir(), config.OllamaConfig{}).buildHandler()
+
+	for _, tc := range []struct {
+		name, method, path, origin string
+		status                     int
+	}{
+		{"a sign-in from another origin", http.MethodPost, "/api/login", "https://proxy.example", http.StatusForbidden},
+		{"an API request without a session", http.MethodGet, "/api/current", "", http.StatusUnauthorized},
+		{"a WebSocket upgrade without a session", http.MethodGet, "/ws", "", http.StatusUnauthorized},
+		{"a preflight from an origin not allowed", http.MethodOptions, "/api/current", "https://other.example", http.StatusForbidden},
+		{"a preflight from an allowed origin", http.MethodOptions, "/api/current", "https://dash.example.org", http.StatusNoContent},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			logs := captureLog(t)
+			req := httptest.NewRequest(tc.method, "http://kula.test"+tc.path, nil)
+			if tc.origin != "" {
+				req.Header.Set("Origin", tc.origin)
+			}
+			rec := httptest.NewRecorder()
+			h.ServeHTTP(rec, req)
+			if rec.Code != tc.status {
+				t.Fatalf("answered %d, want %d", rec.Code, tc.status)
+			}
+			if want := fmt.Sprintf("[API] 192.0.2.1 %s %s %d ", tc.method, tc.path, tc.status); !strings.Contains(logs.String(), want) {
+				t.Errorf("the access log lacks %q: %q", want, logs.String())
+			}
+		})
 	}
 }
 

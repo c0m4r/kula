@@ -282,6 +282,9 @@ the root `kula` package, for its version).
   `TestMain` fails when a test writes to `HOME`); `HOME=/nonexistent go test ./...` must pass.
 - A GET-only API route is registered through `readOnly()` (`internal/web/server.go`), which
   answers other methods with a JSON 405; add it to `TestReadOnlyRoutesRefuseOtherMethods`.
+- An API route is mounted through `logged()` (`buildHandler`): the access log is its outermost
+  layer, so a request that CORS, auth or CSRF refuses has its line
+  (`TestAccessLogShowsRefusedRequests`).
 - Published installers (`addons/install.sh`, `install_v2.sh`, …) never change: copies of the
   instructions pin their sha256. Changes go into a new `install_vN.sh`, and the URL and pinned
   checksum in README, `docs/user/02-installation.md` and `landing/` move to it.
