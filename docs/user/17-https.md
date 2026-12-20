@@ -99,7 +99,9 @@ one port takes both. With `redirect_http: true` (the default), a plain request i
   `Authorization` header: the same host and port, as the request named them, the same path and
   query, and an empty body. A browser that follows an old `http://` link or bookmark lands on
   the dashboard. One that still sends the session cookie it had before `web.tls` was on is
-  redirected too, and signs in again: that session was dropped ([above](#turning-it-on)).
+  redirected too, and signs in again: that session was dropped ([above](#turning-it-on)). A
+  dashboard that was open at `http://` when `web.tls` was turned on finds the redirect at its
+  next reconnect and loads itself again over `https://`.
 - **`400 Bad Request`**, with the body `Client sent an HTTP request to an HTTPS server.`, for
   anything else: another method, an HTTP/1.0 request without a `Host` header, a `Host` with
   characters no host name or address has, one with a full URL in place of the path (as sent to

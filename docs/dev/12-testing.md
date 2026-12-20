@@ -420,8 +420,11 @@ toolchain unless `KULA_BINARY` names a binary, and takes about a minute.
 password once the overlay hides. It then restarts the
 server without its `sessions.json`, so the open page's session is gone and every reconnect is
 refused with 401, which a page sees only as a socket closing before it opens. The dashboard
-must show the login screen, stop reconnecting behind it, and stream again after signing in. It
-takes about ten seconds.
+must show the login screen, stop reconnecting behind it, and stream again after signing in.
+Last, it restarts the server with `web.tls` on, which answers the page's reconnects with a
+redirect to `https://`: the page, still open at `http://`, must load itself again at the same
+URL over HTTPS, once, ask to sign in there (its session was issued in the clear), and stream
+again. It takes about twenty seconds.
 
 [`ai_panel_test.mjs`](../../internal/web/testdata/ai_panel_test.mjs) runs the real `kula serve`
 with the AI assistant pointed at a fake Ollama on loopback and drives the AI panel. An answer

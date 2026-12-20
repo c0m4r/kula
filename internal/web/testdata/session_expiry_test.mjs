@@ -4,11 +4,18 @@
 // while the page stays open, as when a session expires while a laptop sleeps:
 // the live socket drops and every reconnect is refused with 401, which a page
 // sees only as a close before open. The dashboard must return to the login
-// screen instead of retrying forever, and stream again after signing in. Set
-// KULA_BINARY to reuse a built binary; otherwise the test builds one.
+// screen instead of retrying forever, and stream again after signing in. Last,
+// the server restarts with web.tls on, as when an operator turns HTTPS on
+// while dashboards are open over http://: their reconnects are answered with
+// a redirect to https://, which neither a WebSocket nor a fetch can follow.
+// The open page must reload itself onto https:// (same host, port, path and
+// query), where its session, issued in the clear, is gone: it asks to sign in
+// and streams again after. Set KULA_BINARY to reuse a built binary; otherwise
+// the test builds one.
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
+import https from 'node:https';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
@@ -72,10 +79,23 @@ try {
     const hash = hashed.stdout.match(/password_hash: "([0-9a-f]+)"/)?.[1];
     const salt = hashed.stdout.match(/password_salt: "([0-9a-f]+)"/)?.[1];
     if (!hash || !salt) throw new Error(`hash-password failed:\n${hashed.stdout}${hashed.stderr}`);
-    fs.writeFileSync(configPath, config(`  auth:\n    enabled: true\n    username: admin\n` +
-        `    password_hash: "${hash}"\n    password_salt: "${salt}"\n`));
+    const auth = `  auth:\n    enabled: true\n    username: admin\n` +
+        `    password_hash: "${hash}"\n    password_salt: "${salt}"\n`;
+    fs.writeFileSync(configPath, config(auth));
 
-    const startServer = async () => {
+    // With web.tls on and no certificate configured, Kula presents one it
+    // made itself, which fetch refuses: readiness is asked over node:https,
+    // which is told not to check it.
+    const healthyOverTLS = () => new Promise(resolve => {
+        const request = https.get(`https://127.0.0.1:${port}/health`,
+            { rejectUnauthorized: false, timeout: 2000 }, response => {
+                response.resume();
+                resolve(response.statusCode === 200);
+            });
+        request.on('timeout', () => request.destroy());
+        request.on('error', () => resolve(false));
+    });
+    const startServer = async ({ tls = false } = {}) => {
         server = spawn(binary, ['-config', configPath, 'serve'], {
             cwd: scratch, stdio: ['ignore', 'pipe', 'pipe'],
         });
@@ -85,6 +105,7 @@ try {
         server.stderr.on('data', capture);
         await waitFor(async () => {
             if (server.exitCode !== null) throw new Error(`kula serve exited early:\n${serverOutput}`);
+            if (tls) return healthyOverTLS();
             return fetch(`${base}/health`).then(response => response.ok, () => false);
         }, 'kula serve did not become healthy');
     };
@@ -92,10 +113,12 @@ try {
 
     const userDataDir = path.join(scratch, 'chrome');
     let endpoint;
+    // The browser takes Kula's self-signed certificate of the last phase
+    // without the warning page a user would accept it on.
     ({ browser, browserClosed, endpoint } = await launchChromium(browserPath, [
         '--headless=new', '--no-sandbox', '--disable-gpu', '--disable-dev-shm-usage',
         '--disable-background-networking', '--no-first-run', '--remote-debugging-port=0',
-        `--user-data-dir=${userDataDir}`, 'about:blank',
+        '--ignore-certificate-errors', `--user-data-dir=${userDataDir}`, 'about:blank',
     ], userDataDir));
     socket = new WebSocket(endpoint);
     await new Promise(resolve => socket.addEventListener('open', resolve, { once: true }));
@@ -106,6 +129,7 @@ try {
     const sockets = { created: 0, accepted: 0, refused: 0 };
     const upgraded = new Set();
     let heldProbes = 0;
+    const navigations = []; // the URLs the page's main frame committed
     socket.addEventListener('message', event => {
         const message = JSON.parse(event.data);
         if (pending.has(message.id)) {
@@ -123,6 +147,8 @@ try {
             sockets.refused++;
         } else if (message.method === 'Fetch.requestPaused') {
             heldProbes++; // never continued: a probe on a network that drops packets
+        } else if (message.method === 'Page.frameNavigated' && !message.params.frame.parentId) {
+            navigations.push(message.params.frame.url);
         } else if (message.method === 'Runtime.exceptionThrown') {
             errors.push(message.params.exceptionDetails?.exception?.description ||
                 message.params.exceptionDetails?.text);
@@ -209,6 +235,31 @@ try {
     await startServer();
     await waitFor(async () => sockets.accepted > acceptedBefore && !(await loginShown()),
         'the dashboard did not stream again once the server was back', 30000);
+
+    // web.tls turned on: the port now answers a plain GET with a redirect to
+    // https://, which the page's reconnects cannot follow. The page, which has
+    // streamed, must reload itself onto https:// without the test navigating
+    // it, and do so once.
+    const plainHref = await evaluate('location.href');
+    assert.ok(plainHref.startsWith(`${base}/`), `the dashboard is not on ${base}/: ${plainHref}`);
+    const secureHref = plainHref.replace(/^http:/, 'https:');
+    const navigated = navigations.length;
+    await stopProcess(server, serverClosed);
+    fs.writeFileSync(configPath, config(`${auth}  tls:\n    enabled: true\n`));
+    await startServer({ tls: true });
+    await waitFor(() => navigations.length > navigated,
+        'the dashboard did not reload once the server redirected it to https', 30000);
+    assert.deepEqual(navigations.slice(navigated), [secureHref],
+        'the dashboard did not move to the same page over https');
+    // Kula drops a session issued in the clear once web.tls is on, so the
+    // page asks to sign in, over https, and streams after.
+    await waitFor(() => loginShown().catch(() => false),
+        'the dashboard did not ask to sign in over https');
+    const { protocol, host, pathname } = new URL(await evaluate('location.href'));
+    assert.deepEqual({ protocol, host, pathname }, { protocol: 'https:', host: `127.0.0.1:${port}`, pathname: '/' },
+        'the dashboard is not on the same page over https');
+    await signIn();
+    assert.deepEqual(navigations.slice(navigated), [secureHref], 'the dashboard reloaded again over https');
 
     assert.deepEqual(errors, [], 'the dashboard threw exceptions');
     assert.deepEqual(cspViolations, [], 'the page broke its Content-Security-Policy');

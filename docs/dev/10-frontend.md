@@ -145,7 +145,12 @@ handshake (a 401 once the session expired while the page slept) reaches the page
 close before open, so after one the dashboard asks `/api/auth/status` and does the same when
 the session is gone; otherwise (server down, connection limit, or no answer within 5 s, as
 where packets are dropped) it keeps backing off (×1.5 per attempt up to 30 s, each wait drawn
-between half and all of it). Successful
+between half and all of it). That question is asked without following redirects
+(`redirect: 'manual'`), and Kula's API never redirects: an answer that is one means the server
+sends the browser elsewhere, as Kula does to `https://` once `web.tls` is turned on, or a proxy
+that began to. Neither a WebSocket nor a fetch to another origin can follow, so a page that
+has streamed before loads itself again, and the browser follows the redirect. A page that never
+streamed keeps retrying, which keeps a reload from repeating. Successful
 login opens a fresh connection and reloads the selected preset or custom interval.
 
 Every buffer observation uses the canonical `ts`, `data`, optional `min`/`max`, `dur`, and

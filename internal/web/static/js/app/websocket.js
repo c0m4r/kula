@@ -18,6 +18,11 @@ let connectGeneration = 0;
 // A server clock offset noticed while history was loading: that load still
 // asked up to the browser's now, so the view is loaded again after it.
 let skewRefetchPending = false;
+// Whether a stream of this page has ever opened. Only such a page reloads
+// when the server redirects it (see recheckSessionThenReconnect): a page the
+// reload brought straight back to a redirect never streamed, so it retries
+// instead of reloading again and again.
+let streamedBefore = false;
 
 export function connectWS() {
     if (state.ws && (state.ws.readyState === WebSocket.CONNECTING || state.ws.readyState === WebSocket.OPEN)) {
@@ -41,6 +46,7 @@ export function connectWS() {
             return;
         }
         opened = true;
+        streamedBefore = true;
         state.connected = true;
         state.reconnectDelay = 1000;
         state.liveSampleIntervalMs = null;
@@ -138,17 +144,27 @@ const SESSION_PROBE_TIMEOUT_MS = 5000;
 // a 429 at the connection limit -- reaches the page only as a close before
 // open (code 1006), without its status. Ask the server whether the session
 // still holds: retrying cannot renew one that has expired.
+//
+// Kula's API never answers with a redirect, so one means the server sends
+// the browser elsewhere: Kula once web.tls is turned on, which redirects
+// http:// to https://, or a proxy in front that began to. A WebSocket cannot
+// follow a redirect, nor a fetch one to another origin, so retrying would
+// leave the page stale until reloaded by hand. A reload is followed by the
+// browser itself, with the query and fragment kept.
 function recheckSessionThenReconnect(generation) {
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), SESSION_PROBE_TIMEOUT_MS);
-    fetch(apiUrl('/api/auth/status'), { signal: controller.signal })
-        .then(r => r.json())
-        .then(data => Boolean(data?.auth_required && !data.authenticated))
-        .catch(() => false)
-        .then(expired => {
+    fetch(apiUrl('/api/auth/status'), { signal: controller.signal, redirect: 'manual' })
+        .then(r => {
+            if (r.type === 'opaqueredirect') return 'redirected';
+            return r.json().then(data => (data?.auth_required && !data.authenticated ? 'expired' : 'retry'));
+        })
+        .catch(() => 'retry')
+        .then(outcome => {
             clearTimeout(timeout);
             if (generation !== connectGeneration || state.ws) return;
-            if (expired) requireLogin();
+            if (outcome === 'expired') requireLogin();
+            else if (outcome === 'redirected' && streamedBefore) location.reload();
             else scheduleReconnect();
         });
 }
