@@ -32,6 +32,7 @@ Types of changes: Added, Changed, Deprecated, Removed, Fixed, Security
 - A web server that cannot start (port in use) stops Kula before it collects, with storage closed
 - A client that leaves mid-response no longer logs a `JSON encode error`
 - `web.listen` accepts an IPv6 address without brackets
+- Charts in one view tick their time axis in the same unit, whatever the card's width
 
 ## [0.22.0] - 2026-11-14
 

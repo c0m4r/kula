@@ -239,7 +239,11 @@ flushes run on a one-second timer (which browsers throttle further) and treat ev
 off-screen; a `visibilitychange` moves a pending flush between the two, and the return draws
 the charts left dirty. The x-axis tick callback in `charts-init.js` also reads
 the time scale's private `_unit` (`this._unit`) to pick seconds, minutes or dates for its labels;
-without it every label falls back to hours and minutes. `TestChartBundle` asserts that both
+without it every label falls back to hours and minutes. The unit itself is not left to
+Chart.js, which picks it by how many labels fit a chart, so that cards of different widths
+ticked one window in seconds and in minutes: `setChartWindow()` (`charts-init.js`) sets
+`time.unit` with the window, from `chartTimeUnit()` (`format.js`), and every place that sets a
+chart's `min` and `max` goes through it. `TestChartBundle` asserts that both
 members exist, in the vendored bundle and in the upstream files `replace_chartjs.sh` installs.
 Revalidate these private contracts with the browser regressions whenever Chart.js is upgraded.
 

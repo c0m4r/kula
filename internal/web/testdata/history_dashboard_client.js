@@ -566,6 +566,38 @@ else cpu.options.scales.x.time.unit = oldAxis.unit;
 cpu.resize();
 data.updateAllCharts();
 await frame();
+
+// Cards of different widths tick one window in the same unit. Left to
+// Chart.js, the unit followed how many labels fit each card, and one view
+// showed whole minutes on some cards and seconds on others.
+{
+    const narrow = state.charts.loadavg;
+    const view = { range: state.timeRange, from: state.customFrom, to: state.customTo };
+    const windowEnd = Date.parse('2026-09-05T20:48:00Z');
+    for (const [seconds, unit] of [[60, 'second'], [300, 'second'], [900, 'minute'], [10800, 'minute'],
+        [21600, 'minute'], [43200, 'hour'], [86400, 'hour'], [259200, 'day'], [2592000, 'day']]) {
+        state.timeRange = null;
+        state.customTo = new Date(windowEnd);
+        state.customFrom = new Date(windowEnd - seconds * 1000);
+        data.updateAllCharts();
+        cpu.resize(1100, 250);
+        narrow.resize(260, 250);
+        // Twice: the unit Chart.js picks also follows the labels of the draw before.
+        for (let draw = 0; draw < 2; draw++) {
+            cpu.update('none');
+            narrow.update('none');
+            check(cpu.scales.x._unit === unit && narrow.scales.x._unit === unit,
+                `A ${seconds} s window is ticked in ${cpu.scales.x._unit} on a wide card and ${narrow.scales.x._unit} on a narrow one, not ${unit}`);
+        }
+    }
+    state.timeRange = view.range;
+    state.customFrom = view.from;
+    state.customTo = view.to;
+    cpu.resize();
+    narrow.resize();
+    data.updateAllCharts();
+    await frame();
+}
 document.getElementById('btn-settings').click();
 const zoneRow = document.querySelector('.settings-time-zone');
 const zoneLabelBox = zoneRow.firstElementChild.getBoundingClientRect();

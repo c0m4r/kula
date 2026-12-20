@@ -117,6 +117,29 @@ export function formatClockTimestamp(value, mode = 'local', locale) {
     }).format(date);
 }
 
+// How many steps of a unit (sixty seconds, sixty minutes, thirty days, twelve
+// months) a window may hold and still be ticked in that unit.
+const TIME_AXIS_STEPS = 6;
+const MINUTE_MS = 60 * 1000;
+const HOUR_MS = 60 * MINUTE_MS;
+const DAY_MS = 24 * HOUR_MS;
+
+// chartTimeUnit returns the unit of a time axis's ticks for a window of
+// spanMs, or undefined for no window. It follows the window alone, so every
+// chart shows the same: left to Chart.js, the unit follows how many labels
+// fit a chart, and cards of different widths ticked one window in seconds
+// and in minutes. Three days and more are ticked in days.
+export function chartTimeUnit(spanMs) {
+    const span = Number(spanMs);
+    if (!Number.isFinite(span) || span <= 0) return undefined;
+    if (span <= TIME_AXIS_STEPS * MINUTE_MS) return 'second';
+    if (span <= TIME_AXIS_STEPS * HOUR_MS) return 'minute';
+    if (span < 3 * DAY_MS) return 'hour';
+    if (span <= TIME_AXIS_STEPS * 30 * DAY_MS) return 'day';
+    if (span <= TIME_AXIS_STEPS * 365 * DAY_MS) return 'month';
+    return 'year';
+}
+
 export function formatChartTick(value, mode = 'local', unit = '', locale) {
     const date = validDate(value);
     if (!date) return '';
@@ -181,7 +204,6 @@ export function existingDateTimeInput(value, mode = 'local', includeMilliseconds
 // optional '.mmm'; the text uses the UI language's clock, like the header
 // clock, rather than the browser's, so Polish shows 16:57:33 and English
 // 04:57:33 PM even when the browser is set up otherwise.
-const DAY_MS = 86400000;
 const TIME_STEPS = { hour: 3600000, minute: 60000, second: 1000, fractionalSecond: 1, dayPeriod: 43200000 };
 
 export function timeOfDayMs(value) {

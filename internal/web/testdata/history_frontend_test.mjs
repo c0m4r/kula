@@ -77,6 +77,7 @@ const {
     formatChartTick,
     formatDateTimeInput,
     formatFullTimestamp,
+    chartTimeUnit,
     formatMetricNumber,
     formatTimeOfDay,
     historyTooltipLines,
@@ -601,6 +602,28 @@ test('a local time skipped by daylight saving time reads as the time it loads', 
         if (zone === undefined) delete process.env.TZ;
         else process.env.TZ = zone;
     }
+});
+
+test('a time axis is ticked in the unit of its window, whatever fits the card', () => {
+    const minute = 60 * 1000, hour = 60 * minute, day = 24 * hour;
+    // The ranges the dashboard offers.
+    for (const [span, unit] of [[minute, 'second'], [5 * minute, 'second'], [15 * minute, 'minute'], [30 * minute, 'minute'],
+        [hour, 'minute'], [3 * hour, 'minute'], [6 * hour, 'minute'], [12 * hour, 'hour'], [24 * hour, 'hour'],
+        [3 * day, 'day'], [7 * day, 'day'], [30 * day, 'day']]) {
+        assert.equal(chartTimeUnit(span), unit, `${span / 1000} s`);
+    }
+    // Zoomed and custom windows, at each boundary.
+    assert.equal(chartTimeUnit(1000), 'second');
+    assert.equal(chartTimeUnit(6 * minute), 'second');
+    assert.equal(chartTimeUnit(6 * minute + 1), 'minute');
+    assert.equal(chartTimeUnit(6 * hour + 1), 'hour');
+    assert.equal(chartTimeUnit(3 * day - 1), 'hour');
+    assert.equal(chartTimeUnit(180 * day), 'day');
+    assert.equal(chartTimeUnit(180 * day + 1), 'month');
+    assert.equal(chartTimeUnit(6 * 365 * day), 'month');
+    assert.equal(chartTimeUnit(6 * 365 * day + 1), 'year');
+    // No window: Chart.js picks.
+    for (const none of [0, -1, NaN, Infinity, undefined, null, 'x']) assert.equal(chartTimeUnit(none), undefined);
 });
 
 test('timezone helpers keep UTC inputs exact and produce explicit history context', () => {

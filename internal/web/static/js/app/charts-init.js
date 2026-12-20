@@ -6,6 +6,7 @@
 import { state, colors, getChartMaxBound } from './state.js';
 import { serverNow } from './server-clock.js';
 import {
+    chartTimeUnit,
     formatBytesShort,
     formatChartTick,
     formatFullTimestamp,
@@ -467,21 +468,26 @@ export function setChartTimeRange() {
         return;
     }
 
-    const windowSec = (xMax - xMin) / 1000;
-    const minUnit = windowSec >= 259200 ? 'day' : false;
+    forEachRegisteredChart(chart => setChartWindow(chart, xMin, xMax));
+}
 
-    const applyToChart = (chart) => {
-        if (!chart?.options?.scales?.x || chart.config?.type === 'bar') return;
-        chart.options.scales.x.min = xMin;
-        chart.options.scales.x.max = xMax;
-        if (minUnit) {
-            chart.options.scales.x.time.minUnit = minUnit;
-        } else {
-            delete chart.options.scales.x.time.minUnit;
-        }
-    };
+// Show [min, max] on a chart's time axis, ticked in the unit of that window
+// (chartTimeUnit), which every chart showing the window then shares.
+export function setChartWindow(chart, min, max) {
+    const x = chart?.options?.scales?.x;
+    if (!x || chart.config?.type === 'bar') return;
+    x.min = min;
+    x.max = max;
+    if (x.time) x.time.unit = chartTimeUnit(max - min);
+}
 
-    forEachRegisteredChart(applyToChart);
+// Let a chart's time axis fit its data again, in a unit Chart.js picks.
+export function clearChartWindow(chart) {
+    const x = chart?.options?.scales?.x;
+    if (!x) return;
+    delete x.min;
+    delete x.max;
+    if (x.time) delete x.time.unit;
 }
 
 // Re-read every chart's Graph Bounds ceiling (stored preference, else the

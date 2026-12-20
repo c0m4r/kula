@@ -193,6 +193,9 @@ per-application reducer branches.
   CSS `order`; expand's temporary orders are the exception. A new application group goes in
   `APP_GROUPS` (`card-order.js`). `history_dashboard_client.js` requires every card to carry
   `data-card-section` and a computed `order` of 0.
+- A chart's time window is set only through `setChartWindow()` (`charts-init.js`), which sets
+  the tick unit with it (`chartTimeUnit`, `format.js`). Left to Chart.js the unit follows how
+  many labels fit a card, and cards of different widths tick one window in different units.
 - Split-card Graph Bounds menus reuse `main.js`'s shared outside-click handler. Do not add
   per-card document listeners that retain discarded cards. Keep opening and menu interactions
   from dismissing the dropdown, and preserve dismissal on unrelated bubbling icon clicks.

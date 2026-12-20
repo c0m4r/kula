@@ -9,11 +9,13 @@ import { writePref } from './prefs.js';
 import { diskKey, diskMember, diskLabel, diskTitle, migrateDiskSelection } from './disk-identity.js';
 import { formatBytesShort, formatMetricNumber, formatRangeTimestamp } from './format.js';
 import {
+    clearChartWindow,
     createTimeSeriesChart,
     FALLBACK_SENSOR,
     labelFallbackSensor,
     series,
     setChartTimeRange,
+    setChartWindow,
     updateChartLabels,
 } from './charts-init.js';
 import { updateHeader, updateSubtitles } from './header.js';
@@ -1529,19 +1531,7 @@ export function syncZoom(detail) {
     document.getElementById('time-range-display').textContent =
         `${fmt(state.customFrom)} \u2192 ${fmt(state.customTo)} · ${zone} (${i18n.t('zoomed')})`;
 
-    const windowSec = (max - min) / 1000;
-    const minUnit = windowSec >= 259200 ? 'day' : false; // 3 days
-
-    forEachRegisteredChart(chart => {
-        if (!chart?.options?.scales?.x) return;
-        if (minUnit) {
-            chart.options.scales.x.time.minUnit = minUnit;
-        } else {
-            delete chart.options.scales.x.time.minUnit;
-        }
-        chart.options.scales.x.min = min;
-        chart.options.scales.x.max = max;
-    });
+    forEachRegisteredChart(chart => setChartWindow(chart, min, max));
     queueAllChartUpdates();
 
     // Continuous drag/pinch/wheel events only synchronize rendering. One
@@ -1582,11 +1572,7 @@ export function fetchZoomedHistory(fromDate, toDate) {
         // Re-apply the zoom viewport so the user stays in the same window.
         const minMs = fromDate.getTime();
         const maxMs = toDate.getTime();
-        forEachRegisteredChart(chart => {
-            if (!chart?.options?.scales?.x) return;
-            chart.options.scales.x.min = minMs;
-            chart.options.scales.x.max = maxMs;
-        });
+        forEachRegisteredChart(chart => setChartWindow(chart, minMs, maxMs));
         queueAllChartUpdates();
 
         // Treat the zoomed window as a custom range so trimChartsToTimeRange
@@ -1604,12 +1590,7 @@ export function fetchZoomedHistory(fromDate, toDate) {
 }
 
 export function resetZoomAll() {
-    forEachRegisteredChart(chart => {
-        if (!chart?.options?.scales?.x) return;
-        delete chart.options.scales.x.min;
-        delete chart.options.scales.x.max;
-        delete chart.options.scales.x.time.minUnit;
-    });
+    forEachRegisteredChart(clearChartWindow);
     queueAllChartUpdates();
 
     // Resume from zoom-pause
