@@ -153,12 +153,13 @@ A trade-off of this approach is that you must manually check and update both the
 
 https://docs.docker.com/dhi/explore/security-concepts/digests/
 
-Kula needs the host's PID and network namespaces and a read-only `/proc`, and no capabilities.
+Kula needs the host's PID, network and cgroup namespaces and a read-only `/proc`, and no
+capabilities.
 
 Temporary, no persistent storage:
 
 ```bash
-docker run --rm -it --name kula --pid host --network host \
+docker run --rm -it --name kula --pid host --network host --cgroupns host \
   --cap-drop ALL --security-opt no-new-privileges:true \
   -v /proc:/proc:ro c0m4r/kula:latest
 ```
@@ -166,7 +167,7 @@ docker run --rm -it --name kula --pid host --network host \
 With persistent storage:
 
 ```bash
-docker run -d --name kula --pid host --network host \
+docker run -d --name kula --pid host --network host --cgroupns host \
   --read-only --cap-drop ALL --security-opt no-new-privileges:true \
   -v /proc:/proc:ro -v kula_data:/app/data c0m4r/kula:latest
 docker logs -f kula
@@ -177,7 +178,7 @@ has, read-only. `--mount` refuses a source the host does not have (`-v` would cr
 directory); drop that line instead:
 
 ```bash
-docker run -d --name kula --pid host --network host \
+docker run -d --name kula --pid host --network host --cgroupns host \
   --read-only --cap-drop ALL --security-opt no-new-privileges:true \
   -v /proc:/proc:ro -v kula_data:/app/data \
   --mount type=bind,source=/run/utmp,target=/run/utmp,readonly \

@@ -147,7 +147,8 @@ docker compose -f addons/docker/docker-compose.yml up -d
 ./addons/docker/push_ghcr.sh   # GHCR
 ```
 
-The image expects host PID/network and read-only `/proc` at runtime — see the user
+The image expects the host's PID, network and cgroup namespaces and read-only `/proc` at
+runtime — see the user
 [Installation → Docker](../user/02-installation.md#docker) section. The compose file runs it
 with `cap_drop: [ALL]`, `no-new-privileges` and a read-only root filesystem, and needs no tmpfs:
 Kula writes only to the data volume (tier files, their seek indexes, `sessions.json`, backups,

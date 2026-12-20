@@ -32,5 +32,6 @@ docker run --rm -it "$@"\
   --name kula \
   --pid host \
   --network host \
+  --cgroupns host \
   -v /proc:/proc:ro \
   "$IMAGE"

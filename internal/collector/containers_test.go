@@ -1,6 +1,7 @@
 package collector
 
 import (
+	"bytes"
 	"fmt"
 	"io"
 	"log"
@@ -572,6 +573,162 @@ func TestContainerPIDsAreInspectedOncePerProcess(t *testing.T) {
 	if len(cc.prevCPU)+len(cc.prevDisk)+len(cc.prevNet)+len(cc.pids) != 0 {
 		t.Fatalf("a removed container left state behind: cpu %v disk %v net %v pids %v",
 			cc.prevCPU, cc.prevDisk, cc.prevNet, cc.pids)
+	}
+}
+
+// TestUnreadableContainerCgroupsAreReportedOnce: a Kula in a container with a
+// cgroup namespace of its own reads every other container's cgroup path from
+// outside it ("/../docker-<id>.scope"), finds none under /sys/fs/cgroup and
+// reported each container at zero without a word. It now says so once, with
+// what to start Kula with, and once more when the cgroups are read again; a
+// cgroup missing for another reason is told apart.
+func TestUnreadableContainerCgroupsAreReportedOnce(t *testing.T) {
+	origRoot, origProc := cgroupRoot, procPath
+	cgroupRoot, procPath = t.TempDir(), t.TempDir()
+	defer func() { cgroupRoot, procPath = origRoot, origProc }()
+	var logged bytes.Buffer
+	origLog := log.Writer()
+	log.SetOutput(&logged)
+	defer log.SetOutput(origLog)
+
+	ids := []string{strings.Repeat("a", 64), strings.Repeat("b", 64)}
+	pids := map[string]int{ids[0]: 4242, ids[1]: 4343}
+	setCgroup := func(id, path string) {
+		t.Helper()
+		dir := filepath.Join(procPath, strconv.Itoa(pids[id]))
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "cgroup"), []byte("0::"+path+"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, id := range ids {
+		scope := filepath.Join(cgroupRoot, "system.slice", "docker-"+id+".scope")
+		if err := os.MkdirAll(scope, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(scope, "memory.current"), []byte("1048576\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	sockPath := filepath.Join(t.TempDir(), "docker.sock")
+	listener, err := net.Listen("unix", sockPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mux := http.NewServeMux()
+	mux.HandleFunc("/containers/json", func(w http.ResponseWriter, r *http.Request) {
+		_, _ = fmt.Fprintf(w, `[{"Id":%q,"Names":["/web"],"State":"running"},{"Id":%q,"Names":["/db"],"State":"running"}]`, ids[0], ids[1])
+	})
+	for _, id := range ids {
+		mux.HandleFunc("/containers/"+id+"/json", func(w http.ResponseWriter, r *http.Request) {
+			_, _ = fmt.Fprintf(w, `{"State":{"Pid":%d}}`, pids[id])
+		})
+	}
+	server := http.Server{Handler: mux}
+	go func() { _ = server.Serve(listener) }()
+	defer func() { _ = server.Close() }()
+
+	cc := newContainerCollector(ContainersCollectorConfig{Enabled: true, SocketPath: sockPath})
+	cc.socket = sockPath
+	cc.mode = containerModeSocket
+	// lines returns what three cycles logged about cgroups.
+	lines := func() []string {
+		t.Helper()
+		logged.Reset()
+		for range 3 {
+			cc.collect()
+		}
+		var out []string
+		for _, line := range strings.Split(strings.TrimSpace(logged.String()), "\n") {
+			if strings.Contains(line, "cgroup") {
+				out = append(out, line)
+			}
+		}
+		return out
+	}
+	memory := func() (used uint64) {
+		for _, c := range cc.Latest() {
+			used += c.MemUsed
+		}
+		return used
+	}
+
+	// As Docker shows them to a container with its own cgroup namespace. The
+	// scopes under cgroupRoot stand for another runtime's: the path names
+	// none of them.
+	for _, id := range ids {
+		setCgroup(id, "/../docker-"+id+".scope")
+	}
+	for _, id := range ids {
+		if err := os.Rename(filepath.Join(cgroupRoot, "system.slice", "docker-"+id+".scope"), filepath.Join(cgroupRoot, "hidden-"+id)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got := lines()
+	if len(got) != 1 || !strings.Contains(got[0], "cgroup namespace of its own") || !strings.Contains(got[0], "--cgroupns host") || !strings.Contains(got[0], "cgroup: host") {
+		t.Fatalf("three cycles outside the cgroup namespace logged %q, want one line naming it and the fix", got)
+	}
+	if len(cc.Latest()) != 2 || memory() != 0 {
+		t.Fatalf("collected %+v, want both containers, at zero", cc.Latest())
+	}
+
+	// One container found again is no longer "none".
+	if err := os.Rename(filepath.Join(cgroupRoot, "hidden-"+ids[0]), filepath.Join(cgroupRoot, "system.slice", "docker-"+ids[0]+".scope")); err != nil {
+		t.Fatal(err)
+	}
+	setCgroup(ids[0], "/system.slice/docker-"+ids[0]+".scope")
+	if got := lines(); len(got) != 1 || !strings.Contains(got[0], "reading container cgroups again") {
+		t.Fatalf("with one cgroup found again, three cycles logged %q, want the recovery once", got)
+	}
+	if memory() != 1048576 {
+		t.Fatalf("collected %+v, want the memory of the container found", cc.Latest())
+	}
+
+	// Missing for another reason: inside the namespace, but not there.
+	for _, id := range ids {
+		setCgroup(id, "/system.slice/elsewhere.scope")
+	}
+	_ = os.RemoveAll(filepath.Join(cgroupRoot, "system.slice", "docker-"+ids[0]+".scope"))
+	got = lines()
+	if len(got) != 1 || !strings.Contains(got[0], "no container's cgroup was found under "+cgroupRoot) || strings.Contains(got[0], "namespace") {
+		t.Fatalf("with no cgroup inside the namespace, three cycles logged %q, want one line that does not blame the namespace", got)
+	}
+}
+
+// TestCgroupOutsideNamespace: the kernel writes a cgroup outside the reader's
+// namespace from the namespace's root upwards.
+func TestCgroupOutsideNamespace(t *testing.T) {
+	origProc := procPath
+	procPath = t.TempDir()
+	defer func() { procPath = origProc }()
+	for pid, tt := range map[int]struct {
+		cgroup string
+		want   bool
+	}{
+		11: {"0::/../docker-" + strings.Repeat("a", 64) + ".scope\n", true},
+		12: {"0::/../../init.scope\n", true},
+		13: {"0::/..\n", true},
+		14: {"0::/system.slice/docker-" + strings.Repeat("a", 64) + ".scope\n", false},
+		15: {"0::/\n", false},
+		16: {"0::/..data/x\n", false},
+		17: {"1:name=systemd:/../x\n", false}, // cgroup v1
+		18: {"", false},
+	} {
+		if err := os.MkdirAll(filepath.Join(procPath, strconv.Itoa(pid)), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(procPath, strconv.Itoa(pid), "cgroup"), []byte(tt.cgroup), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if got := cgroupOutsideNamespace(pid); got != tt.want {
+			t.Errorf("cgroupOutsideNamespace with %q = %t, want %t", tt.cgroup, got, tt.want)
+		}
+	}
+	if cgroupOutsideNamespace(0) || cgroupOutsideNamespace(999) {
+		t.Error("a process that cannot be read is reported outside the namespace")
 	}
 }
 

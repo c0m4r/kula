@@ -52,7 +52,20 @@ type containerCollector struct {
 	listErr   string // last container-list failure logged, "" when listing works
 	badIDs    int    // containers last skipped for an ID that is not one; logged on change
 	overCap   int    // containers last left out past maxContainers; logged on change
+
+	// The containers of this cycle whose cgroup was not found, whether one of
+	// them has it outside Kula's cgroup namespace, and what reportCgroups
+	// last logged of it.
+	unresolved int
+	outsideNS  bool
+	cgroupErr  string
 }
+
+// cgroupNamespaceHint says why a Kula in a container reads no other
+// container's cgroup, and what to start it with. On cgroup v2 Docker and
+// Podman give a container a cgroup namespace of its own: /sys/fs/cgroup then
+// holds its own subtree alone.
+const cgroupNamespaceHint = "Kula runs in a container with a cgroup namespace of its own, where no other container's cgroup is visible; start it with the host's (docker run --cgroupns host, or cgroup: host in Compose)"
 
 // maxContainers bounds the containers one sample carries. Each adds about 66
 // bytes to every stored record, so a few thousand would shrink the history the
@@ -212,6 +225,11 @@ func (cc *containerCollector) resolveSocket() {
 	if _, err := os.Stat(cgroupRoot); err == nil {
 		cc.mode = containerModeCgroup
 		log.Printf("[containers] no runtime socket found, using cgroups-based discovery (container names unavailable)")
+		// With the host's /proc, PID 1 is the host's: its cgroup outside
+		// Kula's namespace means the containers' are too.
+		if cgroupOutsideNamespace(1) {
+			log.Printf("[containers] no container will be found: %s", cgroupNamespaceHint)
+		}
 		return
 	}
 
@@ -456,10 +474,39 @@ func (cc *containerCollector) collectViaSocket(elapsed float64) []ContainerStats
 	targets = capContainers(cc, targets, func(t target) string { return t.name })
 
 	var stats []ContainerStats
+	cc.unresolved, cc.outsideNS = 0, false
 	for _, t := range targets {
 		stats = append(stats, cc.collectContainerMetrics(t.id, t.name, elapsed))
 	}
+	cc.reportCgroups(len(targets))
 	return stats
+}
+
+// reportCgroups logs, when it changes, that none of the n containers
+// collected has a cgroup Kula found, so that each reports zero for
+// everything, and once when they are read again. A container or two without
+// one is a container starting or stopping, and is not reported.
+func (cc *containerCollector) reportCgroups(n int) {
+	if n == 0 {
+		return
+	}
+	msg := ""
+	switch {
+	case cc.unresolved < n:
+	case cc.outsideNS:
+		msg = "no container's cgroup can be read, so each reports zero CPU, memory and disk: " + cgroupNamespaceHint
+	default:
+		msg = fmt.Sprintf("no container's cgroup was found under %s, so each reports zero CPU, memory and disk (container metrics need cgroup v2)", cgroupRoot)
+	}
+	if msg == cc.cgroupErr {
+		return
+	}
+	if msg != "" {
+		log.Printf("[containers] %s", msg)
+	} else {
+		log.Printf("[containers] reading container cgroups again")
+	}
+	cc.cgroupErr = msg
 }
 
 // reportBadIDs logs, when the number changes, how many running containers the
@@ -704,6 +751,27 @@ func cgroupDirFromPid(pid int, id string) string {
 	return ""
 }
 
+// cgroupOutsideNamespace reports whether the cgroup of process pid lies
+// outside the cgroup namespace Kula runs in. The kernel then writes its path
+// in /proc/<pid>/cgroup from the namespace's root upwards, starting with
+// "/.." (cgroup_namespaces(7)), and nothing under cgroupRoot is that cgroup.
+func cgroupOutsideNamespace(pid int) bool {
+	if pid <= 0 {
+		return false
+	}
+	data, err := readBoundedFile(filepath.Join(procPath, strconv.Itoa(pid), "cgroup"))
+	if err != nil {
+		return false
+	}
+	for _, line := range strings.Split(string(data), "\n") {
+		fields := strings.SplitN(line, ":", 3)
+		if len(fields) == 3 && fields[0] == "0" && fields[1] == "" {
+			return fields[2] == "/.." || strings.HasPrefix(fields[2], "/../")
+		}
+	}
+	return false
+}
+
 // forgetUnseen drops the state of containers this cycle did not collect:
 // removed containers, and every container when listing failed, since rates
 // must span consecutive successful reads (a baseline kept across a failed
@@ -771,6 +839,8 @@ func (cc *containerCollector) collectContainerMetrics(id, name string, elapsed f
 	}
 	cc.debugf("[containers] id=%s name=%s pid=%d hostNetwork=%t cgroupDir=%q", id, name, proc.pid, proc.hostNet, cgroupDir)
 	if cgroupDir == "" {
+		cc.unresolved++
+		cc.outsideNS = cc.outsideNS || cgroupOutsideNamespace(proc.pid)
 		// Nothing was read this cycle, so the next counters must not be
 		// measured against older ones over a single interval.
 		delete(cc.prevCPU, id)

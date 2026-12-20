@@ -261,17 +261,33 @@ def app_check(
     return lambda: eventually(once, 120)
 
 
-def containers_named(containers: Any) -> None:
-    names = [c["name"] for c in containers]
+def showcase_containers(containers: Any) -> list[Any]:
+    return [c for c in containers if c["name"].startswith("kula-showcase-")]
+
+
+def containers_measured(containers: Any) -> None:
+    """Named by the socket, and each with the memory its cgroup reports."""
+    ours = showcase_containers(containers)
     expect(
-        any(n.startswith("kula-showcase-") for n in names),
-        f"no showcase container by name (socket mode?): {names[:5]}",
+        ours,
+        "no showcase container by name (socket mode?): "
+        f"{[c['name'] for c in containers][:5]}",
+    )
+    unread = [c["name"] for c in ours if not c["mem_used"]]
+    expect(
+        not unread,
+        f"no memory reading for {unread[:5]}: Kula reads no cgroup of theirs "
+        "(cgroup: host in docker-compose.yml?)",
     )
 
 
 def describe_containers(containers: Any) -> str:
-    ours = sum(c["name"].startswith("kula-showcase-") for c in containers)
-    return f"{len(containers)} containers, {ours} of them the showcase's"
+    ours = showcase_containers(containers)
+    used = sum(c["mem_used"] for c in ours) / (1 << 20)
+    return (
+        f"{len(containers)} containers, {len(ours)} of them the showcase's, "
+        f"using {used:.0f} MiB"
+    )
 
 
 def describe_custom(groups: Any) -> str:
@@ -327,8 +343,8 @@ def dashboard_api(admin: Session) -> None:
         ),
     )
     check(
-        "containers by name (Docker socket)",
-        app_check(admin, "containers", containers_named, describe_containers),
+        "containers by name, with their memory (Docker socket, host cgroups)",
+        app_check(admin, "containers", containers_measured, describe_containers),
     )
     check(
         "custom metrics through kula.sock",

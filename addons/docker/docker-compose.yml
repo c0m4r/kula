@@ -5,6 +5,11 @@ services:
     pid: "host" # Critical for monitoring host processes
     network_mode: "host" # Useful for network monitoring, depending on kula's needs. Alternatively, map ports.
 
+    # The host's cgroup namespace, where Kula reads the usage of the other
+    # containers (applications.containers). In one of its own, Docker's
+    # default on cgroup v2, it finds none, or reports each at zero.
+    cgroup: host
+
     # Kula needs no privileges: drop every capability, forbid gaining any
     # back, and keep the container's filesystem read-only. It writes only to
     # the data volume.

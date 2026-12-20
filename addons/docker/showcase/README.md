@@ -37,14 +37,15 @@ Everything listens on `127.0.0.1` only.
 | 27976 | MariaDB 11.8 | `applications.mysql`, with the replication grants |
 | 27977 | Ollama (`--ai`) | AI assistant, with `get_metrics` tool calling |
 
-Kula runs as in the main [`docker-compose.yml`](../docker-compose.yml): host PID and network
-namespaces, read-only, no capabilities, under its Landlock sandbox. On top of that it has:
+Kula runs as in the main [`docker-compose.yml`](../docker-compose.yml): host PID, network and
+cgroup namespaces, read-only, no capabilities, under its Landlock sandbox. On top of that it has:
 
 - **Containers by name.** The Docker socket is mounted, with its group added to Kula. **Whoever
   can use that socket is root on the host**, so a Kula that is taken over takes the host with
   it; see [Application Monitoring](../../../docs/user/08-application-monitoring.md#containers-docker--podman).
   Without the socket, the containers module falls back to cgroups mode: the same metrics,
-  under container IDs.
+  under container IDs. Either way it reads the containers' cgroups, which takes the host's
+  cgroup namespace (`cgroup: host`).
 - **Logged-in users.** `showcase.sh` mounts whichever of `/run/utmp` and
   `/run/systemd/sessions` the host has, through `docker-compose.logins.yml`, which `.env`
   names in `COMPOSE_FILE`.
@@ -92,8 +93,8 @@ config: `up` restarts Kula when `config.yaml` changes.
 - health under the base path, nothing outside it, login refusal and success for both
   accounts, `405` from read-only routes;
 - `/api/current` with every application: nginx and Apache request rates, PostgreSQL
-  connections, MariaDB queries, containers by name, both custom groups; the history, config,
-  system info and translation APIs; a live WebSocket frame;
+  connections, MariaDB queries, containers by name with a memory reading each, both custom
+  groups; the history, config, system info and translation APIs; a live WebSocket frame;
 - through Caddy: health, then login, API and WebSocket, with a `Secure` cookie and HSTS;
 - `/metrics` refusing a scrape without the token and serving every application's series
   with it, and Prometheus scraping it;

@@ -745,7 +745,7 @@ the host, gid 101 is whichever group has that number there, and its members can 
 too:
 
 ```bash
-docker run -d --name kula --pid host --network host \
+docker run -d --name kula --pid host --network host --cgroupns host \
   --read-only --cap-drop ALL --security-opt no-new-privileges:true \
   -v /proc:/proc:ro -v kula_data:/app/data \
   -v /srv/kula/config.yaml:/app/config.yaml:ro \

@@ -116,6 +116,13 @@ Podman would decide which containers and processes Kula reads. To monitor it, ru
 user, or, as root, set `socket_path` to it explicitly. Set it explicitly for any other location
 too. Leave the `containers` filter empty to monitor all running containers.
 
+**Kula in a container** needs the host's cgroup namespace to read the other containers:
+`docker run --cgroupns host`, or `cgroup: host` in Compose, as in
+[Installation → Docker](02-installation.md#docker). On cgroup v2 Docker and Podman otherwise
+give it a cgroup namespace of its own, where `/sys/fs/cgroup` holds Kula's own subtree alone:
+`cgroups` mode then finds no container, and `socket` mode lists every container with CPU,
+memory and disk at zero. Kula logs it once, at startup or with the first sample.
+
 Kula collects only containers whose runtime reports a full container ID (64 hex digits), and at
 most 1,024 per sample: past that, the ones whose names sort first. A name longer than 255 bytes
 is shortened to its start, `…` and a short hash.

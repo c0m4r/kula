@@ -61,13 +61,13 @@ cd kula
 
 ## Docker
 
-Kula needs host PID and network namespaces plus read-only `/proc` to see the host. It needs no
-capabilities, so drop them all.
+Kula needs the host's PID, network and cgroup namespaces plus read-only `/proc` to see the
+host. It needs no capabilities, so drop them all.
 
 **Ephemeral (no persistent storage):**
 
 ```bash
-docker run --rm -it --name kula --pid host --network host \
+docker run --rm -it --name kula --pid host --network host --cgroupns host \
   --cap-drop ALL --security-opt no-new-privileges:true \
   -v /proc:/proc:ro c0m4r/kula:latest
 ```
@@ -75,7 +75,7 @@ docker run --rm -it --name kula --pid host --network host \
 **With persistent storage:**
 
 ```bash
-docker run -d --name kula --pid host --network host \
+docker run -d --name kula --pid host --network host --cgroupns host \
   --read-only --cap-drop ALL --security-opt no-new-privileges:true \
   -v /proc:/proc:ro -v kula_data:/app/data c0m4r/kula:latest
 docker logs -f kula
@@ -98,6 +98,12 @@ of the image, so the ephemeral run above leaves the filesystem writable.)
   `sudo chown 100:101 /path/to/data && sudo chmod 0750 /path/to/data`.
 - With `--pid host`, uid 100 is uid 100 on the host too: if a host account has that uid, Kula
   can signal its processes.
+- **Containers** ([`applications.containers`](08-application-monitoring.md#containers-docker--podman),
+  on by default): `--cgroupns host` is what lets Kula read the other containers' usage. On
+  cgroup v2 Docker otherwise gives it a cgroup namespace of its own, where it finds no
+  container, or, with the runtime's socket mounted, lists each one at zero; Kula's log says so.
+  The commands and the Compose file of 0.22.0 and earlier lack it: add `--cgroupns host`, or
+  `cgroup: host` in Compose, to a deployment made from them.
 - **HTTPS** ([`web.tls`](04-configuration.md#webtls)): mount the directory that holds the
   certificate and key, readable by group 101, read-only. Mounted one by one, the files would
   keep a renewed certificate from reaching the container. Without a certificate of your own,
@@ -110,7 +116,7 @@ footer leaves it out, the TUI shows `—`, and `kula_system_logged_in_users` is 
 them, mount whichever of the two the host has, read-only:
 
 ```bash
-docker run -d --name kula --pid host --network host \
+docker run -d --name kula --pid host --network host --cgroupns host \
   --read-only --cap-drop ALL --security-opt no-new-privileges:true \
   -v /proc:/proc:ro -v kula_data:/app/data \
   --mount type=bind,source=/run/utmp,target=/run/utmp,readonly \
@@ -122,7 +128,8 @@ docker run -d --name kula --pid host --network host \
 that line instead.
 
 A `docker-compose.yml` is provided in [`addons/docker/`](../../addons/docker/docker-compose.yml);
-it sets `read_only`, `cap_drop: [ALL]` and `no-new-privileges`, mounts `./config.yaml`, and sets
+it sets `cgroup: host`, `read_only`, `cap_drop: [ALL]` and `no-new-privileges`, mounts
+`./config.yaml`, and sets
 `KULA_DIRECTORY=/app/data` so a config copied from `config.example.yaml` stores into the volume
 even with an image up to 0.22.0. Its
 utmp and logind session mounts are commented out: uncomment whichever the host has.

@@ -11,6 +11,9 @@ services:
     image: ${KULA_IMAGE:-c0m4r/kula:latest}
     pid: host
     network_mode: host
+    # The host's cgroup namespace: in one of its own, Kula names the
+    # containers and reads no cgroup of theirs, so each stays at zero.
+    cgroup: host
     cap_drop: [ALL]
     security_opt: [no-new-privileges:true]
     read_only: true

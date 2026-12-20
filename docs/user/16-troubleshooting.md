@@ -85,6 +85,9 @@ syscall filter denies a Landlock call. Kula keeps running without the sandbox. A
   it access to the Docker/Podman socket (`socket_path`) for name mapping. That access is root on
   the host: see the warning in
   [Application Monitoring](08-application-monitoring.md#containers-docker--podman) first.
+  If Kula itself runs in a container and lists every container at zero, or none at all, it
+  has a cgroup namespace of its own: start it with `--cgroupns host` (`cgroup: host` in
+  Compose). The log names it: `Kula runs in a container with a cgroup namespace of its own`.
 - Enable `web.logging.level: debug` to see collector auto-discovery details.
 
 ## GPU not detected (especially NVIDIA)

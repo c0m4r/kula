@@ -184,6 +184,14 @@ collector reads, and the TUI often runs it as root. So:
   by root or by Kula's own user (`runtimeOwned`); the rootful Quadlet patterns skip
   `user.slice`, and the rootless one searches Kula's own user manager only. The socket-mode
   fallback (`findCgroupDir`) applies the same rule.
+- **Cgroups that cannot be read are reported, once.** A Kula in a container with a cgroup
+  namespace of its own (Docker's default on cgroup v2) reads another container's
+  `/proc/<pid>/cgroup` as `0::/../docker-<id>.scope`, a path from its namespace's root
+  upwards, and `/sys/fs/cgroup` holds its own subtree alone, so every container reports zero.
+  `cgroupOutsideNamespace` tells that case by the leading `/..`; `reportCgroups` logs it with
+  the fix (`--cgroupns host`) when none of the containers listed has a cgroup, and the
+  recovery once. In cgroups mode the same is logged at startup when PID 1, the host's under
+  `--pid host`, is outside the namespace.
 - **At most `maxContainers` (1,024) per sample.** Each adds about 66 bytes to every stored
   record. Past the cap, the containers whose names (IDs in cgroups mode) sort first are kept, so
   the set stays stable, and the cut is logged when it changes.
