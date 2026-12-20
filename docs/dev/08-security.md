@@ -35,9 +35,10 @@ wire.
   also minted sessions with auth disabled) does not come back.
 - **Behind TLS, only sessions issued over it** — each session records whether its cookie was
   issued with `Secure`. With [`web.tls`](#https-webtls) on, `LoadSessions` drops those that were
-  not (and those saved before the flag existed), and logs how many: such a cookie is also sent
-  to `http://`, in the clear, where the HTTPS port's redirect answers it. Users signed in before
-  `web.tls` was turned on sign in again (`TestLoadSessionsDropsThoseIssuedInTheClearBehindTLS`).
+  not (and those saved before the flag existed), and logs how many, not counting those it
+  drops anyway: such a cookie is also sent to `http://`, in the clear, where the HTTPS port's
+  redirect answers it. Users signed in before `web.tls` was turned on sign in again
+  (`TestLoadSessionsDropsThoseIssuedInTheClearBehindTLS`).
 - **SHA-256 token hashing at rest** — plaintext token only on the wire; only its hash is stored
   in `sessions.json` (mode `0600`).
 - **Sliding expiration** — a successful request extends the session by `session_timeout`.

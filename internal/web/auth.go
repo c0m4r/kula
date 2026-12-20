@@ -650,13 +650,6 @@ func (a *AuthManager) LoadSessions() error {
 		if !now.Before(sd.ExpiresAt) {
 			continue
 		}
-		// A cookie issued without Secure is sent to http:// too, where the
-		// HTTPS port's redirect answers it: a session that travels in the
-		// clear is not one to keep behind TLS.
-		if a.secureOnly && !sd.Secure {
-			inTheClear++
-			continue
-		}
 		credential, ok := a.credentialFingerprint(sd.Username)
 		if !ok || sd.Credential == "" || subtle.ConstantTimeCompare([]byte(sd.Credential), []byte(credential)) != 1 {
 			continue
@@ -683,6 +676,15 @@ func (a *AuthManager) LoadSessions() error {
 			if sess.expiresAt.After(deadline) {
 				sess.expiresAt = deadline
 			}
+		}
+		// A cookie issued without Secure is sent to http:// too, where the
+		// HTTPS port's redirect answers it: a session that travels in the
+		// clear is not one to keep behind TLS. Looked at last, so that the
+		// count in the log is of the sessions this alone dropped, and not of
+		// those of a removed user or past their lifetime as well.
+		if a.secureOnly && !sd.Secure {
+			inTheClear++
+			continue
 		}
 		// In hashed version, sd.Token is actually the hash
 		a.sessions[sd.Token] = sess

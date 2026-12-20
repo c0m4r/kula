@@ -1150,7 +1150,9 @@ func TestSessionsFileIsKulasOwn(t *testing.T) {
 // without the Secure flag is sent to http:// too, where the HTTPS port
 // answers it with a redirect. With web.tls on, a restart keeps only the
 // sessions whose cookie is a Secure one, and says how many it dropped; a
-// session saved before the flag existed counts as issued in the clear.
+// session saved before the flag existed counts as issued in the clear. The
+// count is of those sessions alone: one a restart drops anyway, as that of a
+// user since removed, is not among them.
 // Without web.tls every session is restored, as before.
 func TestLoadSessionsDropsThoseIssuedInTheClearBehindTLS(t *testing.T) {
 	tmpDir := t.TempDir()
@@ -1159,9 +1161,15 @@ func TestLoadSessionsDropsThoseIssuedInTheClearBehindTLS(t *testing.T) {
 		Enabled: true, Username: "admin", PasswordHash: HashPassword("secret", "salt", params), PasswordSalt: "salt",
 		Argon2: params, SessionTimeout: time.Hour,
 	}
-	before := NewAuthManager(cfg, tmpDir, false, config.SecurityConfig{})
+	withGuest := cfg
+	withGuest.Users = []config.UserConfig{{Username: "guest", PasswordHash: HashPassword("guest", "salt", params), PasswordSalt: "salt"}}
+	before := NewAuthManager(withGuest, tmpDir, false, config.SecurityConfig{})
 	clear, err := before.CreateSession("admin")
 	if err != nil {
+		t.Fatal(err)
+	}
+	// Signed in over plain HTTP too, and removed from the config since.
+	if _, err := before.CreateSession("guest"); err != nil {
 		t.Fatal(err)
 	}
 	secure, err := before.CreateSessionFor("admin", true)
