@@ -5,6 +5,13 @@ const check = (condition, message) => { if (!condition) throw new Error(message)
 const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
 const frame = () => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
 const { state } = await import('./js/app/state.js');
+// Wait until the history request in flight has been applied. An idle machine
+// takes a few milliseconds and a loaded one seconds, so the bound is one that
+// only a request that never ends reaches, not a duration to expect.
+const historySettled = async () => {
+    const deadline = performance.now() + 20000;
+    while (state.loadingHistory && performance.now() < deadline) await pause(2);
+};
 const { i18n } = await import('./js/app/i18n.js');
 const controls = await import('./js/app/controls.js');
 const data = await import('./js/app/charts-data.js');
@@ -1036,7 +1043,7 @@ for (let i = 0; i < 7200; i++) {
     sample.ts = new Date(now).toISOString();
     data.pushLiveSample(sample);
     if (state.loadingHistory) {
-        for (let waits = 0; state.loadingHistory && waits < 500; waits++) await pause(2);
+        await historySettled();
         check(!state.loadingHistory, 'Rolling refresh did not settle');
     }
     maxItems = Math.max(maxItems, state.dataBuffer.length);
@@ -1104,7 +1111,7 @@ for (let i = 0; i < 30 && state.historyStatus === 'failed'; i++) {
     const sample = structuredClone(state.lastSample);
     sample.ts = new Date(now).toISOString();
     data.pushLiveSample(sample);
-    for (let waits = 0; state.loadingHistory && waits < 500; waits++) await pause(2);
+    await historySettled();
 }
 check(state.historyStatus === 'complete' && now - failedAt <= 15000,
     'A failed rolling view was not loaded again within the failure retry delay');
@@ -1319,7 +1326,7 @@ const pushLive = async () => {
     const sample = structuredClone(state.lastSample);
     sample.ts = new Date(liveNow).toISOString();
     data.pushLiveSample(sample);
-    for (let waits = 0; state.loadingHistory && waits < 500; waits++) await pause(2);
+    await historySettled();
 };
 state.timeRange = 300; state.customFrom = state.customTo = null; state.historyViewEnd = null;
 await data.fetchHistory(300);
@@ -1417,7 +1424,7 @@ const renderedIds = section => layout.sectionCards(section).filter(card => card.
 const dashboardCards = () => Array.from(document.querySelectorAll('#dashboard-home .chart-card, #dashboard-home .gauge-card'));
 const sameIds = (a, b) => a.length === b.length && a.every((id, index) => id === b[index]);
 const settleHistory = async () => {
-    for (let waits = 0; state.loadingHistory && waits < 500; waits++) await pause(2);
+    await historySettled();
 };
 const noCardOrders = () => dashboardCards().every(card => getComputedStyle(card).order === '0');
 layout.setStoredCardOrder(null);
