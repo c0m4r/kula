@@ -65,6 +65,14 @@ func TestParseSize(t *testing.T) {
 		{"", 0, true},
 		{"100XB", 0, true},
 		{"abc", 0, true},
+		{"-5MB", 0, true},
+		{"NaNMB", 0, true},
+		{"InfGB", 0, true},
+		{"+InfGB", 0, true},
+		{"1e100GB", 0, true},
+		{"999999999999999999999GB", 0, true},
+		{"10MB garbage", 0, true},
+		{"10 MB", 10 * 1024 * 1024, false},
 	}
 
 	for _, tt := range tests {
@@ -904,6 +912,11 @@ func TestParseRetention(t *testing.T) {
 		{"abc", 0, true},
 		{"-1d", 0, true},
 		{"10", 0, true},
+		{"NaNd", 0, true},
+		{"Infd", 0, true},
+		{"+Infh", 0, true},
+		{"1e100d", 0, true},
+		{"999999999999999999d", 0, true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.input, func(t *testing.T) {

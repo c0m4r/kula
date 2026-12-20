@@ -129,6 +129,9 @@ func FuzzParseSize(f *testing.F) {
 	}
 
 	f.Fuzz(func(t *testing.T, s string) {
-		_, _ = parseSize(s) // must not panic
+		got, err := parseSize(s) // must not panic
+		if err == nil && got < 0 {
+			t.Fatalf("parseSize(%q) = %d, want a non-negative size or an error", s, got)
+		}
 	})
 }
