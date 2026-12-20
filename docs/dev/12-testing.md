@@ -163,6 +163,11 @@ without `cert` and `key`:
 - `TestSelfSignedStartFailsClosed`: a certificate Kula cannot write stops `Start` with the port
   closed, and a certificate without its key is not taken for none.
 
+`TestServeThatCannotServeHTTPSClosesItsStore` (`cmd/kula`) starts `kula serve`, under its
+sandbox, with a directory as `web.tls.key`: it must exit with status 1 and
+`… is not a regular file`, without saying that it started, and with the seek indexes a closed
+store saves.
+
 Tests never use the real `~/.kula`. A config loaded without a storage directory falls back from
 `/var/lib/kula` to `$HOME/.kula`, creating it and writing a probe file there, so a test that
 loads one gives it a directory of its own: `ownStorage` in `internal/config`, `KULA_DIRECTORY`

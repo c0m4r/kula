@@ -61,6 +61,12 @@ type Server struct {
 	ollamaMetaLim   *chatRateLimiter
 	hosts           *hostPolicy // nil: every Host is answered (see host_check.go)
 
+	// What Listen opened for Serve: the listeners, with web.tls each wrapped
+	// to speak TLS only, the plain side of each for the redirect server, and
+	// the scheme the log names them by.
+	listeners, plain []net.Listener
+	scheme           string
+
 	wsMu       sync.Mutex
 	wsCount    int
 	wsIPCounts map[string]int
@@ -553,7 +559,7 @@ func noStore(next http.Handler) http.Handler {
 // It performs no I/O and starts no goroutines, so tests can drive the exact
 // production middleware stack (logging → CORS → auth → CSRF → handlers, wrapped
 // by security headers and gzip) through httptest without binding a socket.
-// Start composes the same chain by calling this after wiring up its goroutines.
+// Listen composes the same chain by calling this after wiring up its goroutines.
 func (s *Server) buildHandler() http.Handler {
 	mux := http.NewServeMux()
 
@@ -657,7 +663,21 @@ func (s *Server) buildHandler() http.Handler {
 	return handler
 }
 
+// Start opens the listeners and serves on them until Shutdown: Listen, then
+// Serve.
 func (s *Server) Start() error {
+	if err := s.Listen(); err != nil {
+		return err
+	}
+	return s.Serve()
+}
+
+// Listen does all of Start that can keep the web server from starting: it
+// loads the sessions and the certificate of web.tls and opens the listeners,
+// which Serve then serves. `kula serve` calls it before it collects or
+// announces anything, so that an address in use or a certificate that cannot
+// be presented ends the start there, with the store closed.
+func (s *Server) Listen() error {
 	if !s.cfg.Enabled {
 		return nil
 	}
@@ -726,11 +746,10 @@ func (s *Server) Start() error {
 	if err != nil {
 		return err
 	}
-	scheme := "http"
-	var plain []net.Listener
+	s.scheme = "http"
 	if certs != nil {
-		scheme = "https"
-		listeners, plain = tlsListeners(listeners, newTLSConfig(certs), s.redirectSrv != nil)
+		s.scheme = "https"
+		listeners, s.plain = tlsListeners(listeners, newTLSConfig(certs), s.redirectSrv != nil)
 		leaf := certs.leaf()
 		log.Printf("TLS 1.3 only, with the certificate %s", describeCertificate(leaf))
 		if warning := validityWarning(leaf, time.Now()); warning != "" {
@@ -746,16 +765,27 @@ func (s *Server) Start() error {
 			log.Printf("Security Note: web.tls.hsts is on: a browser that trusts the certificate uses HTTPS only for this host name, on every port, and for its subdomains, for a year.")
 		}
 	}
-	for _, ln := range plain {
+	s.listeners = listeners
+	return nil
+}
+
+// Serve serves on the listeners Listen opened, until Shutdown, and returns
+// nil then. A server that Shutdown stopped first closes them and returns at
+// once.
+func (s *Server) Serve() error {
+	if len(s.listeners) == 0 {
+		return nil // the web server is disabled
+	}
+	for _, ln := range s.plain {
 		go func(ln net.Listener) { _ = s.redirectSrv.Serve(ln) }(ln)
 	}
 
-	errCh := make(chan error, len(listeners))
-	for _, ln := range listeners {
+	errCh := make(chan error, len(s.listeners))
+	for _, ln := range s.listeners {
 		if ln.Addr().Network() == "unix" {
 			log.Printf("Web UI listening on unix:%s%s", ln.Addr(), s.cfg.BasePath)
 		} else {
-			log.Printf("Web UI listening on %s://%s%s", scheme, ln.Addr(), s.cfg.BasePath)
+			log.Printf("Web UI listening on %s://%s%s", s.scheme, ln.Addr(), s.cfg.BasePath)
 		}
 		go func(ln net.Listener) {
 			errCh <- s.httpSrv.Serve(ln)

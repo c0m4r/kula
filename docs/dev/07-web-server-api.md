@@ -24,13 +24,19 @@ a shared middleware chain.
 
 ## Listeners
 
-`Server.Start()` opens either:
+`Server.Listen()` opens either:
 
 - **Dual-stack TCP** (IPv4 + IPv6) on `web.listen:web.port`, or
 - a **Unix domain socket** at `web.unix_socket` (with `unix_socket_mode`), in which case the TCP
   listener is not opened. Stale sockets are safely removed first (after confirming nothing is
-  listening). A socket whose mode cannot be set is closed (which removes it) and `Start` fails:
+  listening). A socket whose mode cannot be set is closed (which removes it) and `Listen` fails:
   left at the umask's mode it could admit clients `unix_socket_mode` keeps out.
+
+`Server.Serve()` then serves on those listeners until `Shutdown`. `Start()` is the two in a
+row, as the tests call it. `kula serve` calls `Listen` itself, before it collects a sample or
+logs that it started, so that everything that can keep the web server from starting (the
+sessions file aside, which only warns) fails there, with the store still to close; `Serve` runs
+in a goroutine, and an error from it ends Kula through its ordinary shutdown.
 
 `Server.Shutdown(ctx)` saves sessions to disk, closes the redirect server of
 `web.tls.redirect_http` at once, and gracefully stops the HTTP server (called with a 5-second
@@ -39,11 +45,11 @@ timeout on `SIGINT`/`SIGTERM`).
 ### HTTPS (`web.tls`)
 
 With `web.tls.enabled`, [`tls.go`](../../internal/web/tls.go) makes the TCP listeners HTTPS
-ones. `Start` gets the certificate (`openCertStore`) **before** `createListeners` opens a port,
+ones. `Listen` gets the certificate (`openCertStore`) **before** `createListeners` opens a port,
 so a pair it cannot present, or a self-signed certificate it cannot write, returns an error with
-the port never opened (`main` logs `Web server error: …` and exits). It then wraps every TCP
-listener, both of a dual-stack pair, in `tls.NewListener` (`tlsListeners`), so no listener is
-left serving in the clear. A plain-HTTP request on the port goes to the redirect server
+the port never opened (`runServe` logs `Web server error: …` and exits with status 1). It then
+wraps every TCP listener, both of a dual-stack pair, in `tls.NewListener` (`tlsListeners`), so
+no listener is left serving in the clear. A plain-HTTP request on the port goes to the redirect server
 ([below](#plain-http-on-the-https-port)); with `redirect_http: false` it fails the
 handshake, and `net/http` answers it with its own `400 Bad Request`
 (`Client sent an HTTP request to an HTTPS server.`) when its first five bytes are `GET /`,

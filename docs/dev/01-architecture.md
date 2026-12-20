@@ -50,13 +50,21 @@ the binary via `//go:embed`, so there are no runtime assets to ship.
    startup.
 3. **Build the collector** (`internal/collector`) and **storage store** (`internal/storage`).
 4. **Build the backup scheduler** (`internal/backup`) early so a bad cron fails fast.
-5. **Start the web server** (`internal/web`) in a goroutine (unless `web.enabled: false`).
+5. **Open the web server's listeners** (`Server.Listen`, unless `web.enabled: false`): what can
+   keep it from starting, an address in use or a certificate of `web.tls` it cannot present,
+   ends the start here, before anything is collected. `Server.Serve` then runs in a goroutine.
 6. Install **`signal.NotifyContext`** for `SIGINT`/`SIGTERM` and start the backup scheduler.
 7. **Start application collectors** (`coll.StartApplications()`).
 8. Run the **collection loop**: tick every interval → `Collect()` → `WriteSample()` →
    `BroadcastSample()`.
 9. On signal: wait up to 5 seconds for the collection loop to finish the sample it is on,
    stop the collector, shut down the web server with a 5-second timeout, then close the store.
+   A web server that stops serving on its own is logged and ends Kula the same way, with
+   status 1.
+
+Once the store is open, `runServe` returns its failures instead of calling `log.Fatalf`, which
+would skip the deferred `store.Close()` and leave the tiers without their headers and seek
+indexes written (`TestServeThatCannotServeHTTPSClosesItsStore`).
 
 ## Subsystems
 

@@ -260,7 +260,9 @@ func main() {
 
 	switch cmd {
 	case "serve":
-		runServe(cfg, configPath, osName, kernelVersion, cpuArch)
+		if code := runServe(cfg, configPath, osName, kernelVersion, cpuArch); code != 0 {
+			os.Exit(code)
+		}
 	case "tui":
 		runTUI(cfg, osName, kernelVersion, cpuArch)
 	case "inspect":
@@ -311,7 +313,11 @@ var (
 	openStore      = storage.NewStore
 )
 
-func runServe(cfg *config.Config, configPath string, osName, kernelVersion, cpuArch string) {
+// runServe runs `kula serve` until a signal stops it, and returns the exit
+// code. Once the store is open a failure returns, for the deferred Close to
+// run: log.Fatalf would leave the tiers without their headers and seek
+// indexes written.
+func runServe(cfg *config.Config, configPath string, osName, kernelVersion, cpuArch string) int {
 	cfg.Web.Version = version
 	cfg.Web.OS = osName
 	cfg.Web.Kernel = kernelVersion
@@ -341,19 +347,29 @@ func runServe(cfg *config.Config, configPath string, osName, kernelVersion, cpuA
 	if cfg.Backup.Enabled {
 		backupScheduler, err = backup.New(store, cfg.Storage.Directory, cfg.Backup)
 		if err != nil {
-			log.Fatalf("Failed to initialize backup scheduler: %v", err)
+			log.Printf("Failed to initialize backup scheduler: %v", err)
+			return 1
 		}
 	}
 
 	var server *web.Server
+	// serveFailed gets the error of a web server that stops serving on its
+	// own. Nothing is sent when Shutdown stops it.
+	serveFailed := make(chan error, 1)
 	if cfg.Web.Enabled {
 
 		server = web.NewServer(cfg.Web, cfg.Global, coll, store, cfg.Storage.Directory, cfg.Ollama)
 
-		// Start web server
+		// What can keep the web server from starting (the address, the
+		// certificate of web.tls) does so here, before a sample is collected
+		// or Kula says that it started.
+		if err := server.Listen(); err != nil {
+			log.Printf("Web server error: %v", err)
+			return 1
+		}
 		go func() {
-			if err := server.Start(); err != nil {
-				log.Fatalf("Web server error: %v", err)
+			if err := server.Serve(); err != nil {
+				serveFailed <- err
 			}
 		}()
 	} else {
@@ -410,9 +426,16 @@ func runServe(cfg *config.Config, configPath string, osName, kernelVersion, cpuA
 		}
 	}()
 
-	<-ctx.Done()
+	exitCode := 0
+	select {
+	case <-ctx.Done():
+		log.Println("Shutting down...")
+	case err := <-serveFailed:
+		log.Printf("Web server error: %v", err)
+		exitCode = 1
+		stop() // ends the collection loop, as a signal does
+	}
 
-	log.Println("Shutting down...")
 	// The loop ends with the context, but may be in the middle of a sample.
 	// Wait for it, so the deferred store.Close() does not close the tiers
 	// under its write. Not forever: a collection stuck on the host (a hung
@@ -431,6 +454,7 @@ func runServe(cfg *config.Config, configPath string, osName, kernelVersion, cpuA
 			log.Printf("Web server shutdown error: %v", err)
 		}
 	}
+	return exitCode
 }
 
 func runTUI(cfg *config.Config, osName, kernelVersion, cpuArch string) {

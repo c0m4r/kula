@@ -290,6 +290,10 @@ the root `kula` package, for its version).
 - An API route is mounted through `logged()` (`buildHandler`): the access log is its outermost
   layer, so a request that CORS, auth or CSRF refuses has its line
   (`TestAccessLogShowsRefusedRequests`).
+- Once the store is open, `runServe` returns a failure and never calls `log.Fatalf`, which
+  skips the deferred `store.Close()`. What can keep the web server from starting goes in
+  `Server.Listen`, which `kula serve` calls before it collects or says that it started
+  (`TestServeThatCannotServeHTTPSClosesItsStore`).
 - Published installers (`addons/install.sh`, `install_v2.sh`, …) never change: copies of the
   instructions pin their sha256. Changes go into a new `install_vN.sh`, and the URL and pinned
   checksum in README, `docs/user/02-installation.md` and `landing/` move to it.

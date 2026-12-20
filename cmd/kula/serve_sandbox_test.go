@@ -641,3 +641,48 @@ func TestServeStartsWhenTheSandboxCannotBeEnforced(t *testing.T) {
 		t.Errorf("exit %d; want a warning and Kula started unconfined:\n%s", code, logText)
 	}
 }
+
+// TestServeThatCannotServeHTTPSClosesItsStore: a certificate Kula cannot
+// present ends `kula serve` with status 1 before it collects anything or
+// says that it started, and with the store closed, which the seek indexes it
+// saves then show. The web server used to fail on a goroutine of its own,
+// after "started", and to exit from there, the tiers left as they were.
+//
+// The key here is a directory, which the sandbox refuses to open as
+// "permission denied": the error says what is wrong with the path all the
+// same.
+func TestServeThatCannotServeHTTPSClosesItsStore(t *testing.T) {
+	if os.Getenv("KULA_TEST_SERVE_ARGS") != "" {
+		runServeMain()
+	}
+
+	dir := t.TempDir()
+	certPath, _, _ := writeTestCertificate(t, filepath.Join(dir, "tls"))
+	keyDir := filepath.Join(dir, "tls", "key")
+	if err := os.Mkdir(keyDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	ln := listenTCP(t)
+	port := portOf(ln)
+	_ = ln.Close()
+	storageDir := filepath.Join(dir, "storage")
+	configPath := filepath.Join(dir, "config.yaml")
+	cfg := fmt.Sprintf("storage:\n  directory: %q\nweb:\n  listen: 127.0.0.1\n  port: %d\n  tls:\n    enabled: true\n    cert: %q\n    key: %q\napplications:\n  containers:\n    enabled: false\n",
+		storageDir, port, certPath, keyDir)
+	if err := os.WriteFile(configPath, []byte(cfg), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	cmd, logPath := startKula(t, "TestServeThatCannotServeHTTPSClosesItsStore", dir, "-config", configPath, "serve")
+	code := waitExit(cmd, 15*time.Second)
+	logText := readLog(t, logPath)
+	if want := "Web server error: web.tls.key: " + keyDir + " is not a regular file"; code != 1 || !strings.Contains(logText, want) {
+		t.Errorf("exit %d; want 1 and %q in the log:\n%s", code, want, logText)
+	}
+	if strings.Contains(logText, "started (collecting") {
+		t.Errorf("Kula said that it started, and did not:\n%s", logText)
+	}
+	if _, err := os.Stat(filepath.Join(storageDir, "tier_0.idx")); err != nil {
+		t.Errorf("the store was not closed, its seek index is not saved: %v\n%s", err, logText)
+	}
+}
