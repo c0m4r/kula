@@ -316,12 +316,16 @@ it. Failed handshakes are logged only at `web.logging.level: debug`, as
    refused as another origin (`CSRF-005`, `WS-003`).
 
    With Kula's self-signed certificate, give the scanner a copy of it to trust in
-   `SSL_CERT_FILE`, and name the target as the certificate does: `localhost` on the same
-   machine, `kula.local` from another, through a hosts-file entry or `-connect`:
+   `SSL_CERT_FILE`, with `SSL_CERT_DIR` set to an empty directory, so that it trusts that
+   certificate and no system root (`SSL_CERT_FILE` alone adds the roots of `/etc/ssl/certs`).
+   Name the target as the certificate does: `localhost` on the same machine, `kula.local` from
+   another, through a hosts-file entry or `-connect`:
 
    ```bash
-   SSL_CERT_FILE=$PWD/kula.pem ./kula-scan -expect tls,tls13,pq https://localhost:27960
-   SSL_CERT_FILE=$PWD/kula.pem ./kula-scan -expect tls,tls13,pq -connect 192.0.2.10:27960 https://kula.local:27960
+   mkdir -p empty-roots
+   export SSL_CERT_FILE=$PWD/kula.pem SSL_CERT_DIR=$PWD/empty-roots
+   ./kula-scan -expect tls,tls13,pq https://localhost:27960
+   ./kula-scan -expect tls,tls13,pq -connect 192.0.2.10:27960 https://kula.local:27960
    ```
 
    `-insecure` skips the scanner's verification instead, and `TLS-004` then warns that the
