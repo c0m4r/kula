@@ -1071,11 +1071,98 @@ func TestOllamaBackendErrorsStayInTheLog(t *testing.T) {
 	rr := httptest.NewRecorder()
 	srv.handleOllamaChat(rr, httptest.NewRequest(http.MethodPost, "/api/ollama/chat", strings.NewReader(`{"prompt":"x"}`)))
 	body := rr.Body.String()
-	if !strings.Contains(body, "event: error\ndata: \""+ollamaChatFailed) || strings.Contains(body, "Injected") || strings.Contains(body, port(failing.URL)) {
+	if !strings.Contains(body, "event: error\ndata: \""+chatFailBackend+"\"\n") || strings.Contains(body, "Injected") || strings.Contains(body, port(failing.URL)) {
 		t.Errorf("chat with a failing backend streamed %q", body)
 	}
 	if !strings.Contains(logged.String(), `internal\r\nX-Injected: detail`) || strings.Contains(logged.String(), "\nX-Injected") {
 		t.Errorf("the backend's answer is not in the log, escaped:\n%s", logged.String())
+	}
+}
+
+// TestChatFailureIsNamedByKind: the error event that ends a failed chat names
+// the kind of failure, so the panel can tell a backend that is not running
+// from one that answered with an error and from an answer that ran into
+// ollama.timeout, which bounds a round to its last byte: what streamed before
+// the limit has reached the client.
+func TestChatFailureIsNamedByKind(t *testing.T) {
+	log.SetOutput(io.Discard)
+	defer log.SetOutput(os.Stderr)
+
+	// A backend that has stopped answering: its handler returns once the
+	// chat is over (a server does not see the client leave while the request
+	// body is unread).
+	var over chan struct{}
+	stalled := func(http.ResponseWriter, *http.Request) { <-over }
+	down := httptest.NewServer(http.NotFoundHandler())
+	down.Close()
+
+	chat := func(url, timeout, api string, handler http.HandlerFunc) (events []sseEvent) {
+		t.Helper()
+		over = make(chan struct{})
+		if handler != nil {
+			backend := httptest.NewServer(handler)
+			defer backend.Close()
+			url = backend.URL
+		}
+		defer close(over)
+		srv := &Server{ollama: newOllamaClient(config.OllamaConfig{Enabled: true, URL: url, Model: "m1", Timeout: timeout})}
+		srv.ollama.detectedAPI = api
+		rr := httptest.NewRecorder()
+		srv.handleOllamaChat(rr, httptest.NewRequest(http.MethodPost, "/api/ollama/chat", strings.NewReader(`{"prompt":"x"}`)))
+		return sseStream(t, rr.Body.String())
+	}
+	partial := func(line string) http.HandlerFunc {
+		return func(w http.ResponseWriter, r *http.Request) {
+			_, _ = fmt.Fprint(w, line)
+			w.(http.Flusher).Flush()
+			stalled(w, r)
+		}
+	}
+
+	for _, tt := range []struct {
+		name, timeout, api string
+		url                string
+		handler            http.HandlerFunc
+		want, text         string
+	}{
+		{name: "nothing listens", timeout: "5s", url: down.URL, want: chatFailUnreachable},
+		{name: "a 500", timeout: "5s", want: chatFailBackend, handler: func(w http.ResponseWriter, r *http.Request) {
+			http.Error(w, "boom", http.StatusInternalServerError)
+		}},
+		{name: "a 404, as for a model the backend lacks", timeout: "5s", want: chatFailBackend, handler: func(w http.ResponseWriter, r *http.Request) {
+			http.Error(w, `{"error":"model 'm1' not found"}`, http.StatusNotFound)
+		}},
+		{name: "a line longer than the proxy reads", timeout: "5s", want: chatFailBackend, handler: func(w http.ResponseWriter, r *http.Request) {
+			_, _ = fmt.Fprintf(w, `{"message":{"content":"%s"},"done":true}`+"\n", strings.Repeat("a", 70*1024))
+		}},
+		{name: "no answer within the limit", timeout: "200ms", want: chatFailTimeout, handler: stalled},
+		{name: "an answer cut at the limit", timeout: "300ms", want: chatFailTimeout, text: "half an ans",
+			handler: partial(`{"message":{"content":"half an ans"},"done":false}` + "\n")},
+		{name: "an OpenAI-compatible answer cut at the limit", timeout: "300ms", api: "openai", want: chatFailTimeout, text: "half an ans",
+			handler: partial(`data: {"choices":[{"delta":{"content":"half an ans"}}]}` + "\n\n")},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			events := chat(tt.url, tt.timeout, tt.api, tt.handler)
+			var failures []string
+			text := ""
+			for _, e := range events {
+				switch e.event {
+				case "error":
+					failures = append(failures, e.data)
+				case "message":
+					text += e.data
+				}
+			}
+			if len(failures) != 1 || failures[0] != tt.want {
+				t.Errorf("error events %q, want one %q", failures, tt.want)
+			}
+			if text != tt.text {
+				t.Errorf("answer text %q, want %q", text, tt.text)
+			}
+			if last := events[len(events)-1]; last.event != "done" {
+				t.Errorf("the stream ended with %q, not done", last.event)
+			}
+		})
 	}
 }
 

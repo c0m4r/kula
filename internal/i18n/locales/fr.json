@@ -171,6 +171,8 @@
     "ai_stopped": "Arrêté.",
     "ai_error_network": "Kula n'a pas répondu. Vérifiez la connexion.",
     "ai_error_backend": "Le backend IA n'a pas répondu. Ollama est-il lancé ? Le journal de Kula contient les détails.",
+    "ai_error_backend_failed": "Le backend IA a répondu par une erreur. Le journal de Kula contient les détails.",
+    "ai_error_timeout": "La réponse a dépassé le délai autorisé (ollama.timeout) et a été interrompue.",
     "ai_error_rate_limited": "Trop de questions. Réessayez dans une minute.",
     "ai_error_busy": "L'assistant est occupé par d'autres questions. Réessayez dans un instant.",
     "ai_error_disabled": "L'assistant IA est désactivé sur ce serveur.",

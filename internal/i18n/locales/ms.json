@@ -171,6 +171,8 @@
     "ai_stopped": "Dihentikan.",
     "ai_error_network": "Kula tidak menjawab. Periksa sambungan.",
     "ai_error_backend": "Backend AI tidak menjawab. Adakah Ollama sedang berjalan? Log Kula mengandungi butirannya.",
+    "ai_error_backend_failed": "Backend AI menjawab dengan ralat. Log Kula mengandungi butirannya.",
+    "ai_error_timeout": "Jawapan mengambil masa lebih lama daripada had masa (ollama.timeout) dan dihentikan.",
     "ai_error_rate_limited": "Terlalu banyak soalan. Cuba lagi dalam seminit.",
     "ai_error_busy": "Pembantu sedang sibuk dengan soalan lain. Cuba lagi sebentar lagi.",
     "ai_error_disabled": "Pembantu AI dinyahdayakan pada pelayan ini.",

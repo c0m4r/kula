@@ -1088,7 +1088,7 @@ async function streamChat(sess, stream, prompt, history) {
                 case 'done':
                     break read;
                 case 'error':
-                    throw new ChatError(chatErrorKey({ stream: true }));
+                    throw new ChatError(chatErrorKey({ stream: true, code: data }));
                 case 'model':
                     if (data) msg.model = data;
                     break;

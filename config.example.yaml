@@ -499,5 +499,7 @@ ollama:
   enabled: false
   url: "http://localhost:11434"
   model: "gemma4:e4b"
-  # Maximum time to wait for the model to finish streaming (default: 300s)
+  # Longest one request to the model may take, from sending it to the last
+  # byte of its streamed answer; an answer still being written then is cut.
+  # A chat that fetches history makes up to five requests (120s when left out)
   timeout: "300s"

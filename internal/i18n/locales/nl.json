@@ -171,6 +171,8 @@
     "ai_stopped": "Gestopt.",
     "ai_error_network": "Kula antwoordde niet. Controleer de verbinding.",
     "ai_error_backend": "De AI-backend antwoordde niet. Draait Ollama? Het Kula-logboek bevat de details.",
+    "ai_error_backend_failed": "De AI-backend antwoordde met een fout. Het Kula-logboek bevat de details.",
+    "ai_error_timeout": "Het antwoord duurde langer dan de tijdslimiet (ollama.timeout) en is afgebroken.",
     "ai_error_rate_limited": "Te veel vragen. Probeer het over een minuut opnieuw.",
     "ai_error_busy": "De assistent is bezig met andere vragen. Probeer het zo opnieuw.",
     "ai_error_disabled": "De AI-assistent is uitgeschakeld op deze server.",

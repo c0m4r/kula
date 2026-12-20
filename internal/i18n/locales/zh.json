@@ -171,6 +171,8 @@
     "ai_stopped": "已停止。",
     "ai_error_network": "Kula 没有响应。请检查连接。",
     "ai_error_backend": "AI 后端没有响应。Ollama 是否正在运行？详情请查看 Kula 日志。",
+    "ai_error_backend_failed": "AI 后端返回了错误。详情请查看 Kula 日志。",
+    "ai_error_timeout": "回答用时超过了时间限制（ollama.timeout），已被中断。",
     "ai_error_rate_limited": "问题过多。请一分钟后再试。",
     "ai_error_busy": "助手正忙于处理其他问题。请稍后再试。",
     "ai_error_disabled": "此服务器已禁用 AI 助手。",

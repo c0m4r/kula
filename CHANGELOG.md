@@ -33,6 +33,7 @@ Types of changes: Added, Changed, Deprecated, Removed, Fixed, Security
 - A client that leaves mid-response no longer logs a `JSON encode error`
 - `web.listen` accepts an IPv6 address without brackets
 - Charts in one view tick their time axis in the same unit, whatever the card's width
+- AI assistant: an answer cut at `ollama.timeout` says so
 
 ## [0.22.0] - 2026-11-14
 

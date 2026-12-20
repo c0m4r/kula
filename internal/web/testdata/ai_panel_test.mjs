@@ -293,7 +293,7 @@ try {
     answer = await ask('fail');
     assert.ok(answer.error, 'no error shown');
     assert.doesNotMatch(answer.error, /127\.0\.0\.1|exploded/);
-    assert.equal(answer.error, `⚠ ${en.ai_error_backend}`);
+    assert.equal(answer.error, `⚠ ${en.ai_error_backend_failed}`, 'a backend that answered with an error is not said to be down');
     assert.deepEqual(answer.actions, ['retry'], 'a failed answer offers no Retry');
     assert.equal(answer.typing, false);
 

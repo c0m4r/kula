@@ -30,9 +30,33 @@ import (
 // "llama3:latest", "library/llama3.1", or "hf.co/user/model:Q4_K_M".
 var ollamaModelNameRe = regexp.MustCompile(`^[A-Za-z0-9._:/-]{1,200}$`)
 
-// ollamaChatFailed is all a client learns of a failed chat; the server log
-// has the detail.
-const ollamaChatFailed = "AI backend request failed; the server log has the details"
+// The data of the error event that ends a failed chat. The kind of failure is
+// all a client learns of it, and the dashboard words each in its own
+// language; the server log has the detail.
+const (
+	// chatFailTimeout: a round took longer than ollama.timeout, which bounds
+	// it from the request to the last byte of the answer.
+	chatFailTimeout = "timeout"
+	// chatFailUnreachable: no connection to the backend was made.
+	chatFailUnreachable = "unreachable"
+	// chatFailBackend: the backend answered with a status other than 200, or
+	// with a stream that could not be read.
+	chatFailBackend = "failed"
+)
+
+// chatFailure names the kind of failure err is, for the error event.
+func chatFailure(err error) string {
+	var timeout interface{ Timeout() bool }
+	var op *net.OpError
+	switch {
+	case errors.Is(err, context.DeadlineExceeded), errors.As(err, &timeout) && timeout.Timeout():
+		return chatFailTimeout
+	case errors.As(err, &op) && op.Op == "dial":
+		return chatFailUnreachable
+	default:
+		return chatFailBackend
+	}
+}
 
 // ollamaLangRe matches the language tags the dashboard sends ("en", "pt-BR").
 var ollamaLangRe = regexp.MustCompile(`^[A-Za-z]{2,3}(-[A-Za-z0-9]{2,8})?$`)
@@ -552,9 +576,10 @@ func (s *Server) handleOllamaChat(w http.ResponseWriter, r *http.Request) {
 	err := s.ollama.streamChat(r.Context(), model, messages, tools, toolExecutor, withoutTools, w, flusher, debugLog)
 	if err != nil {
 		// The detail (the backend's address, its answer) is for the operator;
-		// the client, who may be anyone with auth off, learns only that it failed.
+		// the client, who may be anyone with auth off, learns only what kind
+		// of failure it was.
 		log.Printf("[Ollama] stream error: %q", err.Error())
-		writeSSE(w, "error", ollamaChatFailed)
+		writeSSE(w, "error", chatFailure(err))
 		flusher.Flush()
 	}
 

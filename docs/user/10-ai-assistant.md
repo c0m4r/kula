@@ -20,7 +20,7 @@ ollama:
   enabled: true
   url: "http://localhost:11434"   # must be a loopback address
   model: "gemma4:e4b"
-  timeout: "300s"                 # max time to wait for a streaming response
+  timeout: "300s"                 # longest one request to the model may take, its answer included
 ```
 
 > **Security:** the `url` is validated at config load time to allow only loopback addresses
@@ -49,8 +49,9 @@ When enabled, a 🤖 button appears in the dashboard header.
 - **Stop and Retry** — while an answer is written, **Send** becomes **Stop**, which ends it and
   keeps what arrived. The answer says what it is waiting for ("Waiting for *model*…",
   "Thinking…", "Fetching CPU Usage (-6h)…") and counts the seconds of a long wait. A failed
-  answer says why (backend down, too many questions, signed out) and offers **Retry**; a failed
-  question is not sent to the model again with the next one.
+  answer says why (the backend not running, the backend answering with an error, an answer
+  that took longer than `timeout`, too many questions, signed out) and offers **Retry**; a
+  failed question is not sent to the model again with the next one.
 - **Data used** — under an answer, the history the model fetched for it.
 - **Agentic tool calling** — the model can call a `get_metrics` tool to pull historical time
   series for `cpu`, `memory`, `swap`, `load`, `network`, `disk_io`, `disk_space` or `gpu` on
@@ -92,7 +93,13 @@ Kula proxies to Ollama through a hardened endpoint (`/api/ollama/*`). The proxy:
 - **Rate-limits** — 10 chat requests per IP per minute; 60 metadata (model list/context)
   requests per IP per minute; at most 4 chats answered at once, from all clients together.
 - **Caps bodies & responses** — chat request body max 32 KB (the panel leaves out the oldest
-  turns of a long conversation to stay under it); Ollama response stream max 10 MB.
+  turns of a long conversation to stay under it); at most 10 MB is read of each answer of the
+  backend's, reasoning included, and a chat turn takes up to five (see the tool loop below).
+- **Bounds each request in time** — `timeout` covers one request to the model from sending it
+  to the last byte of its streamed answer, not only the wait for the first word. An answer
+  still being written when it runs out is cut: the panel keeps what arrived and says that the
+  time limit was reached. A chat turn that fetches history makes several requests, each with
+  the whole `timeout`.
 - **Limits the tool loop** — a chat turn asks the model at most 5 times: up to 8 `get_metrics`
   calls in each of the first four rounds, and the fifth without the tool, so a model that
   keeps fetching still ends with an answer.
@@ -100,8 +107,9 @@ Kula proxies to Ollama through a hardened endpoint (`/api/ollama/*`). The proxy:
   address that is not loopback is refused even when the name resolves to one, and a redirect
   is not followed: the request fails, and the Kula log names the redirect target, so you can
   set `ollama.url` to that address instead.
-- **Keeps backend errors in the log** — when the backend is down or answers with an error, the
-  browser is told only that the request failed; the Kula log has the details.
+- **Keeps backend errors in the log** — when the backend is down, answers with an error or
+  runs into `timeout`, the browser is told only which of the three happened; the Kula log has
+  the details.
 
 See the developer [Web Server & API](../dev/07-web-server-api.md) and
 [Security Model](../dev/08-security.md) for the full picture.
@@ -110,7 +118,8 @@ See the developer [Web Server & API](../dev/07-web-server-api.md) and
 
 Smaller instruction-tuned models (3–8B) respond quickly and are usually sufficient for
 interpreting metrics. Larger models give better analysis at the cost of latency — raise
-`timeout` if a large model streams slowly.
+`timeout` if a large model streams slowly: it has to cover the whole answer, and the panel
+says so when an answer was cut at it.
 
 Prefer a model that supports tool calling, such as `qwen3:4b` or `llama3.2:3b`: only such a
 model can fetch history with `get_metrics`. (Ollama's model library marks them with a "tools"

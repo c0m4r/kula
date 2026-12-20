@@ -171,6 +171,8 @@
     "ai_stopped": "Interrotto.",
     "ai_error_network": "Kula non ha risposto. Controlla la connessione.",
     "ai_error_backend": "Il backend AI non ha risposto. Ollama è in esecuzione? Il log di Kula contiene i dettagli.",
+    "ai_error_backend_failed": "Il backend AI ha risposto con un errore. Il log di Kula contiene i dettagli.",
+    "ai_error_timeout": "La risposta ha richiesto più tempo del limite consentito (ollama.timeout) ed è stata interrotta.",
     "ai_error_rate_limited": "Troppe domande. Riprova tra un minuto.",
     "ai_error_busy": "L'assistente è occupato con altre domande. Riprova tra poco.",
     "ai_error_disabled": "L'assistente AI è disattivato su questo server.",

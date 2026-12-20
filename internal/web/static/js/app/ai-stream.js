@@ -89,12 +89,17 @@ export function modelTurns(messages) {
 
 /**
  * chatErrorKey names the locale string for a failed chat: a network failure,
- * an error event in the stream (the backend failed), or a refused request
- * with its HTTP status and the server's error code.
+ * an error event in the stream, whose data is the kind of failure
+ * (chatFailure in internal/web/ollama.go), or a refused request with its
+ * HTTP status and the server's error code.
  */
 export function chatErrorKey({ network = false, stream = false, status = 0, code = '' } = {}) {
     if (network) return 'ai_error_network';
-    if (stream) return 'ai_error_backend';
+    if (stream) {
+        if (code === 'timeout') return 'ai_error_timeout';
+        if (code === 'unreachable') return 'ai_error_backend';
+        return 'ai_error_backend_failed';
+    }
     switch (code) {
     case 'rate_limited': return 'ai_error_rate_limited';
     case 'busy': return 'ai_error_busy';

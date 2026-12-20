@@ -171,6 +171,8 @@
     "ai_stopped": "Đã dừng.",
     "ai_error_network": "Kula không phản hồi. Hãy kiểm tra kết nối.",
     "ai_error_backend": "Backend AI không phản hồi. Ollama có đang chạy không? Nhật ký của Kula có chi tiết.",
+    "ai_error_backend_failed": "Backend AI trả về lỗi. Nhật ký của Kula có chi tiết.",
+    "ai_error_timeout": "Câu trả lời mất nhiều thời gian hơn giới hạn cho phép (ollama.timeout) và đã bị ngắt.",
     "ai_error_rate_limited": "Quá nhiều câu hỏi. Vui lòng thử lại sau một phút.",
     "ai_error_busy": "Trợ lý đang bận với các câu hỏi khác. Vui lòng thử lại sau giây lát.",
     "ai_error_disabled": "Trợ lý AI đã bị tắt trên máy chủ này.",

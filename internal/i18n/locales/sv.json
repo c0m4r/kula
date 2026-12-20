@@ -171,6 +171,8 @@
     "ai_stopped": "Stoppad.",
     "ai_error_network": "Kula svarade inte. Kontrollera anslutningen.",
     "ai_error_backend": "AI-backenden svarade inte. Körs Ollama? Kula-loggen innehåller detaljerna.",
+    "ai_error_backend_failed": "AI-backenden svarade med ett fel. Kula-loggen innehåller detaljerna.",
+    "ai_error_timeout": "Svaret tog längre tid än tidsgränsen (ollama.timeout) och avbröts.",
     "ai_error_rate_limited": "För många frågor. Försök igen om en minut.",
     "ai_error_busy": "Assistenten är upptagen med andra frågor. Försök igen om en stund.",
     "ai_error_disabled": "AI-assistenten är inaktiverad på den här servern.",

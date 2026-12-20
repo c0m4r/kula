@@ -171,6 +171,8 @@
     "ai_stopped": "停止しました。",
     "ai_error_network": "Kulaから応答がありません。接続を確認してください。",
     "ai_error_backend": "AIバックエンドから応答がありません。Ollamaは起動していますか？詳細はKulaのログを確認してください。",
+    "ai_error_backend_failed": "AIバックエンドがエラーを返しました。詳細はKulaのログを確認してください。",
+    "ai_error_timeout": "回答が制限時間（ollama.timeout）を超えたため、途中で打ち切られました。",
     "ai_error_rate_limited": "質問が多すぎます。1分後に再試行してください。",
     "ai_error_busy": "アシスタントは他の質問に対応中です。しばらくしてから再試行してください。",
     "ai_error_disabled": "このサーバーではAIアシスタントが無効になっています。",

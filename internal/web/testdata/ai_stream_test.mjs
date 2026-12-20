@@ -219,7 +219,12 @@ test('only answered questions go back to the model, so turns alternate', () => {
 
 test('a failed chat names a message for its cause', () => {
     assert.equal(chatErrorKey({ network: true }), 'ai_error_network');
-    assert.equal(chatErrorKey({ stream: true }), 'ai_error_backend');
+    // An error event names the kind of failure; one it does not know is the backend's.
+    assert.equal(chatErrorKey({ stream: true, code: 'unreachable' }), 'ai_error_backend');
+    assert.equal(chatErrorKey({ stream: true, code: 'timeout' }), 'ai_error_timeout');
+    assert.equal(chatErrorKey({ stream: true, code: 'failed' }), 'ai_error_backend_failed');
+    assert.equal(chatErrorKey({ stream: true }), 'ai_error_backend_failed');
+    assert.equal(chatErrorKey({ stream: true, code: 'rate_limited' }), 'ai_error_backend_failed');
     assert.equal(chatErrorKey({ status: 429, code: 'rate_limited' }), 'ai_error_rate_limited');
     assert.equal(chatErrorKey({ status: 429, code: 'busy' }), 'ai_error_busy');
     assert.equal(chatErrorKey({ status: 429 }), 'ai_error_rate_limited');

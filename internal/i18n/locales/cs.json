@@ -171,6 +171,8 @@
     "ai_stopped": "Zastaveno.",
     "ai_error_network": "Kula neodpovídá. Zkontrolujte připojení.",
     "ai_error_backend": "Backend AI neodpovídá. Běží Ollama? Podrobnosti najdete v logu Kula.",
+    "ai_error_backend_failed": "Backend AI odpověděl chybou. Podrobnosti najdete v logu Kula.",
+    "ai_error_timeout": "Odpověď trvala déle, než dovoluje časový limit (ollama.timeout), a byla ukončena.",
     "ai_error_rate_limited": "Příliš mnoho dotazů. Zkuste to za minutu.",
     "ai_error_busy": "Asistent je zaneprázdněn jinými dotazy. Zkuste to za chvíli.",
     "ai_error_disabled": "AI asistent je na tomto serveru vypnutý.",

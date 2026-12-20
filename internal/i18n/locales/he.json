@@ -171,6 +171,8 @@
     "ai_stopped": "נעצר.",
     "ai_error_network": "Kula לא הגיבה. בדוק את החיבור.",
     "ai_error_backend": "שירות הבינה המלאכותית לא הגיב. האם Ollama פועל? הפרטים נמצאים ביומן של Kula.",
+    "ai_error_backend_failed": "שירות הבינה המלאכותית השיב בשגיאה. הפרטים נמצאים ביומן של Kula.",
+    "ai_error_timeout": "התשובה ארכה יותר ממגבלת הזמן (ollama.timeout) ונקטעה.",
     "ai_error_rate_limited": "יותר מדי שאלות. נסה שוב בעוד דקה.",
     "ai_error_busy": "העוזר עסוק בשאלות אחרות. נסה שוב בעוד רגע.",
     "ai_error_disabled": "עוזר הבינה המלאכותית מושבת בשרת זה.",

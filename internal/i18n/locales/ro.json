@@ -171,6 +171,8 @@
     "ai_stopped": "Oprit.",
     "ai_error_network": "Kula nu a răspuns. Verifică conexiunea.",
     "ai_error_backend": "Backendul AI nu a răspuns. Rulează Ollama? Detaliile sunt în jurnalul Kula.",
+    "ai_error_backend_failed": "Backendul AI a răspuns cu o eroare. Detaliile sunt în jurnalul Kula.",
+    "ai_error_timeout": "Răspunsul a durat mai mult decât limita de timp (ollama.timeout) și a fost întrerupt.",
     "ai_error_rate_limited": "Prea multe întrebări. Încearcă din nou peste un minut.",
     "ai_error_busy": "Asistentul este ocupat cu alte întrebări. Încearcă din nou în curând.",
     "ai_error_disabled": "Asistentul AI este dezactivat pe acest server.",

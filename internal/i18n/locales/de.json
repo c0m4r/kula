@@ -171,6 +171,8 @@
     "ai_stopped": "Gestoppt.",
     "ai_error_network": "Kula hat nicht geantwortet. Bitte die Verbindung prüfen.",
     "ai_error_backend": "Das KI-Backend hat nicht geantwortet. Läuft Ollama? Details stehen im Kula-Log.",
+    "ai_error_backend_failed": "Das KI-Backend hat mit einem Fehler geantwortet. Details stehen im Kula-Log.",
+    "ai_error_timeout": "Die Antwort hat länger gedauert als das Zeitlimit (ollama.timeout) und wurde abgebrochen.",
     "ai_error_rate_limited": "Zu viele Fragen. Bitte in einer Minute erneut versuchen.",
     "ai_error_busy": "Der Assistent ist mit anderen Fragen beschäftigt. Bitte gleich erneut versuchen.",
     "ai_error_disabled": "Der KI-Assistent ist auf diesem Server deaktiviert.",

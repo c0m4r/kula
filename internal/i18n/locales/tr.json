@@ -171,6 +171,8 @@
     "ai_stopped": "Durduruldu.",
     "ai_error_network": "Kula yanıt vermedi. Bağlantıyı kontrol edin.",
     "ai_error_backend": "YZ arka ucu yanıt vermedi. Ollama çalışıyor mu? Ayrıntılar Kula günlüğünde.",
+    "ai_error_backend_failed": "YZ arka ucu bir hatayla yanıt verdi. Ayrıntılar Kula günlüğünde.",
+    "ai_error_timeout": "Yanıt, zaman sınırından (ollama.timeout) uzun sürdü ve kesildi.",
     "ai_error_rate_limited": "Çok fazla soru. Bir dakika sonra tekrar deneyin.",
     "ai_error_busy": "Asistan başka sorularla meşgul. Birazdan tekrar deneyin.",
     "ai_error_disabled": "YZ asistanı bu sunucuda devre dışı.",
