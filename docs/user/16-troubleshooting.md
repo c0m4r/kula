@@ -225,7 +225,10 @@ the certificate, or an intermediate, is too weak for Kula to present
 ([requirements](17-https.md#certificate-requirements)): get a new one with a new key, for
 instance [ECDSA P-384](17-https.md#a-certificate-from-a-certificate-authority).
 `web.tls.key: … is not a regular file` names a directory, FIFO or device where the file should
-be. A `Failed to load config: web.tls…` error names a missing, relative or conflicting setting.
+be. `web.tls.key … is protected by a passphrase` is a key Kula cannot read, as it has no way to
+ask for the passphrase: write the key without one, readable by Kula alone
+(`openssl pkey -in privkey.pem -out privkey-plain.pem`, which asks for it once). A
+`Failed to load config: web.tls…` error names a missing, relative or conflicting setting.
 
 **A renewed certificate is not presented.** Kula looks at the files at most every 10 seconds,
 and only when a client connects; a browser tab may keep the connection it opened before. Check

@@ -830,6 +830,19 @@ func TestTLSStartFailsClosed(t *testing.T) {
 			_, cfg.TLS.Key = writePair(t, certPEM, keyPEM)
 			cfg.TLS.Cert = t.TempDir()
 		}, "is not a regular file"},
+		// crypto/tls says of both only that the key does not parse.
+		{"a key protected by a passphrase", func(t *testing.T, cfg *config.WebConfig) {
+			cfg.TLS.Cert, cfg.TLS.Key = writePair(t, certPEM, pem.EncodeToMemory(&pem.Block{
+				Type: "ENCRYPTED PRIVATE KEY", Bytes: []byte("PKCS #8, encrypted"),
+			}))
+		}, "is protected by a passphrase"},
+		{"a key protected by a passphrase, in the older form", func(t *testing.T, cfg *config.WebConfig) {
+			cfg.TLS.Cert, cfg.TLS.Key = writePair(t, certPEM, pem.EncodeToMemory(&pem.Block{
+				Type:    "EC PRIVATE KEY",
+				Headers: map[string]string{"Proc-Type": "4,ENCRYPTED", "DEK-Info": "AES-256-CBC,87AD197185698239D1D17F5CBE3B3D53"},
+				Bytes:   []byte("encrypted"),
+			}))
+		}, "is protected by a passphrase"},
 		{"a Unix socket", func(t *testing.T, cfg *config.WebConfig) {
 			cfg.TLS.Cert, cfg.TLS.Key = writePair(t, certPEM, keyPEM)
 			cfg.UnixSocket = filepath.Join(t.TempDir(), "kula.sock")

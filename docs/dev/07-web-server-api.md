@@ -57,7 +57,11 @@ handlers run. Config loading refuses `web.tls` with `web.unix_socket` (`validate
   it is fixed: [Security Model](08-security.md#https-webtls).
 - **Files** (`readPEMFile`): each is opened `O_NONBLOCK`, so that a FIFO cannot hold the open,
   must be a regular file (`web.tls.key: <path> is not a regular file`), and is read up to
-  `maxPEMFile` (1 MiB).
+  `maxPEMFile` (1 MiB). The path is looked at before it is opened too: the sandbox refuses to
+  open a directory where it granted a file, as `permission denied`. A key that is encrypted
+  (`passphraseProtected`: a PKCS #8 `ENCRYPTED PRIVATE KEY` block, or the older `Proc-Type:
+  4,ENCRYPTED` header) is refused by that name, where `crypto/tls` reports only the ASN.1 it
+  could not parse.
 - **HTTP/2.** `httpSrv.HTTP2` caps concurrent streams per connection at 100
   (`http2MaxStreams`; Go's default is 250). Only a TLS connection negotiates `h2`, so the plain
   listener stays HTTP/1.1. Go's HTTP/2 server leaves extended CONNECT (RFC 8441) off unless

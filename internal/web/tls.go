@@ -8,6 +8,7 @@ import (
 	"crypto/rsa"
 	"crypto/tls"
 	"crypto/x509"
+	"encoding/pem"
 	"fmt"
 	"io"
 	"log"
@@ -70,6 +71,13 @@ const maxPEMFile = 1 << 20
 // regular file is opened: a FIFO would hold the open, and with it the look
 // at the certificate, until somebody wrote to it.
 func readPEMFile(key, path string) ([]byte, error) {
+	// Looked at before it is opened: the sandbox grants a file to be read,
+	// and refuses to open a directory in its place as "permission denied",
+	// which sends its reader after the wrong thing. The look after the open
+	// is the one that counts.
+	if info, err := os.Stat(path); err == nil && !info.Mode().IsRegular() {
+		return nil, fmt.Errorf("%s: %s is not a regular file", key, path)
+	}
 	// Without blocking, which only a FIFO's open would.
 	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NONBLOCK, 0)
 	if err != nil {
@@ -105,6 +113,9 @@ func loadCertificate(certPath, keyPath string) (*tls.Certificate, error) {
 	if err != nil {
 		return nil, err
 	}
+	if passphraseProtected(keyPEM) {
+		return nil, fmt.Errorf("web.tls.key %s is protected by a passphrase, which Kula has no way to ask for: store the key without one (openssl pkey -in <key> -out <new key>)", keyPath)
+	}
 	cert, err := tls.X509KeyPair(certPEM, keyPEM)
 	if err != nil {
 		return nil, fmt.Errorf("web.tls.cert %s with web.tls.key %s: %w", certPath, keyPath, err)
@@ -117,6 +128,22 @@ func loadCertificate(certPath, keyPath string) (*tls.Certificate, error) {
 		return nil, fmt.Errorf("web.tls.cert %s: %s", certPath, weak)
 	}
 	return &cert, nil
+}
+
+// passphraseProtected reports whether keyPEM holds an encrypted private key:
+// in PKCS #8's form, or in the older one, which says so in the headers of
+// its PEM block. crypto/tls reads neither, and says of both only that the
+// key does not parse, with the ASN.1 it stopped at.
+func passphraseProtected(keyPEM []byte) bool {
+	for {
+		var block *pem.Block
+		if block, keyPEM = pem.Decode(keyPEM); block == nil {
+			return false
+		}
+		if block.Type == "ENCRYPTED PRIVATE KEY" || strings.Contains(block.Headers["Proc-Type"], "ENCRYPTED") {
+			return true
+		}
+	}
 }
 
 // chainOf parses the certificates of a pair, the server's first.

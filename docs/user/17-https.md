@@ -258,7 +258,8 @@ as `cert` and `key`, and Kula presents it instead, leaving the files in `tls/` a
 - `cert` is a PEM chain with the server's certificate first, then its intermediates in order
   toward the root (certbot's `fullchain.pem`). A self-signed root sent along is not judged:
   clients use their own copy.
-- `key` is its PEM private key (PKCS #1, PKCS #8 or SEC 1), not protected by a passphrase.
+- `key` is its PEM private key (PKCS #1, PKCS #8 or SEC 1), not protected by a passphrase:
+  Kula has no way to ask for one, and refuses such a key by that name.
 - Kula refuses a weak chain: an RSA key under 2048 bits, an ECDSA key on a curve other than
   P-256, P-384 or P-521, or an MD2, MD5 or SHA-1 signature, on the server's certificate or on
   any intermediate.

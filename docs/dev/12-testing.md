@@ -95,7 +95,8 @@ loopback port and a certificate from a test CA. The listener must:
   port either way (`TestTLSListenerServesNothingInTheClear`);
 - not start, with the port left closed, on a missing certificate or key, a key of another
   certificate, a file that is no certificate, a 1024-bit RSA key, a file over 1 MiB, a FIFO or
-  a directory in place of a file, or a Unix socket (`TestTLSStartFailsClosed`);
+  a directory in place of a file, a key protected by a passphrase (named as that, in both PEM
+  forms), or a Unix socket (`TestTLSStartFailsClosed`);
 - present a certificate and key renamed over the old ones, keeping the old certificate while
   only one of the two is new and logging that once (`TestTLSListenerPresentsARenewedCertificate`);
 - log failed handshakes, and connections that agreed on HTTP/2 and sent something else, only
