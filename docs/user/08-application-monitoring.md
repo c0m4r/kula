@@ -360,7 +360,9 @@ Kula is built never to be the reason a PostgreSQL or MySQL server runs out of co
   incident there are at most two Kula sessions per server, one of them on its way out.
 - **Failures back off.** A server that is down or refusing connections is retried after one
   collection interval (1 s by default), then after twice as long each time, up to 5 minutes,
-  not every interval.
+  not every interval. A failure is logged when it changes, and the recovery once; the MySQL
+  driver's own messages, such as `[mysql] driver: unexpected EOF` from a server shutting
+  down, go to Kula's log the same way.
 - **A malformed reply fails one poll.** A reply that crashes the database driver (from a
   broken server, or from whatever answers on its port) fails that poll only: Kula logs it once,
   closes the connection and backs off as above, while everything else keeps running.

@@ -9,6 +9,7 @@ import (
 	"net"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -37,10 +38,80 @@ type mysqlCollector struct {
 	debug     bool
 	debugDone bool
 	config    *mysql.Config
+	driverLog *mysqlDriverLog // config.Logger
 	session   dbSession
 	poller    poller[MysqlStats]
 	prev      mysqlRaw
 	prevAt    time.Time
+}
+
+// mysqlDriverLog is the logger go-sql-driver/mysql writes to (Config.Logger).
+// The driver's own writes to stderr, past Kula's log (and over the TUI's
+// screen), each line led by the driver's source position ("packets.go:60
+// unexpected EOF" when the server shuts down). Here a line goes through the
+// standard logger like every other of Kula's, prefixed [mysql] and escaped
+// (logSafe: it can quote what the server sent), without the position. Like
+// the collector's own failures (dbSession.logOnce), a line is logged only
+// when it differs from the one before: the driver logs the cause of every
+// connection that breaks, and a server that keeps breaking them would have
+// it logged at every attempt. A poll that succeeds lets the next one be
+// logged again (reset). The driver may log from a connection's watcher
+// goroutine, hence the lock.
+type mysqlDriverLog struct {
+	mu   sync.Mutex
+	last string
+}
+
+// Print implements mysql.Logger.
+func (l *mysqlDriverLog) Print(v ...any) {
+	if len(v) > 0 {
+		if site, ok := v[0].(string); ok && isDriverSite(site) {
+			v = v[1:]
+		}
+	}
+	parts := make([]string, 0, len(v))
+	for _, part := range v {
+		if s := strings.TrimSpace(fmt.Sprint(part)); s != "" {
+			parts = append(parts, s)
+		}
+	}
+	msg := strings.Join(parts, " ")
+	l.mu.Lock()
+	repeated := msg == l.last
+	l.last = msg
+	l.mu.Unlock()
+	if msg != "" && !repeated {
+		log.Printf("[mysql] driver: %s", logSafe(msg))
+	}
+}
+
+// reset lets the next line be logged even when it repeats the last one.
+func (l *mysqlDriverLog) reset() {
+	if l == nil {
+		return
+	}
+	l.mu.Lock()
+	l.last = ""
+	l.mu.Unlock()
+}
+
+// isDriverSite reports whether s is the source position the driver puts
+// before a message, such as "packets.go:60 ".
+func isDriverSite(s string) bool {
+	site, ok := strings.CutSuffix(s, " ")
+	if !ok {
+		return false
+	}
+	file, line, ok := strings.Cut(site, ".go:")
+	if !ok || file == "" || line == "" || strings.ContainsAny(file, " /") {
+		return false
+	}
+	for _, c := range line {
+		if c < '0' || c > '9' {
+			return false
+		}
+	}
+	return true
 }
 
 // mysqlConfig builds the driver configuration. Every I/O operation is bounded
@@ -49,7 +120,8 @@ type mysqlCollector struct {
 // been sent on it for a while (a vanished client), lock_wait_timeout keeps a
 // statement from queueing behind a metadata lock. The program_name connection
 // attribute marks the session as Kula's. A TLS sslmode adds the TLS settings,
-// built for each connection (see mysqlTLSConfig).
+// built for each connection (see mysqlTLSConfig). The driver logs through
+// Kula's log (mysqlDriverLog).
 func mysqlConfig(host string, port int, user, password, dbname, sslmode, sslrootcert string, t dbTimeouts) *mysql.Config {
 	cfg := mysql.NewConfig()
 	cfg.User, cfg.Passwd, cfg.DBName = user, password, dbname
@@ -60,6 +132,7 @@ func mysqlConfig(host string, port int, user, password, dbname, sslmode, sslroot
 	}
 	cfg.Timeout, cfg.ReadTimeout, cfg.WriteTimeout = t.poll, t.poll, t.poll
 	cfg.ConnectionAttributes = "program_name:kula"
+	cfg.Logger = &mysqlDriverLog{}
 	cfg.Params = map[string]string{
 		"wait_timeout":      strconv.Itoa(int(t.idle.Seconds())),
 		"lock_wait_timeout": strconv.Itoa(max(1, int(t.lock.Seconds()))),
@@ -92,6 +165,7 @@ func newMysqlCollector(host string, port int, user, password, dbname, sslmode, s
 		debug:  debug,
 		config: mysqlConfig(host, port, user, password, dbname, sslmode, sslrootcert, t),
 	}
+	mc.driverLog, _ = mc.config.Logger.(*mysqlDriverLog)
 	mc.poller.stale = t.stale
 	mc.poller.name, mc.poller.discard = "[mysql]", mc.discard
 	dialer := newDBDialer()
@@ -253,6 +327,7 @@ func (mc *mysqlCollector) poll(ctx context.Context) *MysqlStats {
 		return nil
 	}
 	mc.session.succeed()
+	mc.driverLog.reset()
 	mc.debugDone = true
 	return stats
 }

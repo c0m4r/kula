@@ -32,6 +32,7 @@ Types of changes: Added, Changed, Deprecated, Removed, Fixed, Security
 - A web server that cannot start (port in use) stops Kula before it collects, with storage closed
 - A client that leaves mid-response no longer logs a `JSON encode error`
 - `web.listen` accepts an IPv6 address without brackets
+- MySQL driver messages go to Kula's log
 - Charts in one view tick their time axis in the same unit, whatever the card's width
 - AI assistant: an answer cut at `ollama.timeout` says so
 - AI assistant: conversations are dropped at sign-out

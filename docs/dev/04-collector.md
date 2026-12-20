@@ -163,6 +163,13 @@ API and WebSocket payloads.
   through `redactURL`/`redactURLError`, without its `user:password@`. MySQL's replica IO
   state, which a sample stores, is kept valid UTF-8 and cut on a character boundary
   (`truncateUTF8`). `untrusted_text_test.go` covers each.
+- **The MySQL driver logs through Kula's log.** go-sql-driver/mysql's own logger writes to
+  stderr, past Kula's log and over the TUI, each line led by its source position
+  (`packets.go:60 unexpected EOF` when the server shuts down). `mysqlConfig` sets
+  `Config.Logger` to `mysqlDriverLog`, rather than the process-wide `mysql.SetLogger`: a line
+  goes through the standard logger as `[mysql] driver: …`, escaped, without the position,
+  and only when it differs from the one before, like the session's own failures; a poll
+  that succeeds lets the next one through again. `mysql_log_test.go` covers it.
 
 ## Containers
 
