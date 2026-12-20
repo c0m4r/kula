@@ -9,14 +9,18 @@
 # - KULA_UNIX_SOCKET overrides web.unix_socket
 # - KULA_MOUNTS_DETECTION overrides collection.mounts_detection
 # - KULA_BASE_PATH overrides web.base_path
+# - KULA_POSTGRES_PASSWORD overrides applications.postgres.password
+# - KULA_MYSQL_PASSWORD overrides applications.mysql.password
 
 # Global settings
 global:
   # Overwrite reports hostname (default: system hostname)
   hostname: ""
-  # Toggle display of OS, Kernel, and Architecture (default: true)
+  # Show OS/kernel/architecture and the current hardware inventory page/API (default: true)
   show_system_info: {{kula_show_system_info}}
-  # Also show storage, network, connected devices and sensors (default: false)
+  # Also show the storage, network, connected-device and sensor inventory in the
+  # system info page/API. When false, only OS/kernel/architecture, CPU, memory
+  # and uptime are reported (default: false)
   show_system_details: {{kula_show_system_details}}
   # Toggle display of Kula version (default: true)
   show_version: {{kula_show_version}}
@@ -24,6 +28,10 @@ global:
   default_theme: auto
   # Show the Space Invaders easter egg button in the web UI (default: true)
   easter_egg: true
+  # Optional http(s) URL that receives the Space Invaders final score as
+  # {"score": <n>}. Its origin is added to the game page's CSP connect-src.
+  # Must not include credentials or a fragment (default: disabled)
+  game_score_url: "{{kula_game_score_url}}"
 
 # Data collection settings
 collection:
@@ -34,8 +42,22 @@ collection:
   # - host: reads only /proc/1/mounts (host-level visibility)
   # - self: reads only /proc/self/mounts (container-level visibility)
   mounts_detection: auto
+  # How often disk temperatures and power supplies (batteries, UPS) are read,
+  # as a multiple of interval; the samples in between repeat the last reading.
+  # Each NVMe temperature read sends the drive a SMART command, which can keep
+  # it out of its deeper idle states, and a laptop battery read takes tens of
+  # milliseconds in the embedded controller. Set either to the interval to
+  # read on every sample. (default: 10s, or interval when that is longer)
+  # disk_temp_interval: 10s
+  # power_supply_interval: 10s
   # You can override the auto-detected list of disks and network interfaces by uncommenting and populating these lists:
-  # devices: ["sda", "nvme0n1"]
+  # Disks are tracked by persistent hardware ID automatically. Run `kula disks`
+  # (or see disk.devices[].id in /api/current) and copy IDs here to select drives
+  # across reboots/renames:
+  # devices: ["wwid:eui.0011223344556677", "wwid:naa.5000112233445566"]
+  # Legacy kernel names (e.g. "sda", "nvme0n1") still work, but select whatever
+  # drive currently has that name. Explicit partitions use <disk-id>:part:<number>.
+  # Devices without unique IDs remain visible with unstable kernel-name history.
   # mountpoints: ["/", "/mnt/data"]
   # interfaces: ["eth0", "wlan0"]
 
@@ -115,6 +137,9 @@ web:
     # key, as absolute paths. A renewed pair is presented without a restart.
     # Keep them in a directory of their own: the sandbox opens all of it for
     # reading. Weak pairs are refused, such as RSA under 2048 bits or SHA-1.
+    # Browsers want an RSA, P-256 or P-384 key (P-384 is the recommended one):
+    # Chrome does not accept P-521 or Ed25519, which Kula serves with a warning
+    # in the log.
     # Without both, Kula makes a self-signed certificate in
     # <storage.directory>/tls, for kula.local and localhost, and logs its
     # fingerprint: accept it in a browser only when that matches.
@@ -140,12 +165,17 @@ web:
   minify_assets: true
 
   # Resource limits for WebSocket connections
-  # max_websocket_conns: Global limit (default: 100)
-  # max_websocket_conns_per_ip: Per-IP limit (default: 5)
+  # max_websocket_conns: Global limit (default: 100, at least 1)
+  # max_websocket_conns_per_ip: Per-IP limit (default: 5, at least 1)
   max_websocket_conns: 100
   max_websocket_conns_per_ip: 5
 
-  # Trust X-Forwarded-Proto headers from reverse proxies for the Secure cookie flag
+  # Trust a reverse proxy's X-Forwarded-Proto (Secure cookie flag and, without
+  # tls above, HSTS) and X-Forwarded-For (rightmost address: the client IP for
+  # rate limits and logs).
+  # Enable only when every request reaches Kula through that proxy, and have the
+  # proxy set X-Forwarded-For. Behind a unix_socket, without it every client
+  # shares one login rate limit.
   trust_proxy: false
 
   # HTTP security features. Defaults preserve the original strict behavior.
@@ -163,7 +193,11 @@ web:
     # allowed_origins are also accepted. Disable only if you protect the
     # API some other way (e.g. CSRF tokens + token-auth headers).
     origin_validation: true
-    # Allow cross-origin browser access from these exact origins.
+    # Allow cross-origin browser access from these exact origins
+    # (scheme://host[:port], http(s) or an app/extension origin such as
+    # tauri://localhost or chrome-extension://<id>; case, a trailing slash and
+    # a default port are normalized, a path, a wildcard or a port outside
+    # 1-65535 is refused at startup).
     # When non-empty:
     #   - CORS response headers are sent for matching origins
     #   - listed origins also pass origin_validation
@@ -172,12 +206,35 @@ web:
     # allowed_origins:
     #   - https://app.example.com
     #   - https://dashboard.example.com
+    # DNS rebinding protection while auth is disabled: a web page can point
+    # its own domain at this server's address and read the dashboard in a
+    # visitor's browser. With auth disabled and a TCP listener, Kula answers
+    # only these Host names: IP addresses, localhost, single-label names
+    # (myserver), names ending in .local, .lan, .home, .corp, .localdomain,
+    # .internal, .test or .home.arpa, this machine's hostname and
+    # global.hostname, the hosts of http(s) allowed_origins, and the names
+    # listed here. Any other name gets a 403 (logged once per name); /health
+    # and /status stay open, and so does /metrics with a bearer token. Add the
+    # name you reach Kula by, e.g. through internal DNS or a reverse proxy that
+    # forwards Host. "*" answers any Host (not recommended). With auth
+    # enabled, only /metrics without a token is checked; no effect on a Unix
+    # socket. Ports and a trailing dot are ignored; an entry no Host can match
+    # (whitespace, an empty label such as .example.com, a port that is not a
+    # number from 1 to 65535) is refused at startup.
+    # allowed_hosts:
+    #   - kula.example.com
 
   # Join data points across gaps in the graphs (default: false)
   # When false, gaps between measurements are displayed as empty space
   join_metrics: false
 
-  # Default aggregation for historical data: avg, min, or max (default: avg)
+  # Preferred aggregation for historical data: avg, min, or max (default: avg).
+  # Availability is checked per series and interval. New/recomputed buckets
+  # support all three; legacy binary rollups support selected CPU, load, used
+  # memory and used swap extrema. Unsupported Min/Max values appear as gaps.
+  # Existing history is read without rewriting tier files; raw points use data.
+  # Unavailable readings remain gaps in every aggregation; filesystem tooltip
+  # percentages and byte counts follow the selected aggregation together.
   default_aggregation: avg
  
   # Default look of the web dashboard.
@@ -214,7 +271,8 @@ web:
   # Language settings for the web dashboard
   lang:
     # Default language ISO code (default: en)
-    # Available ISO codes: ar, de, en, es, fr, hi, ja, ko, pl, pt, zh
+    # Available ISO codes: ar, bn, cs, de, en, es, fr, he, hi, id, it, ja, ko,
+    # ms, nl, pl, pt, ro, ru, sv, th, tr, uk, ur, vi, zh
     default: en
     # Force the default language and hide the language selector (default: false)
     force: false
@@ -230,6 +288,9 @@ web:
     disk_temp:
       max_mode: "off"
       max_value: 100 # Celsius
+    gpu_temp:
+      max_mode: "{{kula_gpu_temp_max_mode}}"
+      max_value: {{kula_gpu_temp_max_value}} # Celsius ("auto" has no GPU limit to detect and uses max_value)
     network:
       max_mode: "off"
       max_value: 1000 # Mbps (1 Gb/s)
@@ -250,13 +311,14 @@ web:
     enabled: true
     # "access" (request details)
     # "perf" (adds DB fetch metrics)
-    # "debug" (i.e. collector auto-discovery)
+    # "debug" (e.g. collector auto-discovery, WebSocket write errors)
     level: "perf"
 
   # Prometheus metrics endpoint (optional)
   prometheus_metrics:
     enabled: false
-    # The endpoint is unauthorized by default.
+    # The endpoint is unauthorized by default, and then answers only local
+    # Host names (see web.security.allowed_hosts).
     # You can optionally set a bearer token to secure it.
     # Scrapers must send: Authorization: Bearer <token>
     token: ""
@@ -272,7 +334,8 @@ web:
     session_timeout: 24h
     # Absolute cap on a session's life, measured from login. session_timeout only
     # bounds idle time and slides forward on every request, so without this a token
-    # used once a day never expires. 0 disables the cap.
+    # used once a day never expires. 0 disables the cap. When a live session
+    # expires, the dashboard returns to login and reloads its range after sign-in.
     session_max_lifetime: 168h # 7 days
     argon2:
       time: 3
@@ -316,8 +379,9 @@ applications:
   #     (supports Podman Quadlets, including rootless services)
   #   - "cgroups": scans Docker, Podman, and Quadlet cgroups when no socket is
   #     available (no container name mapping)
-  # The socket_path is auto-detected by default; set it explicitly if using a
-  # non-standard location or rootless Podman.
+  # The socket_path is auto-detected by default (Docker, rootful Podman, then the
+  # rootless Podman socket of the user Kula runs as); set it explicitly for any
+  # other location.
   containers:
     enabled: true
     # socket_path: "/var/run/docker.sock"
@@ -353,6 +417,7 @@ applications:
   # PostgreSQL monitoring
   # Connects via lib/pq. Supports TCP and Unix socket.
   # For Unix socket: set host to socket directory, port to 0.
+  # Over TCP, host is a name or an IP address; IPv6 as "::1" or "[::1]".
   #
   # Quick setup — create a read-only monitoring user:
   #   sudo -u postgres psql
@@ -372,11 +437,16 @@ applications:
     user: "kula_monitor"
     password: ""
     dbname: "postgres"
+    # disable | allow | prefer | require | verify-ca | verify-full. The verify modes
+    # check the server against the system CAs or ~/.postgresql/root.crt.
+    # Whatever answers on host:port gets the password unless the certificate is
+    # verified: on this host prefer the Unix socket, across a network verify-full.
     sslmode: "disable"
 
   # MySQL / MariaDB monitoring
   # Connects via go-sql-driver/mysql. Supports TCP and Unix socket.
   # For Unix socket: set host to the socket path (e.g. /var/run/mysqld/mysqld.sock), port to 0.
+  # Over TCP, host is a name or an IP address; IPv6 as "::1" or "[::1]".
   #
   # Quick setup — create a read-only monitoring user:
   #   sudo mysql
@@ -407,6 +477,14 @@ applications:
     # Database to connect to. Leave empty — SHOW GLOBAL STATUS and
     # @@max_connections are server-wide and don't require a database.
     dbname: ""
+    # TLS over TCP, named as for PostgreSQL: disable | require (encrypted, the
+    # certificate unchecked) | verify-ca (issued by sslrootcert) | verify-full
+    # (issued by sslrootcert, or a system CA without one, for host). Whatever
+    # answers on host:port gets the password unless the certificate is verified:
+    # on this host prefer the Unix socket, across a network verify-full.
+    sslmode: "{{kula_mysql_sslmode}}"
+    # PEM file of the CA that issued the server's certificate.
+    # sslrootcert: "/etc/kula/mysql-ca.pem"
 
 # TUI settings
 tui:
@@ -421,5 +499,7 @@ ollama:
   enabled: false
   url: "http://localhost:11434"
   model: "gemma4:e4b"
-  # Maximum time to wait for the model to finish streaming (default: 300s)
+  # Longest one request to the model may take, from sending it to the last
+  # byte of its streamed answer; an answer still being written then is cut.
+  # A chat that fetches history makes up to five requests (120s when left out)
   timeout: "300s"

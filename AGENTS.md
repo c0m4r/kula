@@ -311,6 +311,9 @@ the root `kula` package, for its version).
   skips the deferred `store.Close()`. What can keep the web server from starting goes in
   `Server.Listen`, which `kula serve` calls before it collects or says that it started
   (`TestServeThatCannotServeHTTPSClosesItsStore`).
+- The Ansible role's `config.yaml.j2`, rendered with its `defaults/main.yaml`, is
+  `config.example.yaml`: a change to the example goes into the template too
+  (`TestAnsibleTemplateFollowsExampleConfig`).
 - Published installers (`addons/install.sh`, `install_v2.sh`, …) never change: copies of the
   instructions pin their sha256. Changes go into a new `install_vN.sh`, and the URL and pinned
   checksum in README, `docs/user/02-installation.md` and `landing/` move to it.

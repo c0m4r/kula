@@ -381,6 +381,50 @@ func TestExampleConfigLoadsStrictly(t *testing.T) {
 	}
 }
 
+// The Ansible role deploys the example config: its template, with the role's
+// default variables in place, is config.example.yaml, so a setting or a
+// comment added to the example cannot be missing from the role.
+func TestAnsibleTemplateFollowsExampleConfig(t *testing.T) {
+	role := filepath.Join("..", "..", "addons", "ansible", "roles", "kula")
+	read := func(path string) string {
+		t.Helper()
+		data, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(data)
+	}
+	rendered := read(filepath.Join(role, "templates", "config.yaml.j2"))
+	for _, line := range strings.Split(read(filepath.Join(role, "defaults", "main.yaml")), "\n") {
+		name, value, found := strings.Cut(line, ": ")
+		if !found {
+			continue
+		}
+		if unquoted, err := strconv.Unquote(value); err == nil {
+			value = unquoted
+		}
+		if !strings.Contains(rendered, "{{"+name+"}}") {
+			t.Errorf("the template does not use the role's variable %s", name)
+		}
+		rendered = strings.ReplaceAll(rendered, "{{"+name+"}}", value)
+	}
+
+	example := strings.Split(read(filepath.Join("..", "..", "config.example.yaml")), "\n")
+	got := strings.Split(rendered, "\n")
+	for i := 0; i < len(example) || i < len(got); i++ {
+		var want, have string
+		if i < len(example) {
+			want = example[i]
+		}
+		if i < len(got) {
+			have = got[i]
+		}
+		if want != have {
+			t.Fatalf("line %d of config.yaml.j2, with the role's defaults, is\n\t%q\nand of config.example.yaml\n\t%q", i+1, have, want)
+		}
+	}
+}
+
 // Disk temperatures and power supplies are read every 10 s when the config
 // does not say, or every sample when the collection interval is longer; any
 // other value must be a multiple of the collection interval.

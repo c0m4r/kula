@@ -19,7 +19,7 @@ the `kula` role. On each supported target, the role:
    Red Hat-family systems (Red Hat, Fedora, CentOS, Rocky Linux, AlmaLinux, and
    Amazon Linux).
 2. Renders `roles/kula/templates/config.yaml.j2` as
-   `/etc/kula/config.yaml`, owned by the `kula` user and group with mode `0600`.
+   `/etc/kula/config.yaml`, owned by root with group `kula` and mode `0640`.
 3. Enables the `kula` systemd service and restarts it so the deployed
    configuration takes effect.
 
@@ -80,6 +80,10 @@ kula_show_system_info: true
 kula_show_system_details: false
 kula_show_version: true
 kula_port: 27960
+kula_game_score_url: ""
+kula_gpu_temp_max_mode: "off"
+kula_gpu_temp_max_value: 100
+kula_mysql_sslmode: "disable"
 ```
 
 Override these through inventory variables, or adapt the configuration template

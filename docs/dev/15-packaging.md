@@ -178,6 +178,10 @@ The snap uses a **strict sandbox**, so capabilities are limited by default and e
 
 A deployment role is provided under [`addons/ansible/`](../../addons/ansible/) for fleet
 rollouts (`deploy.sh`, `kula.yaml`, the `roles/kula` role with a `config.yaml.j2` template).
+The template is `config.example.yaml` with the role's variables in place of their settings:
+rendered with `defaults/main.yaml` the two are the same file, which
+`TestAnsibleTemplateFollowsExampleConfig` (`internal/config`) requires. A setting or comment
+added to the example goes into the template too.
 
 ## Install scripts
 

@@ -2,3 +2,7 @@ kula_show_system_info: true
 kula_show_system_details: false
 kula_show_version: true
 kula_port: 27960
+kula_game_score_url: ""
+kula_gpu_temp_max_mode: "off"
+kula_gpu_temp_max_value: 100
+kula_mysql_sslmode: "disable"
