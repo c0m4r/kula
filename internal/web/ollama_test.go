@@ -735,6 +735,87 @@ func TestOllamaStreamChat_ToolLoop(t *testing.T) {
 	}
 }
 
+// TestAModelThatCallsToolsInEveryRoundStillAnswers: the last round of a chat
+// offers no tools, and the tool results before it say so, so a model that
+// asks for one whenever it can answers with what it fetched (the chat used
+// to end after the last round's tools ran, without an answer). Both API
+// flavours.
+func TestAModelThatCallsToolsInEveryRoundStillAnswers(t *testing.T) {
+	for _, api := range []string{"ollama", "openai"} {
+		t.Run(api, func(t *testing.T) {
+			var mu sync.Mutex
+			var rounds []ollamaChatRequest
+			path := map[string]string{"ollama": "/api/chat", "openai": "/v1/chat/completions"}[api]
+			backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path != path {
+					http.NotFound(w, r)
+					return
+				}
+				var body ollamaChatRequest
+				_ = json.NewDecoder(r.Body).Decode(&body)
+				mu.Lock()
+				rounds = append(rounds, body)
+				mu.Unlock()
+				switch offered := len(body.Tools) > 0; {
+				case offered && api == "openai":
+					_, _ = fmt.Fprint(w, `data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"c1","function":{"name":"get_metrics","arguments":"{\"resource\":\"cpu\"}"}}]},"finish_reason":"tool_calls"}]}`+"\n\ndata: [DONE]\n\n")
+				case offered:
+					_, _ = fmt.Fprintln(w, `{"message":{"tool_calls":[{"function":{"name":"get_metrics","arguments":{"resource":"cpu"}}}]},"done":true}`)
+				case api == "openai":
+					_, _ = fmt.Fprint(w, "data: {\"choices\":[{\"delta\":{\"content\":\"cpu fine\"}}]}\n\ndata: [DONE]\n\n")
+				default:
+					_, _ = fmt.Fprintln(w, `{"message":{"content":"cpu fine"},"done":true}`)
+				}
+			}))
+			defer backend.Close()
+
+			oc := newOllamaClient(config.OllamaConfig{Enabled: true, URL: backend.URL, Model: "m1", Timeout: "5s"})
+			oc.detectedAPI = api
+			var runs atomic.Int32
+			executor := func(string, json.RawMessage) string { runs.Add(1); return "Time,CPU%\n10:00,42.0\n" }
+			rec := httptest.NewRecorder()
+			err := oc.streamChat(context.Background(), "m1", []ollamaMessage{{Role: "system", Content: "prompt"}, {Role: "user", Content: "how's cpu?"}},
+				[]ollamaToolDef{metricsToolDef()}, executor, nil, rec, rec, false)
+			if err != nil {
+				t.Fatalf("streamChat: %v", err)
+			}
+			if _, text := sseEvents(t, rec.Body.String()); text != "cpu fine" {
+				t.Errorf("the chat ended with the answer %q, want the model's", text)
+			}
+			if got := runs.Load(); got != ollamaMaxToolRounds-1 {
+				t.Errorf("%d tool calls ran, want one in each round but the last (%d)", got, ollamaMaxToolRounds-1)
+			}
+
+			mu.Lock()
+			defer mu.Unlock()
+			if len(rounds) != ollamaMaxToolRounds {
+				t.Fatalf("the backend was asked %d times, want %d", len(rounds), ollamaMaxToolRounds)
+			}
+			for i, round := range rounds {
+				last := i == len(rounds)-1
+				if offered := len(round.Tools) > 0; offered == last {
+					t.Errorf("round %d: tools offered = %t, want them in every round but the last", i+1, offered)
+				}
+				if round.Messages[0].Content != "prompt" {
+					t.Errorf("round %d: the system prompt changed to %q", i+1, round.Messages[0].Content)
+				}
+				// The note ends the data of the round before the last, and
+				// only that.
+				for j, m := range round.Messages {
+					noted := strings.HasSuffix(m.Content, ollamaLastFetchNote)
+					want := last && j == len(round.Messages)-1
+					if noted != want {
+						t.Errorf("round %d, message %d (%s): ends with the last-fetch note = %t, want %t", i+1, j, m.Role, noted, want)
+					}
+				}
+			}
+			if final := rounds[len(rounds)-1].Messages; final[len(final)-1].Role != "tool" {
+				t.Errorf("the last round ends with a %q message, want the tool's data", final[len(final)-1].Role)
+			}
+		})
+	}
+}
+
 // TestToolCallEventNamesWhatACallFetches: the event names a resource only
 // when get_metrics offers it, and the model's bounds without control or
 // format characters, clamped; arguments that are no object give empty fields.
@@ -860,8 +941,8 @@ func TestToolCallsPerRoundAreCapped(t *testing.T) {
 			if err != nil {
 				t.Fatalf("streamChat: %v", err)
 			}
-			if got, want := runs.Load(), int32(ollamaMaxToolRounds*ollamaMaxToolCalls); got != want {
-				t.Errorf("%d tool calls ran, want %d (%d rounds of %d)", got, want, ollamaMaxToolRounds, ollamaMaxToolCalls)
+			if got, want := runs.Load(), int32((ollamaMaxToolRounds-1)*ollamaMaxToolCalls); got != want {
+				t.Errorf("%d tool calls ran, want %d (%d rounds of %d)", got, want, ollamaMaxToolRounds-1, ollamaMaxToolCalls)
 			}
 		})
 	}

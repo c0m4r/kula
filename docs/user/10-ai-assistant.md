@@ -55,10 +55,11 @@ When enabled, a 🤖 button appears in the dashboard header.
 - **Agentic tool calling** — the model can call a `get_metrics` tool to pull historical time
   series for `cpu`, `memory`, `swap`, `load`, `network`, `disk_io`, `disk_space` or `gpu` on
   demand (downsampled to about 100 points, default range the last hour, at most 31 days, as
-  in the history API; up to 5 tool-call rounds of 8 calls per turn). The data comes with its
-  range, zone and step, and with dates when the range spans more than a day. Application,
-  container and sensor history is not available to the model. Models without tool support
-  still work, without this tool (see [Picking a model](#picking-a-model)).
+  in the history API; up to 4 rounds of 8 calls per turn, after which the model has to answer
+  with what it fetched). The data comes with its range, zone and step, and with dates when the
+  range spans more than a day. Application, container and sensor history is not available to
+  the model. Models without tool support still work, without this tool (see
+  [Picking a model](#picking-a-model)).
 - **Thinking models** — the reasoning of a model that thinks before answering (e.g. `qwen3`)
   is shown apart from the answer, collapsed.
 - **Model selector** — switch between any locally-available Ollama model mid-session; each
@@ -92,7 +93,9 @@ Kula proxies to Ollama through a hardened endpoint (`/api/ollama/*`). The proxy:
   requests per IP per minute; at most 4 chats answered at once, from all clients together.
 - **Caps bodies & responses** — chat request body max 32 KB (the panel leaves out the oldest
   turns of a long conversation to stay under it); Ollama response stream max 10 MB.
-- **Limits the tool loop** — at most 5 rounds of up to 8 `get_metrics` calls per chat turn.
+- **Limits the tool loop** — a chat turn asks the model at most 5 times: up to 8 `get_metrics`
+  calls in each of the first four rounds, and the fifth without the tool, so a model that
+  keeps fetching still ends with an answer.
 - **Stays on the configured address** — `ollama.url` must be loopback, a connection to an
   address that is not loopback is refused even when the name resolves to one, and a redirect
   is not followed: the request fails, and the Kula log names the redirect target, so you can

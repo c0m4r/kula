@@ -61,7 +61,9 @@ const (
 	ollamaMaxChats = 4
 	// ollamaMetaRateLimit is the max /models + /context requests per IP per minute.
 	ollamaMetaRateLimit = 60
-	// ollamaMaxToolRounds is the maximum number of tool-call iterations.
+	// ollamaMaxToolRounds is the maximum number of rounds a chat asks the
+	// model for. The last one offers no tools (see streamChat), so tools run
+	// in at most ollamaMaxToolRounds-1 of them.
 	ollamaMaxToolRounds = 5
 	// ollamaMaxToolCalls is the maximum number of tool calls run per round:
 	// one per resource get_metrics offers. Further calls are dropped.
@@ -96,6 +98,11 @@ func aiError(w http.ResponseWriter, code, msg string, status int) {
 	// nosemgrep: no-direct-write-to-responsewriter
 	_, _ = w.Write(b)
 }
+
+// ollamaLastFetchNote ends the last tool result of a chat's last round with
+// tools: the round after it offers none, and a model that is told so answers
+// instead of asking for more.
+const ollamaLastFetchNote = "\n\nNo more get_metrics calls for this answer. Answer now from the data above.\n"
 
 // errToolsUnsupported marks a round the backend refused because the model
 // cannot call tools; streamChat runs it again without them.
@@ -574,6 +581,10 @@ func writeSSE(w io.Writer, event, payload string) {
 
 // streamChat runs the agentic tool-calling loop: it calls doStreamRound up to
 // ollamaMaxToolRounds times, executing any requested tools between rounds.
+// The last round offers no tools, so that the model answers with what it
+// has fetched: one that asks for a tool in every round would otherwise end
+// the chat without an answer. The tool results before it end with
+// ollamaLastFetchNote.
 //
 // A round the backend refuses because the model cannot call tools is run
 // once more without them, the model is remembered as tool-less, and the
@@ -592,6 +603,9 @@ func (oc *ollamaClient) streamChat(
 ) error {
 	msgs := messages
 	for round := 0; round < ollamaMaxToolRounds; round++ {
+		if round == ollamaMaxToolRounds-1 {
+			tools = nil
+		}
 		toolCalls, err := oc.doStreamRound(ctx, model, msgs, tools, w, flusher, debugLog)
 		if errors.Is(err, errToolsUnsupported) {
 			if oc.rememberToolless(model) {
@@ -633,6 +647,9 @@ func (oc *ollamaClient) streamChat(
 				msg.ToolCallID = tc.ID
 			}
 			msgs = append(msgs, msg)
+		}
+		if round == ollamaMaxToolRounds-2 {
+			msgs[len(msgs)-1].Content += ollamaLastFetchNote
 		}
 	}
 	return nil

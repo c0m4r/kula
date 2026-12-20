@@ -357,8 +357,9 @@ of its served bytes.
   `%q`-escaped, the model-list failure once until its reason changes.
 - **SSE framing:** every `data:` payload of the chat stream is a JSON string, so a CR or LF
   in the model's output or a backend error cannot end a line and pose as an event.
-- **Response cap:** 10 MB; **tool loop cap:** 5 rounds of at most 8 tool calls each (one per
-  `get_metrics` resource); further calls in a round are dropped.
+- **Response cap:** 10 MB; **tool loop cap:** 5 rounds. Each of the first four runs at most
+  8 tool calls (one per `get_metrics` resource; further calls in a round are dropped), and
+  the last offers no tools, so the model answers with what it fetched.
 - **The dashboard's side** (`ai-stream.js`): the panel keeps at most 32 KiB of an answer
   (`AI_MAX_ANSWER`); past it the answer is cut with a notice and the stream closed. It repaints
   the answer at most once per animation frame, and after each repaint waits three times as long
