@@ -52,6 +52,7 @@ async function waitFor(predicate, message, timeoutMs = 15000) {
         if (last) return last;
         await delay(250);
     }
+    if (typeof message === 'function') message = message();
     throw new Error(`${message} (timed out after ${timeoutMs / 1000}s)`);
 }
 
@@ -84,16 +85,30 @@ try {
     fs.writeFileSync(configPath, config(auth));
 
     // With web.tls on and no certificate configured, Kula presents one it
-    // made itself, which fetch refuses: readiness is asked over node:https,
-    // which is told not to check it.
+    // made itself and keeps in <storage>/tls, which fetch refuses: readiness
+    // is asked over node:https, which trusts that certificate alone and
+    // checks it under a name it carries. Until Kula has made it, the server
+    // is not ready. A readiness that times out names the last error, as a
+    // certificate refused is not a server slow to start.
+    const selfSignedCert = path.join(data, 'tls', 'cert.pem');
+    let lastTLSError = '';
     const healthyOverTLS = () => new Promise(resolve => {
-        const request = https.get(`https://127.0.0.1:${port}/health`,
-            { rejectUnauthorized: false, timeout: 2000 }, response => {
-                response.resume();
-                resolve(response.statusCode === 200);
-            });
-        request.on('timeout', () => request.destroy());
-        request.on('error', () => resolve(false));
+        const notYet = error => {
+            lastTLSError = error.code || error.message;
+            resolve(false);
+        };
+        try {
+            const ca = fs.readFileSync(selfSignedCert);
+            const request = https.get(`https://127.0.0.1:${port}/health`,
+                { ca, servername: 'localhost', timeout: 2000 }, response => {
+                    response.resume();
+                    resolve(response.statusCode === 200);
+                });
+            request.on('timeout', () => request.destroy());
+            request.on('error', notYet);
+        } catch (error) {
+            notYet(error);
+        }
     });
     const startServer = async ({ tls = false } = {}) => {
         server = spawn(binary, ['-config', configPath, 'serve'], {
@@ -107,7 +122,8 @@ try {
             if (server.exitCode !== null) throw new Error(`kula serve exited early:\n${serverOutput}`);
             if (tls) return healthyOverTLS();
             return fetch(`${base}/health`).then(response => response.ok, () => false);
-        }, 'kula serve did not become healthy');
+        }, () => 'kula serve did not become healthy' +
+            (tls && lastTLSError ? ` (last error over HTTPS: ${lastTLSError})` : ''));
     };
     await startServer();
 
