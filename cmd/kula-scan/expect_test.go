@@ -172,3 +172,115 @@ func TestApplyExpectationsOnlyJudgesDeclaredKeys(t *testing.T) {
 		t.Errorf("exit %d, want 1", code)
 	}
 }
+
+// TestExpectationNothingJudgedIsAnError: a declared key whose findings were
+// all skipped holds only because nothing looked: /metrics is off under
+// -expect metrics-token. The run is inconclusive, as it is when the key is
+// left out of the run at the command line, and the SKIP says so as an ERROR.
+// A key one of its findings judged keeps its SKIPs.
+func TestExpectationNothingJudgedIsAnError(t *testing.T) {
+	mock := newKulaMock(false, false)
+	noMetrics := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/metrics" {
+			http.NotFound(w, r)
+			return
+		}
+		mock.ServeHTTP(w, r)
+	})
+
+	// Undeclared, a /metrics that is off is a SKIP and a clean run.
+	code, report, stderr := scanJSON(t, noMetrics, "-only", "metrics")
+	if code != exitClean {
+		t.Errorf("without -expect: exit %d; stderr:\n%s", code, stderr)
+	}
+	wantStatus(t, report.Findings, "PROM-001", StatusSkip)
+
+	code, report, stderr = scanJSON(t, noMetrics, "-only", "metrics", "-expect", "metrics-token")
+	f, _ := byID(report.Findings, "PROM-001")
+	if code != exitInconclusive || f.Status != StatusError || f.StatusStr != "ERROR" || f.Expectation != "metrics-token" ||
+		f.Detail != "-expect metrics-token cannot be judged: /metrics is not enabled on this instance." {
+		t.Errorf("-expect metrics-token with /metrics off: exit %d, PROM-001 = %s (%q) %q; want exit %d and an ERROR saying it cannot be judged\nstderr:\n%s",
+			code, f.StatusStr, f.Expectation, f.Detail, exitInconclusive, stderr)
+	}
+	if report.Summary.Error != 1 || !strings.Contains(stderr, "these probes could not complete: PROM-001") {
+		t.Errorf("summary %+v; stderr:\n%s", report.Summary, stderr)
+	}
+	// PROM-003, which judges no expectation, stays a SKIP.
+	wantStatus(t, report.Findings, "PROM-003", StatusSkip)
+
+	// With auth off the login limiter is no control: nothing judges
+	// untrusted-xff.
+	code, report, _ = scanJSON(t, mock, "-aggressive", "-only", "BYPASS-XFF", "-expect", "untrusted-xff")
+	if f, _ := byID(report.Findings, "BYPASS-XFF"); code != exitInconclusive || f.Status != StatusError ||
+		!strings.HasPrefix(f.Detail, "-expect untrusted-xff cannot be judged: auth is disabled") {
+		t.Errorf("-expect untrusted-xff with auth off: exit %d, BYPASS-XFF = %s %q", code, f.Status, f.Detail)
+	}
+
+	// One finding of the key judged is enough: over plain HTTP CSRF-005 does
+	// not apply, and CSRF-001 and CSRF-002 show the origin validation.
+	code, report, stderr = scanJSON(t, mock, "-only", "csrf", "-expect", "origin-validation")
+	if code != exitClean {
+		t.Errorf("-expect origin-validation: exit %d; stderr:\n%s", code, stderr)
+	}
+	wantStatus(t, report.Findings, "CSRF-001", StatusPass)
+	wantStatus(t, report.Findings, "CSRF-005", StatusSkip)
+
+	// An ignored finding judges nothing, here as at the command line.
+	code, report, _ = scanJSON(t, mock, "-only", "csrf", "-expect", "origin-validation", "-ignore", "CSRF-001,CSRF-002")
+	if f, _ := byID(report.Findings, "CSRF-005"); code != exitInconclusive || f.Status != StatusError {
+		t.Errorf("judged by ignored findings alone: exit %d, CSRF-005 = %s %q; want exit %d and an ERROR", code, f.Status, f.Detail, exitInconclusive)
+	}
+}
+
+// TestRequireJudged covers the rule finding by finding.
+func TestRequireJudged(t *testing.T) {
+	skip := func(id string) Finding { return finding(id, SevInfo, StatusSkip, "does not apply.") }
+	ignored := func(f Finding) Finding { f.Ignored = true; return f }
+	for _, tc := range []struct {
+		name     string
+		expect   []string
+		findings []Finding
+		want     map[string]Status
+	}{
+		{"an undeclared key", nil,
+			[]Finding{skip("PROM-001")}, map[string]Status{"PROM-001": StatusSkip}},
+		{"a skipped key", []string{"host-check"},
+			[]Finding{skip("HOST-001"), skip("PROM-001")}, map[string]Status{"HOST-001": StatusError, "PROM-001": StatusSkip}},
+		{"every finding of a key skipped", []string{"origin-validation"},
+			[]Finding{skip("CSRF-005"), skip("WS-002"), skip("WS-003")},
+			map[string]Status{"CSRF-005": StatusError, "WS-002": StatusError, "WS-003": StatusError}},
+		{"one finding judged", []string{"origin-validation"},
+			[]Finding{finding("CSRF-001", SevMedium, StatusPass, ""), skip("CSRF-005"), skip("WS-002")},
+			map[string]Status{"CSRF-001": StatusPass, "CSRF-005": StatusSkip, "WS-002": StatusSkip}},
+		{"a failing finding judges", []string{"tls"},
+			[]Finding{finding("TLS-001", SevHigh, StatusFail, "").expecting("tls"), skip("TLS-004")},
+			map[string]Status{"TLS-001": StatusFail, "TLS-004": StatusSkip}},
+		{"an ERROR already says so", []string{"tls13"},
+			[]Finding{finding("TLS-005", SevInfo, StatusError, "")}, map[string]Status{"TLS-005": StatusError}},
+		{"judged by an ignored finding alone", []string{"tls"},
+			[]Finding{ignored(finding("TLS-001", SevMedium, StatusPass, "")), skip("TLS-004")},
+			map[string]Status{"TLS-001": StatusPass, "TLS-004": StatusError}},
+		{"an ignored SKIP is left alone", []string{"tls"},
+			[]Finding{ignored(skip("TLS-001")), skip("TLS-004")},
+			map[string]Status{"TLS-001": StatusSkip, "TLS-004": StatusError}},
+		{"nothing of the key reported", []string{"auth"},
+			[]Finding{finding("AUTH-001", SevHigh, StatusPass, "")}, map[string]Status{"AUTH-001": StatusPass}},
+	} {
+		s, err := NewScanner(Options{Target: "http://kula-scan.invalid", Expect: tc.expect})
+		if err != nil {
+			t.Fatal(err)
+		}
+		s.requireJudged(tc.findings)
+		for _, f := range tc.findings {
+			if f.Status != tc.want[f.ID] || f.StatusStr != f.Status.String() {
+				t.Errorf("%s: %s = %s (%q), want %s", tc.name, f.ID, f.Status, f.StatusStr, tc.want[f.ID])
+			}
+			if f.Status == StatusError && f.Detail != "" {
+				key := expectKeyOf(f.ID)
+				if f.Expectation != key || f.Detail != "-expect "+key+" cannot be judged: does not apply." {
+					t.Errorf("%s: %s is tagged %q and says %q", tc.name, f.ID, f.Expectation, f.Detail)
+				}
+			}
+		}
+	}
+}

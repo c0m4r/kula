@@ -186,6 +186,19 @@ func realPostures(slow bool) []realPosture {
 					silent: idsOf([]string{"HDR-000", "HDR-009", "AUTH-009"},
 						without(realAuthOnly, realRefusedHost...)),
 				},
+			}, {
+				// /metrics is off, so nothing shows whether it would ask
+				// for a token: the expectation is not judged, which is no
+				// pass.
+				name: "-expect metrics-token without /metrics",
+				args: func(_ *testing.T, k *realKula) []string {
+					return []string{"-only", "PROM-001", "-expect", "metrics-token", k.url}
+				},
+				want: realScanWant{
+					exit:   exitInconclusive,
+					errors: []string{"PROM-001"},
+					silent: allIDsBut("DISC-001", "PROM-001"),
+				},
 			}},
 		},
 		{
@@ -384,6 +397,19 @@ func realPostures(slow bool) []realPosture {
 					skip: idsOf(realTLSOnly, realAggressive, realFuzz, []string{"HOST-001",
 						"AUTH-010", "CSRF-003", "CSRF-004", "WS-002", "INPUT-001", "INPUT-002", "INPUT-003"}),
 					silent: idsOf(authOnSilent, []string{"AUTH-007", "AUTH-008", "WS-000"}),
+				},
+			}, {
+				// Behind auth, with a /metrics that asks for its token, Kula
+				// checks no Host name: -expect host-check has nothing to
+				// judge.
+				name: "-expect host-check behind auth",
+				args: func(_ *testing.T, k *realKula) []string {
+					return []string{"-only", "HOST-001", "-expect", "host-check", k.url}
+				},
+				want: realScanWant{
+					exit:   exitInconclusive,
+					errors: []string{"HOST-001"},
+					silent: allIDsBut("DISC-001", "HOST-001"),
 				},
 			}, {
 				name:       "a mistyped -only",

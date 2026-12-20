@@ -24,7 +24,7 @@ that is unreachable or not Kula, 3 inconclusive (an ERROR), 130 interrupted.
 |------|-------|
 | `main.go` | Flags, `printUsage`, `credentialsError`, `limitsError`, the `-insecure`, `-aggressive` and `-fuzz` banners, `runCLI` (stdout gets the report and nothing else) |
 | `catalog.go` | `catalog`: every finding ID with its category, mode, title and description; `-list` |
-| `expect.go` | `expectKeys` (each key with the findings that judge it), `unjudgedExpectations` and `applyExpectations` (`-expect`) |
+| `expect.go` | `expectKeys` (each key with the findings that judge it), `unjudgedExpectations`, `applyExpectations` and `requireJudged` (`-expect`) |
 | `selection.go` | `-only`, `-skip`, `-ignore` |
 | `scanner.go` | `Scanner`, `NewScanner`, the transport helpers, `discover` and the auth posture (`apiState`, `runsWithoutAPI`), `ensureSession`, `assistantEnabled`, `allChecks`, `Run`, the closing logout |
 | `headers.go` | `-H` parsing, the refused names, adding the headers to every request |
@@ -66,7 +66,9 @@ that is unreachable or not Kula, 3 inconclusive (an ERROR), 130 interrupted.
    declared `-expect` key into a FAIL.
 5. `closeSession` logs out the session `ensureSession` opened; when the auth check ran, that
    logout is also the `AUTH-010` probe. A deferred logout covers a check that panics.
-6. `markIgnored`, `newReport` and `exitCode` (checked in the order 130, 2, 1, 3) produce the
+6. `markIgnored` flags the `-ignore` findings, and `requireJudged` then makes an ERROR of every
+   SKIP of a declared `-expect` key that no finding of the run judged, unless the run was
+   interrupted. `newReport` and `exitCode` (checked in the order 130, 2, 1, 3) produce the
    report; `exitReason` explains a non-zero exit on stderr.
 
 An interrupt cancels the run's context: requests in flight abort (`dialRaw` and `wsDial`
@@ -135,8 +137,11 @@ What makes the scanner usable as a gate is that its statuses mean the same thing
   (TLS 1.2, a classical key exchange: `TLS-005`, `TLS-006`, which Kula's own listener never
   allows) is a WARN tagged with `expecting(key)`, which `-expect key` turns into a FAIL. A new posture needs
   its key in `expectKeys`, which lists every finding a check tags with that key:
-  `unjudgedExpectations` refuses a key none of whose findings the run judges, and
-  `TestExpectKeysNameTheirFindings` keeps the list and the tags in step. A check with no WARN to
+  `unjudgedExpectations` refuses a key none of whose findings the run judges,
+  `requireJudged` makes ERRORs of the SKIPs of a key whose findings all skipped, and
+  `TestExpectKeysNameTheirFindings` keeps the list and the tags in step. So a check SKIPs only
+  where it has nothing to judge, and leaves a finding out where the absence is the pass
+  (`AUTH-000` with auth on). A check with no WARN to
   upgrade asks `s.expects(key)` itself (`HDR-008`, `TLS-001`, `TLS-005` and `TLS-006` over plain
   HTTP). `hsts` is such a choice for Kula's own listener too: it sends HSTS only with
   `web.tls.hsts`, off by default, and `HDR-008`'s WARN names that setting. A WARN no setting of

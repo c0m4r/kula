@@ -244,6 +244,10 @@ the root `kula` package, for its version).
   and that key's `expectKeys` entry lists the ID (`TestExpectKeysNameTheirFindings`). A flag
   value under which a correct Kula would FAIL is a usage error (`limitsError`: a `-dos-wait`
   not over `minDoSWait`).
+- A declared `-expect` key is shown or the run is inconclusive: `requireJudged` makes ERRORs of
+  its SKIPs when no finding of the key judged anything. So a check SKIPs only where it has
+  nothing to judge, and leaves a finding out where the absence is the pass, as `AUTH-000` with
+  auth on (`TestRequireJudged`, `TestExpectationNothingJudgedIsAnError`).
 - `ReportOptions` and `TargetInfo` go into the JSON, JUnit and SARIF reports alike: an option
   that shapes a run is recorded there, and what the run did not learn is `null`, never `false`
   (`TestTargetInfoIsNullForWhatWasNotLearnt`). The text report prints a `fix:` for an ERROR too.

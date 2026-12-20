@@ -272,6 +272,10 @@ func runCLI(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	started := time.Now()
 	findings := scanner.Run(ctx, sel)
 	markIgnored(findings, ignored)
+	if !scanner.interrupted {
+		// A partial run has not judged what it did not reach.
+		scanner.requireJudged(findings)
+	}
 	report := newReport(scanner.urlFor(""), findings)
 	report.Scanner = ScannerInfo{Name: "kula-scan", Version: kula.Version}
 	report.Started = started.UTC().Truncate(time.Second)

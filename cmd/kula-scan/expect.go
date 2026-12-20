@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 )
 
@@ -106,6 +107,44 @@ func (s *Scanner) notJudged(id string, sel *selection, ignored map[string]bool) 
 		return fmt.Sprintf("runs only with -%s", entry.Mode)
 	}
 	return ""
+}
+
+// requireJudged makes an ERROR of every SKIP that left a declared -expect key
+// unjudged, once the run is over and -ignore has marked its findings. A key
+// is judged by a finding of its own (expectKey.ids) that is not ignored and
+// ended in anything but a SKIP. One whose findings were all skipped, /metrics
+// being off under -expect metrics-token, or a Unix socket under -expect
+// host-check, would hold without anything having shown it: a declared
+// posture is shown or the run is inconclusive, as unjudgedExpectations rules
+// before the run. A key none of whose findings is reported is not touched: a
+// check leaves a finding out where it has nothing to say (AUTH-000 with auth
+// on, DISC-002 over HTTPS).
+func (s *Scanner) requireJudged(findings []Finding) {
+	for _, k := range expectKeys {
+		if !s.expects(k.key) {
+			continue
+		}
+		judged := false
+		var skipped []int
+		for i, f := range findings {
+			switch {
+			case f.Ignored || !slices.ContainsFunc(k.ids, func(id string) bool { return strings.EqualFold(id, f.ID) }):
+			case f.Status == StatusSkip:
+				skipped = append(skipped, i)
+			default:
+				judged = true
+			}
+		}
+		if judged {
+			continue
+		}
+		for _, i := range skipped {
+			f := &findings[i]
+			f.Status, f.StatusStr = StatusError, StatusError.String()
+			f.Detail = fmt.Sprintf("-expect %s cannot be judged: %s", k.key, f.Detail)
+			f.Expectation = k.key
+		}
+	}
 }
 
 // parseExpect parses the -expect list into known keys, or an error naming the

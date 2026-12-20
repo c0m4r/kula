@@ -217,6 +217,13 @@ A key the run cannot judge would pass unexamined, so it is refused:
 - During the run, a declared key's finding that was skipped because the auth posture is
   unknown ([below](#when-kula-serves-no-ui-or-api-or-its-auth-posture-cannot-be-read)) is an
   ERROR (exit 3), never a FAIL or a SKIP.
+- At the end of the run, a declared key whose findings were all skipped was not judged, and
+  each of those SKIPs becomes an ERROR (exit 3) that begins `-expect <key> cannot be judged:`
+  and gives the reason: `-expect metrics-token` when `/metrics` is off, `-expect host-check`
+  over a Unix socket, or with auth on and no token-less `/metrics`, `-expect untrusted-xff`
+  with auth off. Drop the key where it does not apply. One finding of the key that judged
+  something is enough, an ignored one aside: over plain HTTP `CSRF-005` and `WS-003` stay
+  SKIPs under `-expect origin-validation`, which `CSRF-001` and `CSRF-002` judge.
 
 ## Selecting and accepting findings
 
