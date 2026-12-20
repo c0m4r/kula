@@ -67,10 +67,11 @@ loopback port and a certificate from a test CA. The listener must:
 
 - complete a handshake at TLS 1.3 only, with one of its three AEAD suites, and refuse clients
   capped at TLS 1.2, 1.1 and 1.0 whatever suites they offer (`TestTLSListenerSpeaksOnlyTLS13`);
-- agree a hybrid post-quantum key exchange with a client that supports one, asking for it when
-  the client's first key share was X25519, agree each listed group alone and refuse P-521
-  (`TestTLSListenerPrefersPostQuantumKeyExchange`), and keep its set under
-  `GODEBUG=tlsmlkem=0` (`TestTLSKeyExchangesDoNotFollowGODEBUG`);
+- agree a hybrid post-quantum key exchange with a client that supports one, ML-KEM-1024 alone
+  before a curve and after a hybrid, each listed group alone, and refuse P-521
+  (`TestTLSListenerPrefersPostQuantumKeyExchange`; Go's client sends its key share for the
+  group agreed, so the listener's request for another share is not exercised), and keep its
+  set under `GODEBUG=tlsmlkem=0` (`TestTLSKeyExchangesDoNotFollowGODEBUG`);
 - serve a sound certificate that not every browser accepts, with a warning in the log
   (`TestCertificateBrowsersRefuseIsServedWithAWarning`; for a post-quantum ML-DSA key,
   `TestMLDSACertificateIsServedWithAWarning`);

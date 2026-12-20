@@ -312,10 +312,11 @@ self-signed certificate, a CA's certificate or Docker:
   ([requirements](17-https.md#certificate-requirements)); nor when it cannot write its
   self-signed certificate. A certificate outside its validity dates is presented, with a
   `Security Warning` in the log.
-- **The protocol is fixed:** TLS 1.3 only, with a hybrid post-quantum key exchange
-  (X25519MLKEM768, SecP256r1MLKEM768, SecP384r1MLKEM1024) for every client that supports one,
-  and HTTP/2. No setting enables TLS 1.2, a cipher suite or a key exchange; a client that needs
-  one is refused (see [Protocol and clients](17-https.md#protocol-and-clients)).
+- **The protocol is fixed:** TLS 1.3 only, with a post-quantum key exchange (the hybrids
+  X25519MLKEM768, SecP256r1MLKEM768 and SecP384r1MLKEM1024, or ML-KEM-1024 alone) for every
+  client that supports one, and HTTP/2. No setting enables TLS 1.2, a cipher suite or a key
+  exchange; a client that needs one is refused (see
+  [Protocol and clients](17-https.md#protocol-and-clients)).
 - **Renewal without a restart:** at a handshake, at most once every 10 seconds, Kula looks at
   both files and loads them again when they changed. A pair it cannot load leaves the
   certificate in use and is logged. Keep both files, and nothing else, in a directory of their

@@ -330,9 +330,11 @@ func TestTLSListenerSpeaksOnlyTLS13(t *testing.T) {
 }
 
 // TestTLSListenerPrefersPostQuantumKeyExchange: a client that supports a
-// hybrid post-quantum key exchange gets it, each hybrid can be agreed, the
-// curves alone still serve a client without one, and a key exchange outside
-// the set is refused. The set is Kula's own, not Go's default.
+// hybrid post-quantum key exchange gets it, each hybrid can be agreed, and so
+// can ML-KEM-1024 alone, which goes before a curve and after a hybrid. The
+// curves alone still serve a client without either, and a key exchange
+// outside the set is refused. The set is Kula's own, not Go's default, which
+// has no ML-KEM-1024.
 func TestTLSListenerPrefersPostQuantumKeyExchange(t *testing.T) {
 	ts := startTLSServer(t, nil)
 	hybrids := []tls.CurveID{tls.X25519MLKEM768, tls.SecP256r1MLKEM768, tls.SecP384r1MLKEM1024}
@@ -345,15 +347,27 @@ func TestTLSListenerPrefersPostQuantumKeyExchange(t *testing.T) {
 		t.Errorf("a modern client agreed %s, want a hybrid post-quantum key exchange", st.CurveID)
 	}
 
-	// A client that sends a share for a curve alone, and supports a hybrid
-	// too, is asked for the hybrid.
-	both := ts.clientConfig()
-	both.CurvePreferences = []tls.CurveID{tls.X25519, tls.X25519MLKEM768}
-	if st, err := ts.handshake(both); err != nil || st.CurveID != tls.X25519MLKEM768 {
-		t.Errorf("a client offering X25519 and X25519MLKEM768 agreed %s, %v; want X25519MLKEM768", st.CurveID, err)
+	// A client that supports a curve alone and something post-quantum agrees
+	// the latter, and one that has a hybrid and ML-KEM-1024 alone the hybrid.
+	// Go's client sends its key share for that one in each case, so none of
+	// these makes the listener ask for another share.
+	for _, c := range []struct {
+		offer []tls.CurveID
+		want  tls.CurveID
+	}{
+		{[]tls.CurveID{tls.X25519, tls.X25519MLKEM768}, tls.X25519MLKEM768},
+		{[]tls.CurveID{tls.CurveP384, tls.MLKEM1024}, tls.MLKEM1024},
+		{[]tls.CurveID{tls.MLKEM1024, tls.SecP384r1MLKEM1024}, tls.SecP384r1MLKEM1024},
+		{[]tls.CurveID{tls.MLKEM1024, tls.X25519MLKEM768, tls.X25519}, tls.X25519MLKEM768},
+	} {
+		cfg := ts.clientConfig()
+		cfg.CurvePreferences = c.offer
+		if st, err := ts.handshake(cfg); err != nil || st.CurveID != c.want {
+			t.Errorf("a client offering %v agreed %s, %v; want %s", c.offer, st.CurveID, err, c.want)
+		}
 	}
 
-	for _, group := range slices.Concat(hybrids, []tls.CurveID{tls.X25519, tls.CurveP256, tls.CurveP384}) {
+	for _, group := range slices.Concat(hybrids, []tls.CurveID{tls.MLKEM1024, tls.X25519, tls.CurveP256, tls.CurveP384}) {
 		cfg := ts.clientConfig()
 		cfg.CurvePreferences = []tls.CurveID{group}
 		if st, err := ts.handshake(cfg); err != nil || st.CurveID != group {

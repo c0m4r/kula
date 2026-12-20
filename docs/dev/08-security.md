@@ -130,12 +130,16 @@ Kula's own HTTPS listener ([`tls.go`](../../internal/web/tls.go); the plumbing i
   and the version has no renegotiation and no compression; Go's server implements no 0-RTT
   early data. There is no CBC, RC4, 3DES or static RSA to switch off.
 - **Key exchanges** (`tlsKeyExchanges`): the hybrids X25519MLKEM768, SecP256r1MLKEM768 and
-  SecP384r1MLKEM1024, then X25519, P-256 and P-384 for clients without one. Go's server agrees a
-  hybrid whenever the client supports one, with a HelloRetryRequest when the client sent no key
-  share for it: a round trip spent against traffic recorded now and decrypted later. Naming the
-  set in `CurvePreferences` pins it against Go's defaults, and against `GODEBUG`:
-  `tlsmlkem=0` and `tlssecpmlkem=0` in Kula's environment take the hybrids out of Go's default
-  set only (`TestTLSKeyExchangesDoNotFollowGODEBUG`).
+  SecP384r1MLKEM1024, ML-KEM-1024 alone (MLKEM1024, which CNSA 2.0 names and Go's defaults
+  leave out), then X25519, P-256 and P-384 for clients without any of them. Go's server agrees
+  a post-quantum one whenever the client supports one, with a HelloRetryRequest when the client
+  sent no key share for it: a round trip spent against traffic recorded now and decrypted
+  later. Of the post-quantum ones it takes one the client sent a key share for, and a hybrid
+  before ML-KEM-1024 alone, so a client gets ML-KEM-1024 without a curve beside it only when it
+  has no hybrid or sent its key share for that one. Naming the set in `CurvePreferences` pins
+  it against Go's defaults, and against `GODEBUG`: `tlsmlkem=0` and `tlssecpmlkem=0` in Kula's
+  environment take the hybrids out of Go's default set only
+  (`TestTLSKeyExchangesDoNotFollowGODEBUG`).
 - **ALPN** `h2` and `http/1.1`; HTTP/2 at most 100 concurrent streams per connection.
 
 None of this is configurable. The clients the dashboard and `/metrics` serve (browsers,

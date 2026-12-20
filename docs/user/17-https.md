@@ -144,12 +144,13 @@ The protocol is fixed; no setting changes it:
   0-RTT early data, so there is nothing legacy to switch off.
 - **Cipher suites:** the three of TLS 1.3, AES-128-GCM, AES-256-GCM and ChaCha20-Poly1305. Go
   picks among them.
-- **Key exchange:** the hybrid post-quantum X25519MLKEM768, SecP256r1MLKEM768 and
-  SecP384r1MLKEM1024 for every client that supports one, even when that costs a round trip (a
-  client that sent its first key share for a classic curve is asked for the hybrid);
-  X25519, P-256 and P-384 for a client without one. A client that offers none of these is
-  refused. The set is Kula's own, not Go's default one, and Kula keeps it whatever `GODEBUG`
-  says.
+- **Key exchange:** a post-quantum one for every client that supports one, even when that
+  costs a round trip (a client that sent its first key share for a classic curve is asked for
+  the post-quantum one). These are the hybrids X25519MLKEM768, SecP256r1MLKEM768 and
+  SecP384r1MLKEM1024, and ML-KEM-1024 alone (MLKEM1024), which a client gets when it has no
+  hybrid or sent its key share for it. X25519, P-256 and P-384 serve a client without any of
+  them. A client that offers none of these is refused. The set is Kula's own, not Go's default
+  one, which has no ML-KEM-1024, and Kula keeps it whatever `GODEBUG` says.
 - **HTTP/2**, with at most 100 concurrent streams per connection, and HTTP/1.1, which the
   dashboard's WebSocket uses. No HTTP/3.
 
@@ -330,7 +331,9 @@ exists yet. It threatens two different things, and Kula treats them apart:
 - **What is sent today, recorded and decrypted later.** That depends on the key exchange, not
   on the certificate. Kula agrees a hybrid post-quantum key exchange (X25519MLKEM768) with
   every client that offers one, as current browsers do, with any certificate in the table
-  ([Protocol and clients](#protocol-and-clients)). Nothing has to be chosen for it.
+  ([Protocol and clients](#protocol-and-clients)). Nothing has to be chosen for it. A client
+  held to ML-KEM-1024 without a curve beside it, as U.S. government guidance (CNSA 2.0) asks
+  for, gets that.
 - **A server that is impersonated.** That depends on the certificate's key, and takes a quantum
   computer at the moment of the connection, during the certificate's lifetime. A recording is
   of no use for it, so an RSA or ECDSA certificate that ends in a year or two is not at risk

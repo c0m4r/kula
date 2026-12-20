@@ -52,9 +52,9 @@ handlers run. Config loading refuses `web.tls` with `web.unix_socket` (`validate
 `Start` refuses it again.
 
 - **TLS configuration** (`newTLSConfig`): `MinVersion` TLS 1.3, `CurvePreferences` set to
-  `tlsKeyExchanges` (X25519MLKEM768, SecP256r1MLKEM768, SecP384r1MLKEM1024, X25519, P-256,
-  P-384), ALPN `h2` and `http/1.1`, and `GetCertificate` from the certificate store. Why it is
-  fixed, and where `GODEBUG` still reaches it: [Security Model](08-security.md#https-webtls).
+  `tlsKeyExchanges` (X25519MLKEM768, SecP256r1MLKEM768, SecP384r1MLKEM1024, MLKEM1024, X25519,
+  P-256, P-384), ALPN `h2` and `http/1.1`, and `GetCertificate` from the certificate store. Why
+  it is fixed: [Security Model](08-security.md#https-webtls).
 - **Files** (`readPEMFile`): each is opened `O_NONBLOCK`, so that a FIFO cannot hold the open,
   must be a regular file (`web.tls.key: <path> is not a regular file`), and is read up to
   `maxPEMFile` (1 MiB).

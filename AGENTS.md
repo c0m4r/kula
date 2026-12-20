@@ -102,11 +102,12 @@ per-application reducer branches.
 `internal/web/tls.go`, `selfsigned.go`, `redirect.go`. `web.tls` has five settings (`enabled`,
 `cert`, `key`, `redirect_http`, `hsts`) and none for the protocol, on purpose.
 
-- TLS 1.3 only, with the key exchanges `tlsKeyExchanges` names (the post-quantum hybrids, then
-  the curves alone). Do not add a setting for versions, cipher suites or key exchanges, and do
-  not leave the set to Go's defaults. `TestTLSListenerSpeaksOnlyTLS13` and
-  `TestTLSListenerPrefersPostQuantumKeyExchange` pin both. `GODEBUG=tlsmlkem=0` changes Go's
-  defaults, not a set that is named (`TestTLSKeyExchangesDoNotFollowGODEBUG`).
+- TLS 1.3 only, with the key exchanges `tlsKeyExchanges` names (the post-quantum hybrids,
+  ML-KEM-1024 alone, then the curves alone). Do not add a setting for versions, cipher suites
+  or key exchanges, and do not leave the set to Go's defaults.
+  `TestTLSListenerSpeaksOnlyTLS13` and `TestTLSListenerPrefersPostQuantumKeyExchange` pin both.
+  `GODEBUG=tlsmlkem=0` changes Go's defaults, not a set that is named
+  (`TestTLSKeyExchangesDoNotFollowGODEBUG`).
 - With `web.tls` on, `Start` serves HTTPS or returns an error. No failure may leave the port
   serving Kula in the clear, and every listener `createListeners` opens is wrapped
   (`TestTLSStartFailsClosed`, `TestSelfSignedStartFailsClosed`,

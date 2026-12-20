@@ -27,19 +27,23 @@ import (
 // its cipher suites is an AEAD and every key exchange is ephemeral, so there
 // is no CBC, RC4, 3DES, static RSA, renegotiation or compression to turn off,
 // and no setting brings an older version back. A client that supports a
-// hybrid post-quantum key exchange gets one. HTTP/2 is offered beside
+// post-quantum key exchange gets one. HTTP/2 is offered beside
 // HTTP/1.1, which a WebSocket upgrade needs. The certificate is the
 // operator's, or one Kula makes for itself (selfsigned.go), and a plain HTTP
 // request to the port is redirected or refused (redirect.go).
 
 // tlsKeyExchanges are the key exchanges the listener agrees to: the hybrids
-// of ML-KEM with a curve, and the curves alone for a client that has none.
-// Go picks among them in its own order, a hybrid whenever the client supports
-// one, at the cost of a second round trip when it sent no share for it. Named
-// here, the set is not Go's default one and does not follow GODEBUG either:
-// tlsmlkem=0 and tlssecpmlkem=0 take the hybrids out of Go's defaults only.
+// of ML-KEM with a curve, ML-KEM-1024 alone, which CNSA 2.0 names and Go's
+// defaults leave out, and the curves alone for a client that has neither.
+// Go picks among them in its own order: a post-quantum one whenever the
+// client supports one, at the cost of a second round trip when it sent no
+// share for it, and of those the one it sent a share for, a hybrid before
+// ML-KEM-1024 alone. Named here, the set is not Go's default one and does not
+// follow GODEBUG either: tlsmlkem=0 and tlssecpmlkem=0 take the hybrids out
+// of Go's defaults only.
 var tlsKeyExchanges = []tls.CurveID{
 	tls.X25519MLKEM768, tls.SecP256r1MLKEM768, tls.SecP384r1MLKEM1024,
+	tls.MLKEM1024,
 	tls.X25519, tls.CurveP256, tls.CurveP384,
 }
 
