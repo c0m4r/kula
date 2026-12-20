@@ -1475,6 +1475,31 @@ func TestWriteJSONLogsNoFailedWrite(t *testing.T) {
 	}
 }
 
+// TestListenTakesAnIPv6AddressWithOrWithoutBrackets: web.listen "::1", without
+// the brackets the docs ask for, passed config loading and failed at startup
+// with "too many colons in address". Both forms bind the address.
+func TestListenTakesAnIPv6AddressWithOrWithoutBrackets(t *testing.T) {
+	probe, err := net.Listen("tcp6", "[::1]:0")
+	if err != nil {
+		t.Skipf("no IPv6 loopback: %v", err)
+	}
+	_ = probe.Close()
+	for _, listen := range []string{"::1", "[::1]"} {
+		srv := hostTestServer(t, func(cfg *config.WebConfig) { cfg.Listen, cfg.Port = listen, 0 })
+		listeners, err := srv.createListeners()
+		if err != nil {
+			t.Errorf("web.listen %q: %v", listen, err)
+			continue
+		}
+		if addr, ok := listeners[0].Addr().(*net.TCPAddr); len(listeners) != 1 || !ok || !addr.IP.Equal(net.IPv6loopback) {
+			t.Errorf("web.listen %q listens on %v, want one listener on ::1", listen, listeners[0].Addr())
+		}
+		for _, ln := range listeners {
+			_ = ln.Close()
+		}
+	}
+}
+
 // TestShutdownRacingStart: kula serve runs Start on a goroutine of its own and
 // Shutdown when a signal comes, possibly before Start has begun serving. The
 // server must stop either way, and the two must not race on it.

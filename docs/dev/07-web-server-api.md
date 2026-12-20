@@ -32,6 +32,8 @@ a shared middleware chain.
   listening). A socket whose mode cannot be set is closed (which removes it) and `Listen` fails:
   left at the umask's mode it could admit clients `unix_socket_mode` keeps out.
 
+`web.listen` takes an IPv6 address with its brackets (`[::1]`) or without them.
+
 `Server.Serve()` then serves on those listeners until `Shutdown`. `Start()` is the two in a
 row, as the tests call it. `kula serve` calls `Listen` itself, before it collects a sample or
 logs that it started, so that everything that can keep the web server from starting (the

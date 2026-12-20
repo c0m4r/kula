@@ -227,7 +227,7 @@ The largest section. Controls the HTTP server, dashboard, and security.
 web:
   enabled: true           # master switch for the web server
   ui: true                # serve dashboard + API (false = only /metrics + /health)
-  listen: ""              # use [] for IPv6, e.g. "[::1]"
+  listen: ""              # IPv6 with or without [], e.g. "[::1]"
   port: 27960
   base_path: ""           # mount under a URL prefix, e.g. "/kula"
   # unix_socket: /run/kula/kula.sock   # listen on a Unix socket (no TCP listener)

@@ -842,7 +842,7 @@ func (s *Server) openCertStore() (*certStore, error) {
 //   - "[::]"         → single tcp6 listener (kernel decides v4/v6 based on net.ipv6.bindv6only)
 //   - "0.0.0.0"      → single tcp4 listener (v4 only)
 //   - "1.2.3.4"      → single tcp4 listener bound to that address
-//   - "[::1]"        → single tcp6 listener bound to that address
+//   - "[::1]", "::1" → single tcp6 listener bound to that address
 func (s *Server) createListeners() ([]net.Listener, error) {
 	if s.cfg.UnixSocket != "" {
 		ln, err := createUnixListener(s.cfg.UnixSocket, s.cfg.UnixSocketMode)
@@ -869,17 +869,16 @@ func (s *Server) createListeners() ([]net.Listener, error) {
 		return []net.Listener{ln4, ln6}, nil
 	}
 
-	// Strip brackets from IPv6 addresses like "[::1]" or "[::]"
-	// so we can pass them to net.Listen as "[::1]:port"
-	addr := fmt.Sprintf("%s:%d", listen, port)
-
-	// Determine network type: if the host (after bracket-stripping) contains a
-	// colon it is an IPv6 address and we use "tcp6", otherwise "tcp4".
+	// An IPv6 address is taken with its brackets, as "[::1]", or without
+	// them: either way net.Listen gets "[::1]:port". Without them it used to
+	// get "::1:port", which passed config loading and failed here.
 	host := listen
 	if len(host) > 1 && host[0] == '[' && host[len(host)-1] == ']' {
 		host = host[1 : len(host)-1]
 	}
+	addr := net.JoinHostPort(host, strconv.Itoa(port))
 
+	// An IPv6 address listens on "tcp6", anything else on "tcp4".
 	network := "tcp4"
 	if net.ParseIP(host) != nil && net.ParseIP(host).To4() == nil {
 		// Pure IPv6 address (no IPv4 representation)
