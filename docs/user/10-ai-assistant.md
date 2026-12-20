@@ -129,7 +129,7 @@ tag.) A model without tool support, such as `gemma3`, still answers: the first t
 refuses the tool for it, Kula repeats the request without the tool and remembers the model,
 so its later chats are sent without it from the start. Its answers rest only on the session's
 metrics snapshot or the chart data, and the panel says that the model cannot read history.
-The memory lasts until Kula restarts, or until the model no longer appears in the backend's
-model list.
+The memory lasts until Kula restarts. A model other than the configured `model` is also
+forgotten once the backend's model list no longer has it.
 
 Next: [Prometheus Exporter](11-prometheus.md).
