@@ -35,6 +35,13 @@ import (
 // numbers and is judged by them: a probe whose requests never reached the
 // code it tests does not PASS.
 //
+// An anomaly is the target's own. A 502 or 504 from a gateway in front of
+// Kula (gatewayAnswer) is the gateway's word that Kula's answer did not pass
+// it, which a correct Kula's can fail to do: a probe that saw one warns and
+// does not fail. And FUZZ-LIVENESS blames the fuzzing for a target that no
+// longer answers only when it answered before the first probe (fuzzProbe)
+// and a probe's request was sent to it since.
+//
 // All of these are gated behind -fuzz. Every probe draws from a seeded PRNG and
 // reports the seed, so any anomaly is reproducible with -seed.
 
@@ -43,13 +50,32 @@ import (
 // fuzzLivenessCheck runs after those (see allChecks).
 func fuzzChecks() []check {
 	return []check{
-		{ids: []string{"FUZZ-QUERY"}, run: runFuzzQuery},
-		{ids: []string{"FUZZ-PATH"}, run: runFuzzPath},
-		{ids: []string{"FUZZ-BODY"}, run: runFuzzBody},
-		{ids: []string{"FUZZ-METHODS"}, run: runFuzzMethods},
-		{ids: []string{"FUZZ-SMUGGLE"}, run: runFuzzSmuggle},
-		{ids: []string{"FUZZ-WS"}, run: runFuzzWS},
+		{ids: []string{"FUZZ-QUERY"}, run: fuzzProbe(runFuzzQuery)},
+		{ids: []string{"FUZZ-PATH"}, run: fuzzProbe(runFuzzPath)},
+		{ids: []string{"FUZZ-BODY"}, run: fuzzProbe(runFuzzBody)},
+		{ids: []string{"FUZZ-METHODS"}, run: fuzzProbe(runFuzzMethods)},
+		{ids: []string{"FUZZ-SMUGGLE"}, run: fuzzProbe(runFuzzSmuggle)},
+		{ids: []string{"FUZZ-WS"}, run: fuzzProbe(runFuzzWS)},
 	}
+}
+
+// fuzzProbe is run, preceded in the run's first fuzz probe by a request for
+// /health: FUZZ-LIVENESS judges the target at the end of the run by whether
+// it answered before the fuzzing (s.fuzzBaseline).
+func fuzzProbe(run func(*Scanner) []Finding) func(*Scanner) []Finding {
+	return func(s *Scanner) []Finding {
+		if s.fuzzBaseline == nil {
+			r := s.do(http.MethodGet, "/health", nil, "")
+			s.fuzzBaseline = &r
+		}
+		return run(s)
+	}
+}
+
+// healthAnswered reports whether r, a request for /health, shows a target
+// that serves: Kula's 200, or a 404 from one that has no such route.
+func healthAnswered(r httpResult) bool {
+	return r.err == nil && (r.status == http.StatusOK || r.status == http.StatusNotFound)
 }
 
 // fuzzLivenessCheck is the run's last probe: the target must still answer
@@ -112,6 +138,9 @@ const (
 	// outFailed: it was sent, but ended without an answer and without a
 	// sign of a server fault.
 	outFailed
+	// outGateway: a gateway in front of Kula answered that Kula's answer
+	// did not pass it (gatewayAnswer).
+	outGateway
 	// outAnomaly: a sign of a server fault: an unexpected 5xx, a dropped
 	// connection, a hang.
 	outAnomaly
@@ -126,15 +155,16 @@ const (
 // judgement is the oracle's verdict on one request.
 type judgement struct {
 	outcome outcome
-	why     string // outAnomaly: what happened; outThrottled, outUnavailable: who said so
+	why     string // outAnomaly: what happened; outThrottled, outUnavailable, outGateway: who said so
 	parser  bool   // outReached: net/http's parser refused it before routing
 	refused bool   // outUnsent: the target refused the connection
 }
 
 // classify applies the anomaly oracle to one request's result. Expected
 // rejections (4xx) are answers like any other; a 5xx is an anomaly unless it
-// is one Kula gives on purpose (deliberate5xx) or net/http's own refusal of a
-// request it cannot parse (parserRefusal).
+// is one Kula gives on purpose (deliberate5xx), net/http's own refusal of a
+// request it cannot parse (parserRefusal), or the answer of a gateway in
+// front of Kula (gatewayAnswer).
 func classify(r httpResult) judgement {
 	if r.err != nil {
 		return classifyError(r)
@@ -153,12 +183,41 @@ func classify(r httpResult) judgement {
 		return judgement{outcome: outUnavailable, why: why}
 	}
 	switch {
+	case gatewayAnswer(r):
+		return judgement{outcome: outGateway, why: gatewayName(r)}
 	case r.status >= 500:
 		return judgement{outcome: outAnomaly, why: fmt.Sprintf("HTTP %d", r.status)}
 	case gateRefusal(r):
 		return judgement{outcome: outGated}
 	}
 	return judgement{outcome: outReached}
+}
+
+// gatewayAnswer reports whether r is the answer of a gateway in front of
+// Kula and not Kula's own: a 502 or a 504 without Kula's JSON error. The two
+// statuses are a gateway's by definition, and Kula is one only to its AI
+// backend, which it answers for with its JSON error (deliberate5xx). A
+// reverse proxy gives them when Kula's answer does not pass it: Kula gave
+// none (it dropped the connection, or hangs), or gave one the proxy does not
+// accept. nginx takes 4 or 8 KiB of response headers (proxy_buffer_size),
+// and Kula's redirect of a path of that length that is not clean, which
+// carries the path in Location, is larger. The answer alone does not say
+// which.
+func gatewayAnswer(r httpResult) bool {
+	if r.status != http.StatusBadGateway && r.status != http.StatusGatewayTimeout {
+		return false
+	}
+	_, kulas := kulaErrorOf(r.body)
+	return !kulas
+}
+
+// gatewayName names the gateway that gave r, as far as its answer does.
+func gatewayName(r httpResult) string {
+	name := fmt.Sprintf("HTTP %d", r.status)
+	if named := proxyBanner(r.header); len(named) > 0 {
+		name += ", " + strings.Join(named, ", ")
+	}
+	return name
 }
 
 // classifyError judges a request that ended in an error, by the error's type
@@ -378,11 +437,14 @@ type fuzzTally struct {
 	unavailable int
 	unsent      int
 	failed      int
+	gateway     int // answered by a gateway in front, not by Kula (outGateway)
 	anomalies   int
 	hits        []fuzzHit // the first maxFuzzHits anomalies
+	gatewayReqs []string  // the first maxFuzzHits requests a gateway answered
 
 	firstUnsent                error
 	throttledBy, unavailableBy string
+	gatewayBy                  string // the first gateway answer (gatewayName)
 	stopped                    string // why the probe sent fewer than planned
 	lastAnswered               string // the last request the target answered
 	stoppedListening           bool   // that anomaly is reported once
@@ -447,10 +509,20 @@ func (t *fuzzTally) record(r httpResult, desc, canary string) judgement {
 		}
 	case outFailed:
 		t.failed++
+	case outGateway:
+		t.gateway++
+		if t.gatewayBy == "" {
+			t.gatewayBy = j.why
+		}
+		if len(t.gatewayReqs) < maxFuzzHits {
+			t.gatewayReqs = append(t.gatewayReqs, desc)
+		}
 	case outAnomaly:
 		t.hit(j.why, desc)
 	}
-	if r.err == nil {
+	// A gateway's answer is not the target's: it says nothing of whether
+	// the target still takes connections.
+	if r.err == nil && j.outcome != outGateway {
 		t.lastAnswered = desc
 	}
 	return j
@@ -467,6 +539,15 @@ func (t *fuzzTally) add(other *fuzzTally) {
 	t.unavailable += other.unavailable
 	t.unsent += other.unsent
 	t.failed += other.failed
+	t.gateway += other.gateway
+	for _, req := range other.gatewayReqs {
+		if len(t.gatewayReqs) < maxFuzzHits {
+			t.gatewayReqs = append(t.gatewayReqs, req)
+		}
+	}
+	if t.gatewayBy == "" {
+		t.gatewayBy = other.gatewayBy
+	}
 	for _, h := range other.hits {
 		t.hit(h.kind, h.req)
 	}
@@ -502,6 +583,9 @@ func (t *fuzzTally) coverage(target string) string {
 	if t.failed > 0 {
 		fmt.Fprintf(&b, ", %d ended without an answer", t.failed)
 	}
+	if t.gateway > 0 {
+		fmt.Fprintf(&b, ", %d answered by a gateway in front and not by Kula (%s)", t.gateway, t.gatewayBy)
+	}
 	if t.unsent > 0 {
 		fmt.Fprintf(&b, "; %d not sent (%s)", t.unsent, truncate(printable(fmt.Sprint(t.firstUnsent)), 160))
 	}
@@ -519,8 +603,9 @@ func (t *fuzzTally) coverage(target string) string {
 // nothing reached the code under test it SKIPs if a limiter or a disabled
 // feature turned the requests away, and is an ERROR otherwise. When some did
 // it PASSes, saying how many, or WARNs when fewer than half of the planned
-// requests did. coverage says what was sent (see coverage); note, when set,
-// is a further sentence.
+// requests did, or when a gateway in front answered for Kula (gatewayAnswer):
+// Kula's own answer to those requests was not seen. coverage says what was
+// sent (see coverage); note, when set, is a further sentence.
 func (t *fuzzTally) verdict(id string, seed int64, coverage, note string) Finding {
 	if note != "" {
 		note = " " + note
@@ -555,6 +640,18 @@ func (t *fuzzTally) verdict(id string, seed int64, coverage, note string) Findin
 		return finding(id, SevInfo, StatusError,
 			fmt.Sprintf("nothing reached the code under test: %s.%s%s", coverage, why, note)).
 			withEvidence("seed=%d", seed)
+	case t.gateway > 0:
+		requests := "requests"
+		if t.gateway == 1 {
+			requests = "request"
+		}
+		return finding(id, SevLow, StatusWarn,
+			fmt.Sprintf("no anomalies in Kula's own answers, but a gateway in front of it answered %d %s itself: Kula's answer did not pass it, or Kula gave none, and this scan cannot tell which; %s.%s",
+				t.gateway, requests, coverage, note)).
+			withEvidence("seed=%d | %s", seed, strings.Join(t.gatewayReqs, " | ")).
+			withRemediation("Scan Kula directly (-connect to its own address) to see its answers to these requests. " +
+				"A proxy refuses an answer it has no room for: Kula redirects a path that is not clean and carries it in Location, " +
+				"and nginx takes 4 or 8 KiB of response headers (proxy_buffer_size).")
 	case t.reached*2 < t.planned:
 		return finding(id, SevInfo, StatusWarn,
 			fmt.Sprintf("no anomalies, but fewer than half of the planned requests reached the code under test: %s.%s", coverage, note)).
@@ -563,6 +660,13 @@ func (t *fuzzTally) verdict(id string, seed int64, coverage, note string) Findin
 		return finding(id, SevInfo, StatusPass, fmt.Sprintf("no anomalies: %s.%s", coverage, note)).
 			withEvidence("seed=%d", seed)
 	}
+}
+
+// fuzzVerdict is t's verdict under the run's seed. It also counts t's sent
+// requests into the run's (s.fuzzSent), for FUZZ-LIVENESS.
+func (s *Scanner) fuzzVerdict(id string, t *fuzzTally, coverage, note string) Finding {
+	s.fuzzSent += t.sent
+	return t.verdict(id, s.seed, coverage, note)
 }
 
 // reqDesc renders a compact, reproducible request description.
@@ -696,7 +800,7 @@ func runFuzzPath(s *Scanner) []Finding {
 		p := "/" + s.pick(rawPathOddities) + tok + s.pick(rawPathOddities) + canary
 		t.record(s.rawGet(p, nil), "raw "+reqDesc(http.MethodGet, p, ""), canary)
 	}
-	return []Finding{t.verdict("FUZZ-PATH", s.seed, t.coverage("the server"), "")}
+	return []Finding{s.fuzzVerdict("FUZZ-PATH", t, t.coverage("the server"), "")}
 }
 
 // ---- FUZZ-QUERY -------------------------------------------------------------
@@ -831,7 +935,7 @@ func runFuzzQuery(s *Scanner) []Finding {
 			t.record(s.do(http.MethodGet, path, hdr, ""), reqDesc(http.MethodGet, path, ""), canary)
 		}
 	}
-	return []Finding{t.verdict("FUZZ-QUERY", s.seed, t.coverage("the history and i18n handlers"), "")}
+	return []Finding{s.fuzzVerdict("FUZZ-QUERY", t, t.coverage("the history and i18n handlers"), "")}
 }
 
 // ---- FUZZ-BODY --------------------------------------------------------------
@@ -936,7 +1040,7 @@ func runFuzzBody(s *Scanner) []Finding {
 	if len(left) > 0 {
 		note = "Not covered: " + strings.Join(left, "; ") + "."
 	}
-	return []Finding{total.verdict("FUZZ-BODY", s.seed, strings.Join(covered, "; "), note)}
+	return []Finding{s.fuzzVerdict("FUZZ-BODY", total, strings.Join(covered, "; "), note)}
 }
 
 // postFuzzBodies posts each body to path, and stops at the first 429: the
@@ -1122,7 +1226,7 @@ func runFuzzMethods(s *Scanner) []Finding {
 		notes = append(notes, fmt.Sprintf("For information: %d requests outside /api/ with a method other than GET, HEAD or OPTIONS were answered 2xx; "+
 			"Kula serves its page, static assets, /health and /status to any method, which changes nothing.", other))
 	}
-	f := t.verdict("FUZZ-METHODS", s.seed, t.coverage("a handler"), strings.Join(notes, " "))
+	f := s.fuzzVerdict("FUZZ-METHODS", t, t.coverage("a handler"), strings.Join(notes, " "))
 	if methodHit {
 		f = f.withRemediation("Answer a method a route does not serve with 405, as Kula's readOnly does for its GET-only API routes; " +
 			"for the other anomalies, return 4xx, never 5xx, a panic or a hang.")
@@ -1184,6 +1288,7 @@ func runFuzzSmuggle(s *Scanner) []Finding {
 		}
 	}
 	answered := len(raws) - lost.n
+	s.fuzzSent += answered + lost.silent
 	observed := fmt.Sprintf("%d of %d ambiguously framed requests to /api/login answered or refused", answered, len(raws))
 	if len(answers) > 0 {
 		observed += ": " + strings.Join(answers, "; ")
@@ -1277,6 +1382,7 @@ func runFuzzWS(s *Scanner) []Finding {
 		}
 		s.closeWS(conn)
 	}
+	s.fuzzSent += opened + frames
 	coverage := fmt.Sprintf("%d connections planned, %d opened; %d frames planned on them, %d sent",
 		fuzzWSConns, opened, opened*fuzzWSFrames, frames)
 	if refused > 0 {
@@ -1337,19 +1443,43 @@ func upgradeFailure(resp *http.Response, err error) string {
 // runFuzzLiveness is the final probe: after the whole fuzz barrage, and the
 // probes that run after it, the instance must still be alive and serving. It
 // runs last in the registry.
+//
+// A target that no longer answers /health is the fuzzing's doing, a FAIL,
+// only when it answered before the first fuzz probe (fuzzProbe) and a fuzz
+// request was sent to it since. One that was already unreachable then (it
+// was stopped, or went away during the probes before), or that none of the
+// fuzz requests reached, was not brought down by them: an ERROR, as the same
+// outage is to a run without -fuzz.
 func runFuzzLiveness(s *Scanner) []Finding {
-	var lastErr error
+	var last httpResult
 	for i := 0; i < 3; i++ {
-		r := s.do(http.MethodGet, "/health", nil, "")
-		if r.err == nil && (r.status == http.StatusOK || r.status == http.StatusNotFound) {
+		last = s.do(http.MethodGet, "/health", nil, "")
+		if healthAnswered(last) {
 			return []Finding{finding("FUZZ-LIVENESS", SevCritical, StatusPass,
 				"the instance is still reachable and serving after the full fault-injection barrage.")}
 		}
-		lastErr = r.err
+		if s.ctx.Err() != nil {
+			break
+		}
 		time.Sleep(500 * time.Millisecond)
 	}
+	now := "/health now: " + describeResult(last)
+	switch {
+	case s.fuzzBaseline == nil:
+		return []Finding{finding("FUZZ-LIVENESS", SevInfo, StatusError,
+			"the instance does not answer /health, and no fuzz probe ran before in this run, so no fault injection can have stopped it.").
+			withEvidence("%s", now)}
+	case !healthAnswered(*s.fuzzBaseline):
+		return []Finding{finding("FUZZ-LIVENESS", SevInfo, StatusError,
+			"the instance does not answer /health, and did not before the first fuzz probe either: it was unreachable before the fuzzing, which cannot have stopped it.").
+			withEvidence("/health before the fuzz probes: %s | %s", describeResult(*s.fuzzBaseline), now)}
+	case s.fuzzSent == 0:
+		return []Finding{finding("FUZZ-LIVENESS", SevInfo, StatusError,
+			"the instance answered /health before the first fuzz probe and does not now, but none of the fuzz requests was sent to it: the fuzzing cannot have stopped it.").
+			withEvidence("%s", now)}
+	}
 	return []Finding{finding("FUZZ-LIVENESS", SevCritical, StatusFail,
-		"the instance stopped responding to /health after fuzzing — fault injection may have crashed or hung it.").
-		withEvidence("last err=%v", lastErr).
+		fmt.Sprintf("the instance answered /health before the fuzz probes and stopped after them (%d fuzz requests sent) — fault injection may have crashed or hung it.", s.fuzzSent)).
+		withEvidence("%s", now).
 		withRemediation("Investigate the preceding fuzz findings; a monitoring daemon must never be crashable by remote input.")}
 }

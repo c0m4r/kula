@@ -164,7 +164,10 @@ checked no password, so it does not count against either limit.
 > rightmost (most-trusted) IP in `X-Forwarded-For`, which the proxy must set. A misconfigured
 > `trust_proxy` can let a client spoof its IP to evade the login limiter —
 > [`kula-scan`](../../cmd/kula-scan/README.md)'s `BYPASS-XFF` check (with `-aggressive`) tests for
-> exactly this. See [Reverse Proxy](13-reverse-proxy.md#tls-termination-at-a-proxy).
+> exactly this: scan through the proxy with `-expect untrusted-xff`, which fails the scan when a
+> client's own header counts. On Kula's own port behind the proxy the same check only warns,
+> since there the setting is what it should be.
+> See [Reverse Proxy](13-reverse-proxy.md#tls-termination-at-a-proxy).
 
 ## CSRF protection
 

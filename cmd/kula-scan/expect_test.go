@@ -100,6 +100,11 @@ func TestExpectationTags(t *testing.T) {
 		// Go's defaults speak TLS 1.2 too.
 		{"tls13", "TLS-005", secureMock(), &tls.Config{}, runTLSChecks},
 		{"pq", "TLS-006", secureMock(), &tls.Config{CurvePreferences: []tls.CurveID{tls.X25519}}, runTLSChecks},
+		// A limiter that counts logins by X-Forwarded-For.
+		{"untrusted-xff", "BYPASS-XFF", xffMock(true), nil, func(s *Scanner) []Finding {
+			s.authEnabled = true
+			return runXFFBypassCheck(s)
+		}},
 	}
 	for _, c := range cases {
 		var ts *httptest.Server

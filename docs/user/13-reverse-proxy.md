@@ -28,6 +28,8 @@ With `trust_proxy` on, a client that reaches Kula's port directly sends its own
 address it chose in the log. Keep the listener where only the proxy reaches it: `127.0.0.1`
 when the proxy runs on the same host (or a [Unix socket](#unix-socket-listener)), otherwise an
 address that a firewall opens to the proxy alone.
+[`kula-scan`](../../cmd/kula-scan/README.md) `-aggressive -expect untrusted-xff`, run against
+the address clients use, fails when a header of their own gets that far.
 
 > **`X-Forwarded-For`:** Kula uses the **rightmost** (most-trusted) address in the chain, of the
 > header's last line, for rate limiting and logging; a value that is not an address counts as

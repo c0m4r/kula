@@ -37,12 +37,10 @@ SCANS = [
         "direct",
         "kula-scan -aggressive -fuzz, directly under the base path",
         exit=0,
-        fail={
-            "BYPASS-XFF": "web.trust_proxy trusts X-Forwarded-For on the direct port, "
-            "which only local clients reach; the scan ignores it (-ignore)",
-        },
         warn={
             "DISC-002": "the direct port is plain HTTP; Caddy serves HTTPS",
+            "BYPASS-XFF": "web.trust_proxy follows X-Forwarded-For on the direct "
+            "port, Caddy's backend, which only local clients reach",
         },
     ),
     Scan(

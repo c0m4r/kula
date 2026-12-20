@@ -253,6 +253,14 @@ the root `kula` package, for its version).
   parses a status line of `000` as status 0 without an error, and a `1xx` is no final answer
   (`TestStatusCodesUnder100AreNoAnswer`, `TestInformationalAnswersAreReadPast`). Code that
   calls `http.ReadResponse` itself refuses a status under 100 too (`statusUnder100`).
+- A fuzz anomaly is the target's own. A 502 or 504 without Kula's JSON error is the answer of a
+  gateway in front (`gatewayAnswer`), counted apart and a WARN
+  (`TestFuzzPathThroughAProxyWithSmallBuffers`). `FUZZ-LIVENESS` FAILs a target that no longer
+  answers only when it answered `/health` before the first fuzz probe and was sent a fuzz
+  request since; otherwise it is an ERROR (`TestFuzzLivenessBlamesOnlyTheFuzzing`). A fuzz
+  probe is registered through `fuzzProbe` and counts what it sent into `s.fuzzSent`
+  (`fuzzVerdict` does), or a crash it causes reads as an outage
+  (`TestEveryFuzzProbeCountsWhatItSent`).
 - `TLS-001` and `TLS-005` pass only on the `protocol_version` alert. A handshake ended any
   other way is an ERROR: a server that speaks the version with suites Go's client does not
   offer ends it the same way (`TestTLSRefusalsOtherThanProtocolVersionAreErrors`).

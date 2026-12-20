@@ -195,6 +195,7 @@ becomes a FAIL that exits 1 whatever `-fail-on` is, and the text report marks it
 | `frame-protection` | forbid framing (`web.security.frame_protection`) | `HDR-002`, `HDR-007` |
 | `metrics-token` | require a bearer token on `/metrics` | `PROM-001` |
 | `host-check` | refuse `Host` names a public DNS server could answer for | `HOST-001` |
+| `untrusted-xff` | count logins by an address the client cannot choose: `web.trust_proxy` off, or a proxy in front that sets `X-Forwarded-For` itself (`-aggressive`) | `BYPASS-XFF` |
 
 Each key is judged by the findings in its row and by no other. Over plain HTTP, `-expect tls`
 fails `TLS-001`, `-expect tls13` `TLS-005`, `-expect pq` `TLS-006` and `-expect hsts` `HDR-008`,
@@ -240,7 +241,10 @@ kula-scan -skip HDR-009 -ignore PROM-001 http://10.0.0.5:27960
   fragment, whitespace or a whole URL is a usage error.
 - **`-connect host:port`** scans by address under the real name, or a backend behind its proxy:
   `kula-scan -connect 10.0.0.5:443 https://mon.example.com`. IPv6 literals take brackets, in the
-  URL and in `-connect`: `http://[::1]:27960`, `-connect [::1]:27960`.
+  URL and in `-connect`: `http://[::1]:27960`, `-connect [::1]:27960`. On a backend port, Kula
+  is as its proxy needs it: with `web.trust_proxy` on, `-aggressive` warns there that the login
+  limiter follows `X-Forwarded-For` (`BYPASS-XFF`), which the same scan through the proxy must
+  not find.
 - **`-unix path`** scans Kula's Unix socket: `kula-scan -unix /run/kula/kula.sock http://localhost/`.
   `HOST-001` is a SKIP there: Kula checks no `Host` name on a socket.
 - **`-H 'Name: value'`** adds a header to every request (HTTP client, raw sockets and WebSocket
@@ -406,7 +410,7 @@ detail says why. An `http://` URL of a port that speaks HTTPS, which redirects p
 | `tls` | default | HTTPS only; SKIP over HTTP. Handshakes capped at TLS 1.1 and at TLS 1.0 must be refused with the `protocol_version` alert; another alert, or a close or reset after the ClientHello, is an ERROR (below), and an answer that is not TLS no refusal (`TLS-001`). A TLS 1.2 handshake offering only the suites Go lists as insecure, of those the scanner's client offers (below), must be refused; each accepted suite is named, RC4 or 3DES a FAIL, the rest a WARN (`TLS-002`). The leaf is valid now and for 14 more days, with no RSA key under 2048 bits, no ECDSA key on a curve other than P-256, P-384 or P-521, and no SHA-1 signature in the chain (`TLS-003`); a sound chain that not every browser accepts (a P-521, Ed25519 or ML-DSA key, or an Ed25519 or ML-DSA signature below the root) is a low WARN, as Kula presents it too, with a warning in its log; a target with ML-DSA in its chain needs a scanner built with Go 1.27 or later, and the scan of one built with Go 1.26 stops at discovery. The chain leads to a system root and names the host (`TLS-004`; with `-insecure` the scanner verifies it itself, a failure is a WARN for `-expect tls`). A handshake capped at TLS 1.2, offering every suite Go implements for it, must be refused with the `protocol_version` alert; one completed is a LOW WARN naming the suite (`TLS-005`, `-expect tls13`). A client offering the three hybrid post-quantum key exchanges beside X25519, P-256, P-384 and P-521 must agree a hybrid; a classical one, or TLS 1.2, is a LOW WARN (`TLS-006`, `-expect pq`). Plain HTTP sent to the HTTPS port must be refused, or, for a browser's request, redirected to `https://` on the host it names; a 2xx, or a redirect to `http://` or another host, is a HIGH FAIL, and a request with a made-up `Authorization` header or a body that is redirected, not refused, a LOW WARN (`TLS-007`; below). An HTTP/2 connection must announce `SETTINGS_MAX_CONCURRENT_STREAMS`: none is a MEDIUM WARN, over 1000 a LOW WARN, and a server that does not offer HTTP/2 a SKIP (`TLS-008`). | Kula's own listener (`web.tls`: `newTLSConfig`, `loadCertificate` in `tls.go`; `redirectToHTTPS` in `redirect.go`; `http2MaxStreams`), or the TLS terminator in front |
 | `rate` | aggressive | `RATE-LOGIN`: 8 failed logins for one account must meet a 429; all reaching the credential check is a FAIL. `RATE-OLLAMA`: 70 `GET /api/ollama/models` must meet a 429 (60 a minute). `RATE-CHAT`: up to 14 chat requests whose bodies never decode must meet a 429 (10 a minute). The AI probes use the session behind auth and SKIP when the assistant is off. | `RateLimiter` (`auth.go`), `chatRateLimiter` (`ollama.go`) |
 | `dos` | aggressive | `DOS-SLOWLORIS`: 12 half-open requests; `/health`, asked on a new connection, must keep answering and all must be dropped within `-dos-wait`. `DOS-HEADERBOMB`: a 2 MiB header block must be refused: 431, the 400 or 413 a proxy answers, or the connection closed; 408, 429 and 503 refuse it for another reason, an ERROR; any other answer (2xx, 3xx, 404, 5xx) was given after the whole block was read, a HIGH FAIL. `DOS-CONNFLOOD`: 64 idle connections; `/health`, on a new connection, must answer and all must be dropped within `-dos-wait`. `DOS-HISTORY`: 8 concurrent 31-day, 5000-point history requests must each be answered with data or deferred with 503 and `Retry-After`, none hanging, while `/health` keeps answering; a burst not wholly sent is an ERROR. Over HTTPS only, three probes speak to the TLS port without TLS, as the others do not: `DOS-SILENT`, 8 connections that never send a byte, and `DOS-PLAINSLOW`, 8 plain HTTP requests whose headers never end, must all be dropped within `-dos-wait` while `/health`, on a new connection, keeps answering; `DOS-PLAINBOMB`, a plain HTTP request with a 64 KiB header block, must be refused as `DOS-HEADERBOMB`'s is, or by a close or an answer that is not HTTP, and any other answer is a MEDIUM WARN. | `ReadTimeout`, `IdleTimeout`, `MaxHeaderBytes`, history slots (`history_response.go`); on the TLS port `splitListener` and `newRedirectServer` (`redirect.go`) |
-| `bypass` | aggressive | `BYPASS-XFF`: 12 failed logins, each with a different spoofed `X-Forwarded-For`, must still be throttled (429); 11 or more reaching the credential check means the limiter trusts the header (`trust_proxy` on without a proxy). | `getClientIP` (`server.go`) |
+| `bypass` | aggressive | `BYPASS-XFF`: 12 failed logins, each with a different spoofed `X-Forwarded-For`, must still be throttled (429); 11 or more reaching the credential check means the limiter follows the header (`web.trust_proxy`), a HIGH WARN (`-expect untrusted-xff`). The setting is right where a proxy alone reaches the scanned address, as on a backend port scanned with `-connect`, and a brute-force bypass where clients reach it too; the scan cannot tell which. | `getClientIP` (`server.go`) |
 | `fuzz` | fuzz | Blind fault injection; see [Fuzzing](#fuzzing--fuzz). | the whole surface |
 
 The CSP (`HDR-003`, `HDR-007`, `HDR-011`–`HDR-013`) is parsed by directive, every policy of
@@ -545,12 +549,22 @@ matched by route, JSON error text and `Retry-After`: `/api/current` before the f
 password-hashing slot is free (503 with `Retry-After`), the AI routes with the assistant disabled
 (503) and `/api/ollama/models` when the AI backend is down (502).
 
+Nor is what the target did not do. A **502 or 504 from a proxy in front**
+(without Kula's JSON error) says that Kula's answer did not pass the proxy, which a correct
+Kula's can fail to do: Kula redirects a path that is not clean and carries it in `Location`, and
+nginx takes 4 KiB of response headers by default (`proxy_buffer_size`), so a few of
+`FUZZ-PATH`'s paths draw nginx's own 502. The probe counts those apart and, with nothing else
+wrong, is a LOW WARN naming the proxy and the requests: scan Kula directly (`-connect`) to see
+its own answers. And a target that **no longer answers `/health`** fails `FUZZ-LIVENESS` only
+when it answered before the first fuzz probe and a fuzz request was sent to it since; one that
+was already unreachable then is an ERROR (exit 3), as it is without `-fuzz`.
+
 Each probe ends with a coverage line, e.g. `200 planned, 200 sent: 200 reached the history and
 i18n handlers (28 of them refused by the HTTP parser before routing)`, also counting requests
-stopped at a gate, throttled, answered unavailable or not sent. The verdict follows it: an
-anomaly is a FAIL; nothing reaching the code under test is a SKIP when a limiter or a disabled
-feature turned the requests away and an ERROR otherwise; fewer than half the planned requests
-reaching it is a WARN.
+stopped at a gate, throttled, answered unavailable, answered by a gateway or not sent. The
+verdict follows it: an anomaly is a FAIL; nothing reaching the code under test is a SKIP when a
+limiter or a disabled feature turned the requests away and an ERROR otherwise; a gateway's
+answer, or fewer than half the planned requests reaching the code, is a WARN.
 
 | Probe | What it sends |
 |-------|---------------|
@@ -560,7 +574,7 @@ reaching it is a WARN.
 | `FUZZ-METHODS` | Unusual methods (`PUT`, `DELETE`, `PATCH`, `TRACE`, `PROPFIND`, `MKCOL`, `BREW`, `FOObar`), `HEAD` and `OPTIONS` on 17 routes, and `POST` on the 8 read-only API routes: 178 requests, past the auth and CSRF gates. A read-only API route accepting `POST`, `PUT`, `DELETE` or `PATCH`, or login, logout or the chat accepting anything but `POST` and `OPTIONS`, is an anomaly. `POST` is never sent to those three, nor `CONNECT` to any route (a reverse proxy answers it itself). Outside `/api/` Kula serves its page, assets, `/health` and `/status` to any method; those 2xx are information only. |
 | `FUZZ-SMUGGLE` | Three ambiguously framed `POST /api/login` over raw sockets: two `Content-Length`s, `Content-Length` with chunked `Transfer-Encoding`, two `Transfer-Encoding`s. Each must be refused (a close without a response counts), or handled without a 2xx or a 500; the detail says what each was answered. One the target neither answers nor closes within `-timeout` shows nothing: with no 2xx or 500 among the others, an ERROR. |
 | `FUZZ-WS` | Six same-origin WebSocket connections in turn (with the session behind auth), up to 8 malformed, binary and pause/resume frames on each, each connection closed before the next opens; then HTTP and a new upgrade must still work. Opening no connection is not a pass. |
-| `FUZZ-LIVENESS` | `GET /health` (up to 3 tries) after everything else, the lockout probes included. |
+| `FUZZ-LIVENESS` | `GET /health` (up to 3 tries) after everything else, the lockout probes included; and once before the first fuzz probe, to know whether the target answered then. |
 
 Every probe draws from one seeded PRNG. The seed is in the `-fuzz` warning, the evidence of the
 randomized probes and the JSON `options.seed`; rerun with `-seed N` and the same `-fuzz-iter`
@@ -626,7 +640,8 @@ probes that spend attempts run first, so each still reaches the code it tests:
 
 Then the two that exhaust the limiter on purpose: `RATE-LOGIN` sends 8 for one account, 5 reach
 the handler and 3 are refused (its PASS); `BYPASS-XFF`'s 12 then all find the address spent (its
-PASS, with `trust_proxy` off). `RATE-CHAT` runs after `FUZZ-BODY`, which sends the chat bodies of
+PASS, with `trust_proxy` off; with it on, each names an address of its own and reaches the
+handler, its WARN). `RATE-CHAT` runs after `FUZZ-BODY`, which sends the chat bodies of
 its own. `FUZZ-LIVENESS` ends the run.
 
 With `origin_validation` off, three more reach the limiter before `RATE-LOGIN`: `CSRF-001`'s and

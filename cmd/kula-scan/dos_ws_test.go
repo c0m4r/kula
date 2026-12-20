@@ -570,7 +570,7 @@ func TestXFFBypassJudgesOnlyAnswers(t *testing.T) {
 		want   Status
 	}{
 		{"throttled", answerTarget(t, "/api/login", throttledAfter(5)).URL, StatusPass},
-		{"never throttled", answerTarget(t, "/api/login", always(http.StatusUnauthorized)).URL, StatusFail},
+		{"never throttled", answerTarget(t, "/api/login", always(http.StatusUnauthorized)).URL, StatusWarn},
 		{"refused by origin", answerTarget(t, "/api/login", always(http.StatusForbidden)).URL, StatusError},
 		{"half throttled, half refused", answerTarget(t, "/api/login", func(n int64) int {
 			if n%2 == 0 {

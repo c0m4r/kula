@@ -219,7 +219,7 @@ var catalog = []catalogEntry{
 		"Each of a burst of concurrent 31-day, 5000-point history requests is answered with data or deferred with 503 and Retry-After, none hangs, and /health keeps answering."},
 
 	{"BYPASS-XFF", "bypass", ModeAggressive, "X-Forwarded-For rate-limit bypass",
-		"Rotating a spoofed X-Forwarded-For does not escape the login rate limiter."},
+		"Rotating a spoofed X-Forwarded-For does not escape the login rate limiter; one that does warns, since web.trust_proxy is right where a proxy alone reaches the address."},
 
 	{"FUZZ-QUERY", "fuzz", ModeFuzz, "Query-parameter fuzzing (/api/history, /api/i18n)",
 		"Randomized hostile history (from, to, points, tier, sections) and i18n (lang) parameters, well formed and raw, produce no unexpected 5xx, dropped connection, hang or reflected input."},
@@ -234,7 +234,7 @@ var catalog = []catalogEntry{
 	{"FUZZ-WS", "fuzz", ModeFuzz, "WebSocket protocol fuzzing",
 		"Malformed and binary frames on six same-origin WebSocket connections, opened in turn with the session behind auth, leave HTTP and new upgrades working; a run that opens none does not pass."},
 	{"FUZZ-LIVENESS", "fuzz", ModeFuzz, "Server survived the fuzz run",
-		"The instance still answers /health at the end of the run, after the fuzz barrage and the probes that exhaust the login limiter."},
+		"The instance still answers /health at the end of the run, after the fuzz barrage and the probes that exhaust the login limiter; one that was already unreachable before the fuzz probes is an ERROR."},
 }
 
 // catalogIndex maps a lowercased finding ID to its catalog entry.

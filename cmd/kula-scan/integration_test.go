@@ -91,6 +91,7 @@ type realKulaSetup struct {
 	selfSigned  bool     // web.tls with neither cert nor key: Kula makes its own certificate (trustSelfSigned)
 	redirectOff bool     // web.tls.redirect_http: false
 	hsts        bool     // web.tls.hsts: true
+	trustProxy  bool     // web.trust_proxy: true
 	security    []string // lines under web.security
 }
 
@@ -450,6 +451,36 @@ func realPostures(slow bool) []realPosture {
 					warn:     []string{"AUTH-000"},
 					skip:     idsOf(realTLSOnly, realFreshStore, realAggressive, realFuzz, realNoMetrics),
 					silent:   authOffSilent,
+				},
+			}},
+		},
+		{
+			// web.trust_proxy without a proxy, which is what a scan of the
+			// backend port meets: Kula counts logins by the address
+			// X-Forwarded-For names. Behind its proxy that is right, so
+			// it is the operator's choice and a WARN, until -expect
+			// declares that this address must not follow the header.
+			name: "trust_proxy on, scanned at the backend port",
+			kula: realKulaSetup{auth: true, trustProxy: true},
+			scans: []realScan{{
+				name: "-aggressive",
+				args: func(_ *testing.T, k *realKula) []string {
+					return []string{"-aggressive", "-only", "BYPASS-XFF", k.url}
+				},
+				want: realScanWant{
+					warn:   []string{"BYPASS-XFF"},
+					silent: allIDsBut("DISC-001", "BYPASS-XFF"),
+				},
+			}, {
+				name: "-expect untrusted-xff",
+				args: func(_ *testing.T, k *realKula) []string {
+					return []string{"-aggressive", "-only", "BYPASS-XFF", "-expect", "untrusted-xff", k.url}
+				},
+				want: realScanWant{
+					exit:     exitFailing,
+					fail:     []string{"BYPASS-XFF"},
+					expected: "untrusted-xff",
+					silent:   allIDsBut("DISC-001", "BYPASS-XFF"),
 				},
 			}},
 		},
@@ -923,6 +954,9 @@ web:
 	}
 	if setup.basePath != "" {
 		fmt.Fprintf(&cfg, "  base_path: %q\n", setup.basePath)
+	}
+	if setup.trustProxy {
+		cfg.WriteString("  trust_proxy: true\n")
 	}
 	level := "access"
 	if setup.ai {

@@ -1620,11 +1620,27 @@ func xffMock(trustProxy bool) http.Handler {
 	})
 }
 
+// TestXFFBypassDetected: a limiter that follows a spoofed X-Forwarded-For is
+// a HIGH WARN against untrusted-xff, not a FAIL. web.trust_proxy is the
+// operator's setting, and right on a backend port that only its proxy
+// reaches, which is what a scan with -connect meets (it used to FAIL there,
+// with the advice to turn the setting off).
 func TestXFFBypassDetected(t *testing.T) {
 	ts := httptest.NewServer(xffMock(true)) // keys on X-Forwarded-For → bypassable
 	defer ts.Close()
 	s := scannerForDos(t, ts, "", "", time.Second)
-	wantStatus(t, runXFFBypassCheck(s), "BYPASS-XFF", StatusFail)
+	f, _ := byID(runXFFBypassCheck(s), "BYPASS-XFF")
+	if f.Status != StatusWarn || f.Severity != SevHigh || f.Expectation != "untrusted-xff" {
+		t.Errorf("BYPASS-XFF = %s %s expectation %q, want a HIGH WARN against untrusted-xff: %s", f.Status, f.Severity, f.Expectation, f.Detail)
+	}
+	for _, want := range []string{"web.trust_proxy", "reverse proxy"} {
+		if !strings.Contains(f.Detail, want) || !strings.Contains(f.Remediation, want) {
+			t.Errorf("BYPASS-XFF does not name %q in its detail and its fix: %q | %q", want, f.Detail, f.Remediation)
+		}
+	}
+	if !strings.Contains(f.Remediation, "-expect untrusted-xff") {
+		t.Errorf("the fix does not name the expectation that gates it: %q", f.Remediation)
+	}
 }
 
 func TestXFFBypassNotPossible(t *testing.T) {

@@ -237,6 +237,12 @@ type Scanner struct {
 	login       loginOutcome // how the login attempt ended
 	loginDetail string       // why it failed, for AUTH-005
 	sessionLost string       // why the session ended before the run did (markSessionLost)
+
+	// What the fuzz probes leave for FUZZ-LIVENESS: what /health answered
+	// before the first of them (fuzzProbe; nil when none ran), and how many
+	// requests they sent the target since.
+	fuzzBaseline *httpResult
+	fuzzSent     int
 }
 
 // apiState is what discovery learnt of the UI and API at the scanned address:
@@ -1368,7 +1374,9 @@ func allChecks() []check {
 	// Then the two that exhaust the limiter on purpose: RATE-LOGIN sends 8
 	// for one account, 5 reach the handler and 3 are refused 429 (its PASS);
 	// BYPASS-XFF's 12 then all find the address spent (its PASS, with
-	// trust_proxy off). FUZZ-LIVENESS, which needs no login, ends the run.
+	// trust_proxy off; with it on each names an address of its own and
+	// reaches the handler, its WARN). FUZZ-LIVENESS, which needs no login,
+	// ends the run.
 	//
 	// With web.security.origin_validation off, two more reach the limiter
 	// before FUZZ-BODY: CSRF-001's and CSRF-002's logins without and with a

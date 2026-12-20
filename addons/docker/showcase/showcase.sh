@@ -256,17 +256,19 @@ cmd_test() {
     # probes lock login out from the address they come from for five minutes.
     # Through Caddy, Kula sees that address as 127.0.0.1, as for the feature
     # checks; the direct scan names another in X-Forwarded-For, which
-    # web.trust_proxy honours, so each scan has its own login attempts. The
-    # -dos-wait outlasts Kula's 30 s read timeout, and through Caddy its
-    # header timeout as well.
+    # web.trust_proxy honours, so each scan has its own login attempts. That
+    # the direct port follows the header is BYPASS-XFF's warning there;
+    # through Caddy, which sets the header itself, the scan declares that it
+    # must not (-expect untrusted-xff). The -dos-wait outlasts Kula's 30 s
+    # read timeout, and through Caddy its header timeout as well.
     docker build -q -f scan/Dockerfile -t kula-scan:showcase ../../.. >/dev/null ||
         die "cannot build kula-scan"
     scan direct -username admin -aggressive -fuzz -dos-wait 35s \
-        -H "X-Forwarded-For: 192.0.2.10" -ignore BYPASS-XFF \
+        -H "X-Forwarded-For: 192.0.2.10" \
         -expect auth,origin-validation,frame-protection,metrics-token \
         http://127.0.0.1:27970/kula/
     scan proxy -username admin -aggressive -fuzz -dos-wait 75s -insecure \
-        -expect auth,hsts,origin-validation,frame-protection,metrics-token \
+        -expect auth,hsts,origin-validation,frame-protection,metrics-token,untrusted-xff \
         https://localhost:27971/kula/
     docker compose --profile test run --rm tester python -u /test/scan_test.py || failed=1
     if ((failed)); then

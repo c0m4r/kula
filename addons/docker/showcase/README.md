@@ -112,8 +112,10 @@ The scanner is built from this checkout as its own image, `kula-scan:showcase`
 the build cache once built. Its reports stay in `reports/` until `down`. Through Caddy the
 scan runs with `-insecure`, so `TLS-004` warns that no system trusts Caddy's local CA, and
 `TLS-003` that its certificates, issued for 12 hours and renewed, have under 14 days left. The
-direct port is plain HTTP (`DISC-002`), and `web.trust_proxy` trusts `X-Forwarded-For` there,
-which only local clients reach: `BYPASS-XFF` fails and the scan ignores it (`-ignore`). The
+direct port is plain HTTP (`DISC-002`), and `web.trust_proxy` follows `X-Forwarded-For` there,
+as Caddy's backend must: `BYPASS-XFF` warns of it, since only local clients reach that port.
+Through Caddy, which sets the header itself, the scan declares that a client's own must not
+count (`-expect untrusted-xff`). The
 slow-connection probes wait out Kula's 30-second read timeout, and through Caddy its header
 timeout, so the scans take a few minutes.
 

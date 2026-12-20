@@ -129,9 +129,10 @@ What makes the scanner usable as a gate is that its statuses mean the same thing
   not delivered, met with silence until `-timeout`, answered with informational responses
   alone or switched to another protocol (101).
 - **A correct Kula never FAILs.** What an operator may turn off (auth, origin validation, frame
-  protection, the `/metrics` token, the Host check, HTTPS) or leave to a proxy (TLS 1.2, a
-  classical key exchange: `TLS-005`, `TLS-006`, which Kula's own listener never allows) is a
-  WARN tagged with `expecting(key)`, which `-expect key` turns into a FAIL. A new posture needs
+  protection, the `/metrics` token, the Host check, HTTPS), turn on for a proxy
+  (`web.trust_proxy`: `BYPASS-XFF`, which a scan of the backend port meets) or leave to a proxy
+  (TLS 1.2, a classical key exchange: `TLS-005`, `TLS-006`, which Kula's own listener never
+  allows) is a WARN tagged with `expecting(key)`, which `-expect key` turns into a FAIL. A new posture needs
   its key in `expectKeys`, which lists every finding a check tags with that key:
   `unjudgedExpectations` refuses a key none of whose findings the run judges, and
   `TestExpectKeysNameTheirFindings` keeps the list and the tags in step. A check with no WARN to
@@ -230,13 +231,33 @@ README table.
 ## The fuzz oracle
 
 `classify` judges each fuzz request as reached (the code under test answered), gated, throttled,
-unavailable, unsent, failed or an anomaly (unexpected 5xx, a dropped connection, a hang).
+unavailable, unsent, failed, answered by a gateway or an anomaly (unexpected 5xx, a dropped
+connection, a hang).
 `deliberate5xx` lists the 5xx answers `internal/web` gives on purpose, matched by status, route,
 JSON error text and code, and `Retry-After`; a new deliberate 5xx in Kula needs an entry there,
 or `-fuzz` reports it as an anomaly. `parserRefusal` recognises `net/http`'s own refusals before
 routing, and `gateRefusal` Kula's gates. `fuzzTally` counts each probe's requests into its
 coverage line, and `verdict` turns it into the finding (FAIL on an anomaly; SKIP or ERROR when
-nothing reached the code; WARN under half; else PASS).
+nothing reached the code; WARN when a gateway answered for Kula, or under half reached it; else
+PASS).
+
+An anomaly is the target's own, so two things are kept out of it:
+
+- **A gateway's answer** (`gatewayAnswer`): a 502 or 504 without Kula's JSON error. Those
+  statuses are a gateway's, and Kula is one only to its AI backend, where `deliberate5xx`
+  knows its answer. A reverse proxy gives them when Kula's answer did not pass it: Kula gave
+  none, or one the proxy has no room for. nginx takes 4 or 8 KiB of response headers
+  (`proxy_buffer_size`), and `net/http`'s redirect of a path that is not clean carries the path
+  in `Location`, so `FUZZ-PATH`'s 4 KiB token met nginx's 502 in a third of its runs. The
+  answer does not say which, so the probe warns (`TestFuzzPathThroughAProxyWithSmallBuffers`)
+  and says to scan Kula directly.
+- **An outage that was there before.** The registry wraps each fuzz probe in `fuzzProbe`, which
+  asks `/health` before the first of them (`s.fuzzBaseline`), and `fuzzVerdict` counts the
+  requests the probes sent (`s.fuzzSent`). `FUZZ-LIVENESS` FAILs a target that no longer answers
+  only when it answered then and a fuzz request was sent since; otherwise the outage is an
+  ERROR, as it is to a run without `-fuzz` (`TestFuzzLivenessBlamesOnlyTheFuzzing`). A probe
+  that reports through `fuzzTally` goes through `fuzzVerdict`; one that does not adds to
+  `s.fuzzSent` itself.
 
 ## Adding a check
 

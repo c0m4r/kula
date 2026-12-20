@@ -29,6 +29,7 @@ var expectKeys = []expectKey{
 	{"frame-protection", "responses forbid framing with X-Frame-Options: DENY and the CSP's frame-ancestors 'none'", []string{"HDR-002", "HDR-007"}},
 	{"metrics-token", "/metrics requires a bearer token", []string{"PROM-001"}},
 	{"host-check", "Kula refuses Host names a public DNS server could answer for: the DNS-rebinding check is on", []string{"HOST-001"}},
+	{"untrusted-xff", "an X-Forwarded-For a client sends does not choose the address Kula counts its logins by: web.trust_proxy is off, or the proxy in front sets the header itself", []string{"BYPASS-XFF"}},
 }
 
 // expectKeyNames returns the -expect keys in table order.

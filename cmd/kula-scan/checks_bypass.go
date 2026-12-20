@@ -174,11 +174,17 @@ func (s *Scanner) randIP() string {
 
 // runXFFBypassCheck fires a burst of failed logins, each carrying a different
 // spoofed X-Forwarded-For. If Kula keys its login rate limiter on that header
-// (trust_proxy enabled with no real proxy in front), every request lands on a
-// fresh key and the throttle never fires — a brute-force bypass. The pass
-// needs the throttle seen firing (a 429) and every attempt answered: an
-// attempt that got no answer, like one that got another answer, proves
-// nothing either way.
+// (web.trust_proxy), every request lands on a fresh key and the throttle
+// never fires. The pass needs the throttle seen firing (a 429) and every
+// attempt answered: an attempt that got no answer, like one that got another
+// answer, proves nothing either way.
+//
+// A limiter that follows the header is a WARN, not a FAIL: trust_proxy is
+// the operator's setting, and right where a reverse proxy alone reaches the
+// scanned address and sets the header itself, which is what a scan of the
+// backend port (-connect) meets. Where clients reach that address too it is
+// a brute-force bypass, and the scan cannot tell the two apart;
+// -expect untrusted-xff declares that this address must not follow it.
 func runXFFBypassCheck(s *Scanner) []Finding {
 	if !s.authEnabled {
 		return []Finding{finding("BYPASS-XFF", SevInfo, StatusSkip,
@@ -205,10 +211,14 @@ func runXFFBypassCheck(s *Scanner) []Finding {
 		return []Finding{finding("BYPASS-XFF", SevInfo, StatusError,
 			fmt.Sprintf("every login attempt of the burst failed, so the limiter was not exercised: %v", t.firstErr))}
 	case reached >= burst-1:
-		return []Finding{finding("BYPASS-XFF", SevHigh, StatusFail,
-			"rotating a spoofed X-Forwarded-For defeated the login rate limiter — an attacker can brute-force credentials unthrottled.").
+		return []Finding{finding("BYPASS-XFF", SevHigh, StatusWarn,
+			"rotating a spoofed X-Forwarded-For escaped the login rate limiter: Kula counts logins by the address that header names (web.trust_proxy). "+
+				"That is right only where a reverse proxy alone reaches this address and sets the header itself; a client that reaches it directly can try passwords unthrottled.").
 			withEvidence("%d/%d spoofed-IP attempts reached the credential check without throttling: %s", reached, burst, &t).
-			withRemediation("Disable web.trust_proxy unless a trusted reverse proxy actually sets X-Forwarded-For; otherwise the header is attacker-controlled.")}
+			withRemediation("If clients can reach this address, turn web.trust_proxy off, or keep them from it (bind Kula to loopback, or firewall its port to the proxy). " +
+				"If only a trusted reverse proxy reaches it, keep the setting, which is what tells the proxy's clients apart, and scan through the proxy, " +
+				"where a client's own X-Forwarded-For must not choose its address (-expect untrusted-xff).").
+			expecting("untrusted-xff")}
 	case t.failed > 0:
 		return []Finding{finding("BYPASS-XFF", SevInfo, StatusError,
 			fmt.Sprintf("%d of the %d spoofed-IP login attempts went unanswered, so the burst is inconclusive: %d reached the credential check and %d were throttled with 429, which says nothing of them.", t.failed, t.total, reached, limited)).
