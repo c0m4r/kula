@@ -1,5 +1,3 @@
-//go:build go1.27
-
 package web
 
 import (
@@ -8,9 +6,8 @@ import (
 )
 
 // ML-DSA, the post-quantum signature of FIPS 204, came to crypto/tls and
-// crypto/x509 with Go 1.27. A Kula built with it loads such a key and signs
-// the handshake with it; one built with Go 1.26 (mldsa_go126.go) does not
-// load the key at all.
+// crypto/x509 with Go 1.27: Kula loads such a key and signs the handshake
+// with it.
 
 // mldsaKey names the parameter set of cert's key, such as "ML-DSA-65", or
 // returns "" when the key is not an ML-DSA one.

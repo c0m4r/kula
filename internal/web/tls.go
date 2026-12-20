@@ -36,11 +36,8 @@ import (
 // of ML-KEM with a curve, and the curves alone for a client that has none.
 // Go picks among them in its own order, a hybrid whenever the client supports
 // one, at the cost of a second round trip when it sent no share for it. Named
-// here, the set is not Go's default one. Built with Go 1.27 or later, it does
-// not follow GODEBUG either. Go 1.26 still applies GODEBUG to a set that is
-// named: with tlsmlkem=0 in the environment the listener agrees no hybrid,
-// and with tlssecpmlkem=0 only X25519MLKEM768, which kula-scan reports
-// (TLS-006).
+// here, the set is not Go's default one and does not follow GODEBUG either:
+// tlsmlkem=0 and tlssecpmlkem=0 take the hybrids out of Go's defaults only.
 var tlsKeyExchanges = []tls.CurveID{
 	tls.X25519MLKEM768, tls.SecP256r1MLKEM768, tls.SecP384r1MLKEM1024,
 	tls.X25519, tls.CurveP256, tls.CurveP384,
@@ -171,11 +168,10 @@ func weakChain(chain []*x509.Certificate) string {
 // one, and neither verifies a certificate that is signed with Ed25519. A
 // P-521 key that signs from further up the chain is accepted by both.
 //
-// The post-quantum ML-DSA (a Kula built with Go 1.27 or later loads such a
-// key) is the other way round: Chrome accepts the key and the signature, from
-// a CA it was told to trust, and Firefox neither. So was it with Chromium 159
-// and Firefox 162; a later release that accepts more makes a line here wrong,
-// not dangerous.
+// The post-quantum ML-DSA is the other way round: Chrome accepts the key and
+// the signature, from a CA it was told to trust, and Firefox neither. So was
+// it with Chromium 159 and Firefox 162; a later release that accepts more
+// makes a line here wrong, not dangerous.
 //
 // As in weakChain, a self-signed root sent along is not judged. kula-scan's
 // TLS-003 warns of the same chains (browserRefusals in checks_tls.go); change

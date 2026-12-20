@@ -250,10 +250,9 @@ name the CA is not allowed to sign for (its
 post-quantum ML-DSA key or signature. Get a certificate with a P-256, P-384 or RSA key, in a
 chain signed with ECDSA or RSA ([key types](17-https.md#key-types)).
 
-**Kula does not start with an ML-DSA key** (`tls: failed to parse private key`): with nothing
-after it, the message is of a Kula built with Go 1.26, which knows no ML-DSA. Followed by
-`x509: ML-DSA private keys with both seed and expanded key are not supported`, it is a key
-file in the form `openssl genpkey` writes by default, which
+**Kula does not start with an ML-DSA key** (`tls: failed to parse private key: x509: ML-DSA
+private keys with both seed and expanded key are not supported`): the key file is in the form
+`openssl genpkey` writes by default, which
 `openssl pkey -in old.pem -provparam ml-dsa.output_formats=seed-only -out privkey.pem`
 converts. See [Post-quantum](17-https.md#post-quantum).
 

@@ -105,10 +105,8 @@ per-application reducer branches.
 - TLS 1.3 only, with the key exchanges `tlsKeyExchanges` names (the post-quantum hybrids, then
   the curves alone). Do not add a setting for versions, cipher suites or key exchanges, and do
   not leave the set to Go's defaults. `TestTLSListenerSpeaksOnlyTLS13` and
-  `TestTLSListenerPrefersPostQuantumKeyExchange` pin both. A named set stops following `GODEBUG`
-  only from Go 1.27: `TestTLSKeyExchangesDoNotFollowGODEBUG` (`tls_go127_test.go`) is built from
-  that version on, and on the Go 1.26 that `go.mod` and CI still use, `GODEBUG=tlsmlkem=0`
-  takes the hybrids out. Do not claim otherwise in a comment or a doc before `go.mod` says 1.27.
+  `TestTLSListenerPrefersPostQuantumKeyExchange` pin both. `GODEBUG=tlsmlkem=0` changes Go's
+  defaults, not a set that is named (`TestTLSKeyExchangesDoNotFollowGODEBUG`).
 - With `web.tls` on, `Start` serves HTTPS or returns an error. No failure may leave the port
   serving Kula in the clear, and every listener `createListeners` opens is wrapped
   (`TestTLSStartFailsClosed`, `TestSelfSignedStartFailsClosed`,
@@ -121,9 +119,8 @@ per-application reducer branches.
   A sound chain that browsers refuse (a P-521 or Ed25519 key, an Ed25519 signature, an ML-DSA
   key or signature) is served with a warning, `browserRefusal`, and `TLS-003` warns of it
   (`browserRefusals`): never refuse it, tools connect to it
-  (`TestCertificateBrowsersRefuseIsServedWithAWarning`). `crypto/mldsa` is Go 1.27's: name it
-  only in the `go1.27` files (`mldsa_go127.go`, with a stub in `mldsa_go126.go`), or the Go
-  1.26 that `go.mod` names no longer builds.
+  (`TestCertificateBrowsersRefuseIsServedWithAWarning`,
+  `TestMLDSACertificateIsServedWithAWarning`).
 - Without `cert` and `key`, Kula presents a self-signed certificate it keeps in
   `<storage>/tls`. Anyone who reaches the port reads it before any login, so it names
   `kula.local` and `localhost` and nothing of the host: no host name, no address, nothing from

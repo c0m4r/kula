@@ -38,7 +38,7 @@ Notable suites:
 |------|-------|
 | Collectors | `cpu_test.go`, `disk_test.go`, `network_test.go`, `memory_test.go`, `process_test.go`, `system_test.go`, `containers_test.go`, `app_test.go` |
 | Storage | `store_test.go`, `tier_test.go`, `codec_test.go`, `snapshot_test.go`, `migration_test.go`, `readonly_test.go` |
-| Web/security | `auth_test.go`, `server_test.go`, `tls_test.go`, `tls_go127_test.go`, `redirect_test.go`, `selfsigned_test.go`, `websocket_test.go`, `ollama_test.go`, `prometheus_test.go`, `runtime_security_test.go` |
+| Web/security | `auth_test.go`, `server_test.go`, `tls_test.go`, `redirect_test.go`, `selfsigned_test.go`, `websocket_test.go`, `ollama_test.go`, `prometheus_test.go`, `runtime_security_test.go` |
 | Config | `config_test.go` |
 | Sandbox | `sandbox_test.go`, `rules_test.go`, `serve_sandbox_test.go` and `tui_sandbox_test.go` (cmd/kula) |
 | Backup | `backup_test.go`, `cron_test.go` |
@@ -70,12 +70,10 @@ loopback port and a certificate from a test CA. The listener must:
 - agree a hybrid post-quantum key exchange with a client that supports one, asking for it when
   the client's first key share was X25519, agree each listed group alone and refuse P-521
   (`TestTLSListenerPrefersPostQuantumKeyExchange`), and keep its set under
-  `GODEBUG=tlsmlkem=0` (`TestTLSKeyExchangesDoNotFollowGODEBUG`, in `tls_go127_test.go`, built
-  from Go 1.27 on: Go 1.26 applies `GODEBUG` to a named set too, and its own client then offers
-  no hybrid either);
+  `GODEBUG=tlsmlkem=0` (`TestTLSKeyExchangesDoNotFollowGODEBUG`);
 - serve a sound certificate that not every browser accepts, with a warning in the log
   (`TestCertificateBrowsersRefuseIsServedWithAWarning`; for a post-quantum ML-DSA key,
-  `TestMLDSACertificateIsServedWithAWarning`, in `tls_go127_test.go` too);
+  `TestMLDSACertificateIsServedWithAWarning`);
 - serve HTTP/2 with HSTS (`web.tls.hsts` on) and a `Secure`, `HttpOnly`, `SameSite=Strict`
   session cookie recorded as issued over HTTPS, and HTTP/1.1 to a client that asks only for it
   (`TestTLSServesHTTP2WithHSTSAndASecureCookie`), and the live stream over `wss`

@@ -820,14 +820,13 @@ func keyExchangeNames(ids []tls.CurveID) string {
 // leaves the session keys of traffic recorded now to a future quantum
 // computer; it is a WARN, not a FAIL, since a proxy whose TLS library has no
 // hybrid yet is an operator's choice, and -expect pq declares it may not.
-// The offer is named in the configuration and read back from the
-// ClientHello (clientOffer), for the client may leave some out: a scanner
-// built with Go 1.26 follows the environment's GODEBUG even for a named
-// offer, and GODEBUG=tlsmlkem=0 takes every hybrid out of it
-// (tlssecpmlkem=0 the two on the NIST curves); from Go 1.27 a named offer no
-// longer follows GODEBUG. FIPS 140 mode may leave some out too. A client
-// that offers no hybrid learns nothing from the server's choice, which
-// leaves the check an ERROR. So does a handshake that fails.
+// The offer is named in the configuration, so GODEBUG in the scanner's
+// environment does not change it (tlsmlkem=0 and tlssecpmlkem=0 take the
+// hybrids out of Go's defaults only), and read back from the ClientHello
+// (clientOffer), for the client may still leave some out: FIPS 140 mode
+// does, and so may a Go that a distribution patched to a policy of its own.
+// A client that offers no hybrid learns nothing from the server's choice,
+// which leaves the check an ERROR. So does a handshake that fails.
 func keyExchangeFinding(s *Scanner) Finding {
 	cfg := s.insecureProbeConfig(tls.VersionTLS12, tls.VersionTLS13, nil)
 	cfg.CurvePreferences = append(slices.Clone(hybridKeyExchanges), classicalKeyExchanges...)
@@ -842,7 +841,7 @@ func keyExchangeFinding(s *Scanner) Finding {
 		return finding("TLS-006", SevInfo, StatusError,
 			"the probe for a post-quantum key exchange could not be made: the scanner's own TLS client offers none of the hybrid key exchanges ("+
 				keyExchangeNames(hybridKeyExchanges)+"), so the server's choice says nothing of them. "+
-				"GODEBUG=tlsmlkem=0 in the scanner's environment takes them out of the offer of a scanner built with Go before 1.27; run it without that setting."+clientLimits()).
+				"The Go it was built with leaves them out of an offer that names them; a scanner built with a Go release from go.dev offers them."+clientLimits()).
 			withEvidence("%s", evidence)
 	}
 

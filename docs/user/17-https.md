@@ -148,11 +148,8 @@ The protocol is fixed; no setting changes it:
   SecP384r1MLKEM1024 for every client that supports one, even when that costs a round trip (a
   client that sent its first key share for a classic curve is asked for the hybrid);
   X25519, P-256 and P-384 for a client without one. A client that offers none of these is
-  refused. The set is Kula's own, not Go's default one. A Kula built with Go 1.27 or later
-  keeps it whatever `GODEBUG` says. One built with Go 1.26, the version `go.mod` names and CI
-  and the Docker image build with, still applies `GODEBUG` to it: `GODEBUG=tlsmlkem=0` in
-  Kula's environment takes out all three hybrids, and a client that offers only a hybrid is
-  then refused.
+  refused. The set is Kula's own, not Go's default one, and Kula keeps it whatever `GODEBUG`
+  says.
 - **HTTP/2**, with at most 100 concurrent streams per connection, and HTTP/1.1, which the
   dashboard's WebSocket uses. No HTTP/3.
 
@@ -287,7 +284,7 @@ behave, each with the certificate's CA trusted):
 | **ECDSA P-384** | 192 bits | serves | opens | opens | **yes, recommended** |
 | ECDSA P-521 | 256 bits | serves, with a warning | `ERR_SSL_VERSION_OR_CIPHER_MISMATCH` | opens | no |
 | Ed25519 | 128 bits | serves, with a warning | `ERR_SSL_VERSION_OR_CIPHER_MISMATCH` | refused | no |
-| ML-DSA-44, -65, -87 | post-quantum | serves, with a warning, when built with Go 1.27 or later | opens | refused | not yet |
+| ML-DSA-44, -65, -87 | post-quantum | serves, with a warning | opens | refused | not yet |
 | RSA under 2048 bits, any other curve | weak | refuses it | | | no |
 
 Strength is the work of the best known attack without a quantum computer, as the size of a
@@ -346,9 +343,7 @@ ML-DSA-65 and ML-DSA-87. It is not ready for a dashboard that browsers open:
   works with a [CA of your own](#your-own-certificate-authority) only.
 - Chrome accepts the key and the signature from such a CA; Firefox refuses both. A client
   needs a TLS library that knows ML-DSA: OpenSSL 3.5 or later (curl), Go 1.27 or later
-  (Prometheus and `kula-scan` built with it).
-- Kula loads an ML-DSA key only when built with Go 1.27 or later. A Kula built with Go 1.26,
-  the version `go.mod` names, ends with `tls: failed to parse private key`.
+  (`kula-scan`, and a Prometheus built with it).
 - The key file must hold the seed alone, which is not what `openssl genpkey` writes by default.
   The first command makes such a key, the second converts one that exists:
 

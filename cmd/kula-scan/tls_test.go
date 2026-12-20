@@ -6,6 +6,7 @@ import (
 	"crypto/ed25519"
 	"crypto/elliptic"
 	"crypto/fips140"
+	"crypto/mldsa"
 	"crypto/rand"
 	"crypto/rsa"
 	"crypto/tls"
@@ -349,6 +350,49 @@ func ecdsaServerCertificate(t *testing.T) tls.Certificate {
 	return tls.Certificate{Certificate: [][]byte{der}, PrivateKey: key}
 }
 
+// TestTLSCertificateWithMLDSA: the scanner reads a post-quantum ML-DSA key
+// and signature. Both are sound, and Kula's listener presents them with a
+// warning: a low WARN that names the parameter set and the browser that does
+// not accept it, never a FAIL.
+func TestTLSCertificateWithMLDSA(t *testing.T) {
+	now := time.Now()
+	key, err := mldsa.GenerateKey(mldsa.MLDSA65())
+	if err != nil {
+		t.Fatal(err)
+	}
+	leaf := ecdsaCertificate(t, elliptic.P256())
+	pq := *leaf
+	pq.PublicKey, pq.PublicKeyAlgorithm = key.PublicKey(), x509.MLDSA
+	signed := *leaf
+	signed.SignatureAlgorithm = x509.MLDSA87
+	root := *leaf
+	root.SignatureAlgorithm, root.RawIssuer = x509.MLDSA44, root.RawSubject
+
+	for _, tc := range []struct {
+		name   string
+		chain  []*x509.Certificate
+		status Status
+		says   string
+	}{
+		{"an ML-DSA key", []*x509.Certificate{&pq}, StatusWarn,
+			"the server certificate has an ML-DSA-65 key, a post-quantum one, which Firefox does not accept yet."},
+		{"signed with ML-DSA", []*x509.Certificate{&signed}, StatusWarn,
+			"the server certificate is signed with ML-DSA-87, a post-quantum signature, which Firefox does not verify yet."},
+		{"an ML-DSA root sent along", []*x509.Certificate{leaf, &root}, StatusPass, "within its validity window"},
+	} {
+		f := certificateFinding(tc.chain, now)
+		if f.Status != tc.status || !strings.Contains(f.Detail, tc.says) {
+			t.Errorf("%s: TLS-003 = %s %q, want %s saying %q", tc.name, f.Status, f.Detail, tc.status, tc.says)
+		}
+		if tc.status == StatusWarn && f.Severity != SevLow {
+			t.Errorf("%s: severity %s, want low", tc.name, f.Severity)
+		}
+	}
+	if f := certificateFinding([]*x509.Certificate{&pq}, now); !strings.Contains(f.Evidence, "ML-DSA-65 key") {
+		t.Errorf("the evidence does not name the key: %q", f.Evidence)
+	}
+}
+
 // TestTLSTrustIsVerifiedWithInsecure: -insecure skips verification in the
 // handshake, so the scanner verifies the chain and the name itself: a
 // certificate a browser refuses is a WARN that -expect tls turns into a FAIL.
@@ -528,8 +572,7 @@ func TestTLSRefusalsOtherThanProtocolVersionAreErrors(t *testing.T) {
 }
 
 // serverKeyExchanges are those of a server that agrees a hybrid post-quantum
-// key exchange, named so that, built with Go 1.27 or later, the test's
-// environment cannot change them.
+// key exchange, named so that the test's environment cannot change them.
 var serverKeyExchanges = []tls.CurveID{
 	tls.X25519MLKEM768, tls.SecP256r1MLKEM768, tls.SecP384r1MLKEM1024,
 	tls.X25519, tls.CurveP256, tls.CurveP384,
@@ -603,6 +646,19 @@ func TestPostQuantumKeyExchangeIsJudged(t *testing.T) {
 	}
 }
 
+// TestPostQuantumProbeIgnoresGODEBUG: a named offer of key exchanges does
+// not follow GODEBUG, so GODEBUG=tlsmlkem=0 in the scanner's environment
+// leaves the hybrids in TLS-006's offer, and the server's choice is judged.
+func TestPostQuantumProbeIgnoresGODEBUG(t *testing.T) {
+	t.Setenv("GODEBUG", "tlsmlkem=0")
+	ts := tlsTarget(t, &tls.Config{CurvePreferences: serverKeyExchanges})
+	f, _ := byID(tlsFindings(t, ts), "TLS-006")
+	if f.Status != StatusPass || !strings.Contains(f.Detail, "agrees the hybrid post-quantum key exchange X25519MLKEM768") ||
+		offered(f.Evidence) != offeredWithHybrids {
+		t.Errorf("TLS-006 under GODEBUG=tlsmlkem=0 = %s %q | %q; want a PASS, the hybrids offered", f.Status, f.Detail, f.Evidence)
+	}
+}
+
 // TestTLS13AndKeyExchangeProbesThatLearnNothingAreErrors: TLS-005 and
 // TLS-006 judge an answer, not the lack of one, and a TLS-006 whose own
 // client offers no hybrid asks the server nothing about them.
@@ -618,7 +674,8 @@ func TestTLS13AndKeyExchangeProbesThatLearnNothingAreErrors(t *testing.T) {
 	}
 
 	// Key exchanges Go does not implement are left out of the offer
-	// without an error, as a FIPS policy leaves out the hybrids.
+	// without an error, as a Go patched to a local policy may leave out the
+	// hybrids.
 	savedHybrids, savedClassical := hybridKeyExchanges, classicalKeyExchanges
 	t.Cleanup(func() { hybridKeyExchanges, classicalKeyExchanges = savedHybrids, savedClassical })
 	hybridKeyExchanges = []tls.CurveID{0x7a7a, 0x7b7b}
@@ -626,9 +683,9 @@ func TestTLS13AndKeyExchangeProbesThatLearnNothingAreErrors(t *testing.T) {
 	s = tlsScanner(t, "https://"+address, Options{Timeout: 500 * time.Millisecond})
 	f := keyExchangeFinding(s)
 	if f.Status != StatusError || !strings.Contains(f.Detail, "offers none of the hybrid key exchanges") ||
-		!strings.Contains(f.Detail, "GODEBUG=tlsmlkem=0") ||
+		!strings.Contains(f.Detail, "The Go it was built with leaves them out") ||
 		!strings.HasPrefix(f.Evidence, "offered ") || offered(f.Evidence) != offeredClassical || dialed() {
-		t.Errorf("TLS-006 with a client that offers no hybrid = %s %q | %q; want an ERROR that names GODEBUG and asks the target nothing",
+		t.Errorf("TLS-006 with a client that offers no hybrid = %s %q | %q; want an ERROR that names the cause and asks the target nothing",
 			f.Status, f.Detail, f.Evidence)
 	}
 
@@ -830,9 +887,7 @@ func TestClientOfferReadsTheClientHello(t *testing.T) {
 		t.Errorf("the insecure suites offered: %v (%v); want all %d", suiteNames(offered.suites), err, len(insecure))
 	}
 	// The key exchanges a configuration names are offered, in Go's order of
-	// preference; a TLS 1.2 hello carries no hybrid. Built with Go before
-	// 1.27, the client still follows GODEBUG, as the default environment of
-	// the test does not ask it to (tls_godebug_*_test.go).
+	// preference; a TLS 1.2 hello carries no hybrid.
 	cfg := s.insecureProbeConfig(tls.VersionTLS12, tls.VersionTLS13, nil)
 	cfg.CurvePreferences = []tls.CurveID{tls.SecP256r1MLKEM768, tls.CurveP256}
 	offered, err = clientOffer(cfg)

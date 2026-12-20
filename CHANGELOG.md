@@ -21,6 +21,7 @@ Types of changes: Added, Changed, Deprecated, Removed, Fixed, Security
 - ai: rework the assistant panel
 - web: load the AI panel only when the assistant may be used
 - chartjs: update Chart.js to 4.6.1
+- go: update to 1.27.5 (building from source needs it)
 
 ### Fixed
 

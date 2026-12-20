@@ -191,15 +191,12 @@ which time Kula has freed the connection's per-address place, so the next upgrad
 limit of one. Only `WS-FLOOD`, which fills the limit on purpose, dials `wsDial` and drops its
 connections. The TLS probes (`tryHandshake`) offer one version or suite set per handshake and
 send no data; `TLS-006`'s names its key exchanges itself (the three hybrids, then X25519, P-256,
-P-384 and P-521) and reads its offer back (`clientOffer`). Built with Go 1.27 or later, a
-`GODEBUG` in the scanner's environment cannot change that offer; Go 1.26 still applies
-`tlsmlkem=0` and `tlssecpmlkem=0` to a named set, so the offer can lack the hybrids, and
-`TLS-006` is then an ERROR that names the setting. `tls_godebug_go126_test.go` and
-`tls_godebug_go127_test.go` pin each, by build tag. The post-quantum ML-DSA is Go 1.27's too:
-`TLS-003` reads such a key or signature through `mldsaKey` and `mldsaSignature`
-(`mldsa_go127.go`, stubs in `mldsa_go126.go`), and a scanner built with Go 1.26 does not
-complete a handshake with a target that has ML-DSA in its chain, so its scan stops at
-discovery. `TLS-007`
+P-384 and P-521) and reads its offer back (`clientOffer`). A `GODEBUG` in the scanner's
+environment cannot change that offer: `tlsmlkem=0` and `tlssecpmlkem=0` apply to Go's default
+set only (`TestPostQuantumProbeIgnoresGODEBUG`). An offer that lacks the hybrids all the same,
+from a Go patched to a policy of its own, leaves `TLS-006` an ERROR. `TLS-003` reads a
+post-quantum ML-DSA key or signature through `mldsaKey` and `mldsaSignature` (`mldsa.go`).
+`TLS-007`
 writes four plain HTTP requests to the TLS port, each on a connection of its own with no TLS
 (`plainExchange`): `GET /health` and `GET /` under the base path, `/health` again with a
 made-up bearer token, and `POST /health` with a small JSON body. A 2xx, or a redirect that a
