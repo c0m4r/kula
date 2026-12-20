@@ -486,6 +486,7 @@ requires: one invalid byte would fail the whole scrape. See
   | `thinking` | reasoning text: Ollama's `message.thinking`; OpenAI-compatible `delta.reasoning_content`, else `delta.reasoning` | as it streams; never part of the answer |
   | unnamed (`message`) | answer text | as it streams |
   | `tool_call` | JSON text `{"resource":"cpu","from":"-6h","to":""}`, parsed with `JSON.parse` | once per call, just before it runs |
+  | `tool_result` | `ok` when the call gave the model data, `none` for an error or an empty range | once per call, after it ran; "Data used" lists only the calls that got `ok` |
   | `error` | the kind of failure (`chatFailure`): `timeout` (a round took longer than `ollama.timeout`, which bounds it to the last byte of its answer), `unreachable` (no connection to the backend) or `failed` (a status other than 200, an unreadable stream); the detail goes to the log | when the chat fails, after whatever had streamed |
   | `done` | `""` | last, always |
 

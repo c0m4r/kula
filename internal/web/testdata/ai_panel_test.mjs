@@ -70,7 +70,7 @@ function ndjson(res, chunks) {
     for (const content of chunks) res.write(`${JSON.stringify({ message: { content }, done: false })}\n`);
     res.end(`${JSON.stringify({ message: { content: '' }, done: true })}\n`);
 }
-// Chunks of { content, thinking }, one every gapMs.
+// Chunks of { content, thinking, tool_calls }, one every gapMs.
 function slowNdjson(res, chunks, gapMs) {
     res.writeHead(200, { 'Content-Type': 'application/x-ndjson' });
     let i = 0;
@@ -111,9 +111,21 @@ function fakeOllama(req, res) {
         if (last === 'slow') {
             return slowNdjson(res, Array.from({ length: 30 }, (_, i) => ({ content: `part${i} ` })), 100);
         }
+        if (last === 'think' && chat.tools?.length && !chat.messages.some(m => m.role === 'tool')) {
+            // The model first fetches: the same history twice, a range that
+            // cannot be read, then one that holds nothing.
+            const call = args => ({ function: { name: 'get_metrics', arguments: args } });
+            return slowNdjson(res, [
+                { content: '', thinking: 'pondering ' },
+                { content: '', tool_calls: [
+                    call({ resource: 'cpu' }), call({ resource: 'cpu' }), call({ resource: 'memory', from: 'yesterday' }),
+                    call({ resource: 'load', from: '2001-01-01T00:00:00Z', to: '2001-01-02T00:00:00Z' }),
+                ] },
+            ], 50);
+        }
         if (last === 'think') {
             return slowNdjson(res, [
-                { content: '', thinking: 'pondering ' }, { content: '', thinking: 'the load' },
+                { content: '', thinking: 'the load' },
                 { content: '```bash\n' + CODE + '\n```\nDone.' },
             ], 50);
         }
@@ -364,10 +376,18 @@ try {
     assert.ok(!answer.text.includes('part29'), 'the answer ran to its end');
 
     // Reasoning streams into a collapsed block; code blocks stay verbatim.
+    // "Data used" names the history the model got for the answer: not the
+    // call that failed or the one that found nothing, and a repeated one once.
+    await waitFor(() => evaluate(`!!window.Chart?.getChart('chart-cpu')?.data.datasets.some(d => d.data.length >= 2)`),
+        'no samples were stored yet', 20000);
     answer = await ask('think');
+    assert.equal(answer.error, null, `the chat with tool calls failed: ${answer.error}`);
     assert.equal(answer.think?.includes('pondering the load'), true, `reasoning not shown: ${answer.think}`);
     assert.equal(answer.thinkOpen, false, 'the reasoning stayed open after the answer');
     assert.equal(answer.code, CODE, 'the code block was not shown verbatim');
+    assert.equal(chats.at(-1).messages.filter(m => m.role === 'tool').length, 4, 'not every tool call was answered');
+    assert.deepEqual(answer.facts, [en.ai_data_used.replace('{data}', en.cpu_usage)],
+        `"Data used" lists more than the one fetch that gave data: ${answer.facts}`);
 
     // A model without tool support: the chat is retried without tools, and the answer says so.
     answer = await ask('notools');

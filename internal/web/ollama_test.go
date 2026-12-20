@@ -706,15 +706,22 @@ func TestOllamaStreamChat_ToolLoop(t *testing.T) {
 	cfg := config.OllamaConfig{Enabled: true, URL: mock.URL, Model: "llama3", Timeout: "5s"}
 	client := newOllamaClient(cfg)
 
-	// Each call is announced just before it runs, with what it fetches.
+	// Each call is announced just before it runs, with what it fetches, and
+	// followed by whether it gave the model data: the second one here does not.
 	rec := httptest.NewRecorder()
 	var toolCalls int32
-	executor := func(name string, args json.RawMessage) string {
+	executor := func(name string, args json.RawMessage) (string, bool) {
 		n := atomic.AddInt32(&toolCalls, 1)
 		if announced := strings.Count(rec.Body.String(), "event: tool_call\n"); announced != int(n) {
 			t.Errorf("tool call %d ran after %d tool_call event(s)", n, announced)
 		}
-		return "Time,CPU%\n10:00,42.0\n"
+		if told := strings.Count(rec.Body.String(), "event: tool_result\n"); told != int(n)-1 {
+			t.Errorf("tool call %d ran after %d tool_result event(s)", n, told)
+		}
+		if n == 2 {
+			return "no data available for the requested time range", false
+		}
+		return "Time,CPU%\n10:00,42.0\n", true
 	}
 
 	tools := []ollamaToolDef{metricsToolDef()}
@@ -729,6 +736,9 @@ func TestOllamaStreamChat_ToolLoop(t *testing.T) {
 	want := []string{`{"resource":"cpu","from":"","to":""}`, `{"resource":"memory","from":"-6h","to":"-1h"}`}
 	if fmt.Sprint(calls) != fmt.Sprint(want) {
 		t.Errorf("tool_call events %q, want %q", calls, want)
+	}
+	if results := sseData(t, rec.Body.String(), "tool_result"); fmt.Sprint(results) != fmt.Sprint([]string{toolResultData, toolResultNone}) {
+		t.Errorf("tool_result events %q, want one with data and one without", results)
 	}
 	if _, text := sseEvents(t, rec.Body.String()); text != "cpu fine" {
 		t.Errorf("expected final-round text in output, got %q", text)
@@ -772,7 +782,7 @@ func TestAModelThatCallsToolsInEveryRoundStillAnswers(t *testing.T) {
 			oc := newOllamaClient(config.OllamaConfig{Enabled: true, URL: backend.URL, Model: "m1", Timeout: "5s"})
 			oc.detectedAPI = api
 			var runs atomic.Int32
-			executor := func(string, json.RawMessage) string { runs.Add(1); return "Time,CPU%\n10:00,42.0\n" }
+			executor := func(string, json.RawMessage) (string, bool) { runs.Add(1); return "Time,CPU%\n10:00,42.0\n", true }
 			rec := httptest.NewRecorder()
 			err := oc.streamChat(context.Background(), "m1", []ollamaMessage{{Role: "system", Content: "prompt"}, {Role: "user", Content: "how's cpu?"}},
 				[]ollamaToolDef{metricsToolDef()}, executor, nil, rec, rec, false)
@@ -934,7 +944,7 @@ func TestToolCallsPerRoundAreCapped(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			var runs atomic.Int32
-			executor := func(string, json.RawMessage) string { runs.Add(1); return "ok" }
+			executor := func(string, json.RawMessage) (string, bool) { runs.Add(1); return "ok", true }
 			rec := httptest.NewRecorder()
 			err := oc.streamChat(context.Background(), "m1", []ollamaMessage{{Role: "user", Content: "x"}},
 				[]ollamaToolDef{metricsToolDef()}, executor, nil, rec, rec, false)
@@ -1205,8 +1215,8 @@ func TestFormatMetricsData_Unknown(t *testing.T) {
 	if !strings.Contains(out, "unknown resource type") {
 		t.Errorf("unexpected output: %q", out)
 	}
-	if out := (&Server{}).executeGetMetrics(json.RawMessage(`{"resource":"containers"}`)); !strings.Contains(out, "unknown resource type") {
-		t.Errorf("an unknown resource reached the query: %q", out)
+	if out, ok := (&Server{}).executeGetMetrics(json.RawMessage(`{"resource":"containers"}`)); ok || !strings.Contains(out, "unknown resource type") {
+		t.Errorf("an unknown resource reached the query: %q (data=%t)", out, ok)
 	}
 }
 
@@ -1312,16 +1322,16 @@ func TestFormatMetricsData_NetworkTruncation(t *testing.T) {
 
 func TestExecuteGetMetrics_NoStore(t *testing.T) {
 	srv := &Server{}
-	out := srv.executeGetMetrics(json.RawMessage(`{"resource":"cpu"}`))
-	if !strings.Contains(out, "no storage available") {
+	out, ok := srv.executeGetMetrics(json.RawMessage(`{"resource":"cpu"}`))
+	if ok || !strings.Contains(out, "no storage available") {
 		t.Errorf("expected no-store error, got %q", out)
 	}
 }
 
 func TestExecuteGetMetrics_InvalidArgs(t *testing.T) {
 	srv := &Server{}
-	out := srv.executeGetMetrics(json.RawMessage(`{"resource":`))
-	if !strings.Contains(out, "invalid arguments") {
+	out, ok := srv.executeGetMetrics(json.RawMessage(`{"resource":`))
+	if ok || !strings.Contains(out, "invalid arguments") {
 		t.Errorf("expected invalid-args error, got %q", out)
 	}
 }
@@ -1341,8 +1351,8 @@ func TestExecuteGetMetricsRangeLimits(t *testing.T) {
 		`{"resource":"cpu","to":"2026-03-01T00:00:00Z"}`: "no storage available",
 		`{"resource":"cpu","from":"-744h"}`:              "no storage available",
 	} {
-		if out := srv.executeGetMetrics(json.RawMessage(args)); !strings.Contains(out, want) {
-			t.Errorf("%s: got %q, want %q", args, out, want)
+		if out, ok := srv.executeGetMetrics(json.RawMessage(args)); ok || !strings.Contains(out, want) {
+			t.Errorf("%s: got %q (data=%t), want %q and no data", args, out, ok, want)
 		}
 	}
 }

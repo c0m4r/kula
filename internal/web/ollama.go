@@ -58,6 +58,13 @@ func chatFailure(err error) string {
 	}
 }
 
+// The data of a tool_result event: whether the call announced by the
+// tool_call event before it gave the model data.
+const (
+	toolResultData = "ok"
+	toolResultNone = "none"
+)
+
 // ollamaLangRe matches the language tags the dashboard sends ("en", "pt-BR").
 var ollamaLangRe = regexp.MustCompile(`^[A-Za-z]{2,3}(-[A-Za-z0-9]{2,8})?$`)
 
@@ -511,15 +518,15 @@ func (s *Server) handleOllamaChat(w http.ResponseWriter, r *http.Request) {
 	// them for this model before.
 	toolless := s.ollama.lacksTools(model)
 	var tools []ollamaToolDef
-	var toolExecutor func(string, json.RawMessage) string
+	var toolExecutor func(string, json.RawMessage) (string, bool)
 	if s.store != nil && !toolless {
 		tools = []ollamaToolDef{metricsToolDef()}
-		toolExecutor = func(name string, args json.RawMessage) string {
+		toolExecutor = func(name string, args json.RawMessage) (string, bool) {
 			switch name {
 			case "get_metrics":
 				return s.executeGetMetrics(args)
 			default:
-				return fmt.Sprintf("unknown tool: %s", name)
+				return fmt.Sprintf("unknown tool: %s", name), false
 			}
 		}
 	}
@@ -615,12 +622,15 @@ func writeSSE(w io.Writer, event, payload string) {
 // once more without them, the model is remembered as tool-less, and the
 // client is sent a notools event. withoutTools, when not nil, gives the
 // system prompt (messages[0]) for that run.
+//
+// toolExecutor returns what a call gives the model, and whether that is the
+// data it asked for rather than an error or nothing.
 func (oc *ollamaClient) streamChat(
 	ctx context.Context,
 	model string,
 	messages []ollamaMessage,
 	tools []ollamaToolDef,
-	toolExecutor func(string, json.RawMessage) string,
+	toolExecutor func(string, json.RawMessage) (string, bool),
 	withoutTools func() string,
 	w io.Writer,
 	flusher http.Flusher,
@@ -659,14 +669,21 @@ func (oc *ollamaClient) streamChat(
 		msgs = append(msgs, ollamaMessage{Role: "assistant", ToolCalls: toolCalls})
 
 		// Execute each requested tool and append the results, telling the
-		// client before each what it fetches.
+		// client before each what it fetches, and after it whether that gave
+		// the model data.
 		for _, tc := range toolCalls {
 			writeSSE(w, "tool_call", toolCallEvent(tc))
 			flusher.Flush()
-			result := toolExecutor(tc.Function.Name, tc.Function.Arguments)
+			result, ok := toolExecutor(tc.Function.Name, tc.Function.Arguments)
 			if debugLog {
-				log.Printf("[DEBUG] [Ollama] tool %q result (%d bytes)", tc.Function.Name, len(result))
+				log.Printf("[DEBUG] [Ollama] tool %q result (%d bytes, data=%t)", tc.Function.Name, len(result), ok)
 			}
+			outcome := toolResultNone
+			if ok {
+				outcome = toolResultData
+			}
+			writeSSE(w, "tool_result", outcome)
+			flusher.Flush()
 			msg := ollamaMessage{Role: "tool", Content: result}
 			if tc.ID != "" {
 				msg.ToolCallID = tc.ID
@@ -1384,14 +1401,15 @@ type getMetricsArgs struct {
 }
 
 // executeGetMetrics implements the get_metrics tool: queries storage and returns
-// a CSV time series for the requested resource.
-func (s *Server) executeGetMetrics(argsJSON json.RawMessage) string {
+// a CSV time series for the requested resource. ok is false when the model
+// gets an error to correct, or word that the range holds no data, instead.
+func (s *Server) executeGetMetrics(argsJSON json.RawMessage) (result string, ok bool) {
 	var args getMetricsArgs
 	if err := json.Unmarshal(argsJSON, &args); err != nil {
-		return fmt.Sprintf("error: invalid arguments: %v", err)
+		return fmt.Sprintf("error: invalid arguments: %v", err), false
 	}
 	if !slices.Contains(metricsToolResources, args.Resource) {
-		return fmt.Sprintf("unknown resource type: %s\n", args.Resource)
+		return fmt.Sprintf("unknown resource type: %s\n", args.Resource), false
 	}
 
 	now := time.Now()
@@ -1410,36 +1428,36 @@ func (s *Server) executeGetMetrics(argsJSON json.RawMessage) string {
 	// An unreadable bound is an error the model can correct, not a silent
 	// fallback to the default hour presented as the range it asked for.
 	if args.To != "" {
-		t, ok := parseTime(args.To)
-		if !ok {
-			return fmt.Sprintf("error: invalid 'to' time %q", args.To)
+		t, valid := parseTime(args.To)
+		if !valid {
+			return fmt.Sprintf("error: invalid 'to' time %q", args.To), false
 		}
 		to = t
 	}
 	from := to.Add(-time.Hour)
 	if args.From != "" {
-		t, ok := parseTime(args.From)
-		if !ok {
-			return fmt.Sprintf("error: invalid 'from' time %q", args.From)
+		t, valid := parseTime(args.From)
+		if !valid {
+			return fmt.Sprintf("error: invalid 'from' time %q", args.From), false
 		}
 		from = t
 	}
 	if err := validateHistoryRange(from, to); err != nil {
-		return "error: " + err.Error()
+		return "error: " + err.Error(), false
 	}
 	if s.store == nil {
-		return "error: no storage available"
+		return "error: no storage available", false
 	}
 
-	result, err := s.store.QueryRangeWithMeta(from, to, 100)
+	history, err := s.store.QueryRangeWithMeta(from, to, 100)
 	if err != nil {
-		return fmt.Sprintf("error: query failed: %v", err)
+		return fmt.Sprintf("error: query failed: %v", err), false
 	}
-	if len(result.Samples) == 0 {
-		return "no data available for the requested time range"
+	if len(history.Samples) == 0 {
+		return "no data available for the requested time range", false
 	}
 
-	return formatMetricsData(args.Resource, from, to, result.Resolution, result.Samples)
+	return formatMetricsData(args.Resource, from, to, history.Resolution, history.Samples), true
 }
 
 // formatMetricsData converts storage samples for a given resource into a CSV

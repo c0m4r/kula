@@ -52,7 +52,8 @@ When enabled, a 🤖 button appears in the dashboard header.
   answer says why (the backend not running, the backend answering with an error, an answer
   that took longer than `timeout`, too many questions, signed out) and offers **Retry**; a
   failed question is not sent to the model again with the next one.
-- **Data used** — under an answer, the history the model fetched for it.
+- **Data used** — under an answer, the history the model fetched for it: each fetch that gave
+  it data, once. A fetch that failed or found nothing is not listed.
 - **Agentic tool calling** — the model can call a `get_metrics` tool to pull historical time
   series for `cpu`, `memory`, `swap`, `load`, `network`, `disk_io`, `disk_space` or `gpu` on
   demand (downsampled to about 100 points, default range the last hour, at most 31 days, as

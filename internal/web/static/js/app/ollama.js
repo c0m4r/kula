@@ -419,7 +419,10 @@ function paintMessage(msg, node, sess) {
     footer.replaceChildren();
     if (stream) return;
     const facts = [];
-    if (msg.tools.length) facts.push(fmt('ai_data_used', { data: msg.tools.map(toolLabel).join(', ') }));
+    // The fetches that gave the model data, each once: a call that failed,
+    // found nothing or never ended is not data the answer used.
+    const used = [...new Set(msg.tools.filter((call) => call.ok).map(toolLabel))];
+    if (used.length) facts.push(fmt('ai_data_used', { data: used.join(', ') }));
     if (msg.notools) facts.push(t('ai_no_tools'));
     for (const text of facts) {
         const fact = document.createElement('div');
@@ -1099,6 +1102,10 @@ async function streamChat(sess, stream, prompt, history) {
                 case 'tool_call':
                     msg.tools.push(parseToolCall(data));
                     setPhase('tool');
+                    break;
+                case 'tool_result':
+                    // Follows the call it is about.
+                    if (msg.tools.length) msg.tools[msg.tools.length - 1].ok = data === 'ok';
                     break;
                 case 'thinking':
                     msg.thinking = appendAnswer(msg.thinking, data, AI_MAX_ANSWER).answer;
