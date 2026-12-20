@@ -463,7 +463,8 @@ applied whenever the browser reports `prefers-reduced-motion`, regardless of thi
 - `perf` — adds storage fetch performance for `/api/history`.
 - `debug` — adds collector auto-discovery logging, WebSocket write errors (a dashboard that
   disconnected or stopped reading) and, with [`web.tls`](#webtls), failed TLS handshakes
-  (`http: TLS handshake error from …`).
+  (`http: TLS handshake error from …`) and connections that agreed on HTTP/2 and did not begin
+  it (`http2: server: error reading preface from client …`).
 
 ### `web.prometheus_metrics`
 

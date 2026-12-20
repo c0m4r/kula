@@ -98,8 +98,11 @@ loopback port and a certificate from a test CA. The listener must:
   a directory in place of a file, or a Unix socket (`TestTLSStartFailsClosed`);
 - present a certificate and key renamed over the old ones, keeping the old certificate while
   only one of the two is new and logging that once (`TestTLSListenerPresentsARenewedCertificate`);
-- log failed handshakes only at `web.logging.level: debug`, and other server errors at every
-  level (`TestTLSHandshakeErrorsAreLoggedAtDebugLevelOnly`);
+- log failed handshakes, and connections that agreed on HTTP/2 and sent something else, only
+  at `web.logging.level: debug`, and other server errors at every level
+  (`TestTLSHandshakeErrorsAreLoggedAtDebugLevelOnly`);
+- not log a JSON answer a `HEAD` over HTTP/2 did not take, while a value `encoding/json`
+  refuses is still logged (`TestWriteJSONLogsNoFailedWrite`);
 - stop when `Shutdown` comes before `Start` has begun serving, the redirect server with it,
   without a data race (`TestTLSShutdownRacingStart`).
 

@@ -149,6 +149,11 @@ per-application reducer branches.
   upgrade) works on HTTP/1.1 only, which browsers use for it, and a response to `HEAD` ends at
   its headers there: a handler's later write fails, which is not its error
   (`TestTLSHeadOfThePageOverHTTP2`).
+- What a client alone can cause is not logged for every request it sends: a failed handshake
+  and an HTTP/2 preface that never came are logged at the debug level only (`serverErrorLog`),
+  and a response the client did not take is not logged at all (`writeJSON`). A JSON answer goes
+  out through `writeJSON` (`TestTLSHandshakeErrorsAreLoggedAtDebugLevelOnly`,
+  `TestWriteJSONLogsNoFailedWrite`).
 
 ### Embedded assets and i18n
 

@@ -29,6 +29,7 @@ Types of changes: Added, Changed, Deprecated, Removed, Fixed, Security
 - Containers on the host network (`network_mode: host`) no longer show the host's traffic as their own
 - Kula in Docker no longer reports every container at zero (start it with `--cgroupns host`, or `cgroup: host` in Compose)
 - AI assistant: a model that fetches data in every round now ends with an answer
+- A client that leaves mid-response no longer logs a `JSON encode error`
 
 ## [0.22.0] - 2026-11-14
 

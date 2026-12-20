@@ -438,16 +438,23 @@ func tlsListeners(listeners []net.Listener, cfg *tls.Config, split bool) (wrappe
 // that did not complete.
 const handshakeErrorPrefix = "http: TLS handshake error"
 
+// prefaceErrorPrefix starts each line net/http logs for a connection that
+// agreed on HTTP/2 in its handshake and then sent something else, which the
+// line quotes.
+const prefaceErrorPrefix = "http2: server: error reading preface"
+
 // serverErrorLog is the http.Server's error log behind the HTTPS listener.
 // Anyone who reaches the port can fail a handshake, and every scanner that
-// offers TLS 1.2 or plain HTTP does: those lines are logged at the debug
-// level only, and everything else as before.
+// offers TLS 1.2 or plain HTTP does; anyone can open a connection for HTTP/2
+// and not speak it. Those lines, of a client that has sent no request yet,
+// are logged at the debug level only, and everything else as before.
 type serverErrorLog struct {
-	handshakes bool
+	clients bool // log what a client alone did wrong, too
 }
 
 func (l serverErrorLog) Write(line []byte) (int, error) {
-	if l.handshakes || !bytes.HasPrefix(line, []byte(handshakeErrorPrefix)) {
+	client := bytes.HasPrefix(line, []byte(handshakeErrorPrefix)) || bytes.HasPrefix(line, []byte(prefaceErrorPrefix))
+	if l.clients || !client {
 		log.Print(string(bytes.TrimRight(line, "\n")))
 	}
 	return len(line), nil

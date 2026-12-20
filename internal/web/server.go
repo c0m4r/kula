@@ -123,7 +123,7 @@ func NewServer(cfg config.WebConfig, global config.GlobalConfig, c *collector.Co
 		// before, whose cookie lacks Secure, is not kept.
 		srv.auth.secureOnly = true
 		debug := cfg.Logging.Enabled && cfg.Logging.Level == "debug"
-		srv.httpSrv.ErrorLog = log.New(serverErrorLog{handshakes: debug}, "", 0)
+		srv.httpSrv.ErrorLog = log.New(serverErrorLog{clients: debug}, "", 0)
 		if cfg.TLS.RedirectHTTP {
 			srv.redirectSrv = newRedirectServer(cfg)
 		}
@@ -362,17 +362,19 @@ func readOnly(h http.HandlerFunc) http.HandlerFunc {
 
 // writeJSON answers with v encoded as JSON. encoding/json refuses some values
 // (a NaN or infinity in a sample) and then writes nothing, which used to go out
-// as an empty 200 the dashboard could not parse; such a failure is answered
-// with a JSON 500 instead. A failure once the body is under way (the client
-// went away) is only logged.
+// as an empty 200 the dashboard could not parse; such a failure is logged and
+// answered with a JSON 500 instead.
+//
+// A write that fails is the client's doing, and is not logged: it went away,
+// or it sent a HEAD over HTTP/2, whose response ends at its headers, so that
+// a body past net/http's 4 KiB buffer fails there every time. Logged, either
+// was a line anyone who reaches the port could add with each request.
 func writeJSON(w http.ResponseWriter, v any) {
 	w.Header().Set("Content-Type", "application/json")
 	body := &startedWriter{Writer: w}
-	if err := json.NewEncoder(body).Encode(v); err != nil {
+	if err := json.NewEncoder(body).Encode(v); err != nil && !body.started {
 		log.Printf("JSON encode error: %v", err)
-		if !body.started {
-			jsonError(w, "internal server error", http.StatusInternalServerError)
-		}
+		jsonError(w, "internal server error", http.StatusInternalServerError)
 	}
 }
 
@@ -1174,10 +1176,7 @@ func (s *Server) handleConfig(w http.ResponseWriter, r *http.Request) {
 	if s.global.ShowVersion {
 		info["version"] = s.cfg.Version
 	}
-	w.Header().Set("Content-Type", "application/json")
-	if err := json.NewEncoder(w).Encode(info); err != nil {
-		log.Printf("JSON encode error: %v", err)
-	}
+	writeJSON(w, info)
 }
 
 func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
@@ -1258,13 +1257,10 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 
 	csrfToken := s.auth.GetCSRFToken(token)
 
-	w.Header().Set("Content-Type", "application/json")
-	if err := json.NewEncoder(w).Encode(map[string]string{
+	writeJSON(w, map[string]string{
 		"status":     "logged in",
 		"csrf_token": csrfToken,
-	}); err != nil {
-		log.Printf("JSON encode error: %v", err)
-	}
+	})
 }
 
 func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {
@@ -1313,10 +1309,7 @@ func (s *Server) handleAuthStatus(w http.ResponseWriter, r *http.Request) {
 		status["csrf_token"] = s.auth.GetCSRFToken(token)
 	}
 
-	w.Header().Set("Content-Type", "application/json")
-	if err := json.NewEncoder(w).Encode(status); err != nil {
-		log.Printf("JSON encode error: %v", err)
-	}
+	writeJSON(w, status)
 }
 
 func (s *Server) handleI18n(w http.ResponseWriter, r *http.Request) {

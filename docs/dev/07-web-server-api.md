@@ -63,8 +63,9 @@ handlers run. Config loading refuses `web.tls` with `web.unix_socket` (`validate
   listener stays HTTP/1.1. Go's HTTP/2 server leaves extended CONNECT (RFC 8441) off unless
   `GODEBUG=http2xconnect=1`, so browsers open `/ws` on an HTTP/1.1 connection of their own,
   which gorilla/websocket needs. A response to `HEAD` ends at its headers there, and a handler's
-  second write fails: `renderTemplate` renders a page whole before sending it, and a handler
-  that writes in pieces must not treat a failed write as its own error.
+  later write fails: `renderTemplate` renders a page whole before sending it, `writeJSON` does
+  not log a write that failed, and a handler that writes in pieces must not treat a failed
+  write as its own error.
 - **Certificate store** (`certStore`). `get` is `GetCertificate`: every handshake calls
   `refresh`, which at most once per `certCheckInterval` (10 s) stats both files and loads the pair
   again when either differs from the last load (`fileStamp`: the same file per `os.SameFile`,
@@ -83,8 +84,9 @@ handlers run. Config loading refuses `web.tls` with `web.unix_socket` (`validate
   make logs `Warning: the self-signed TLS certificate ends on <date> and could not be replaced:
   …` once per distinct error, and is tried again at each look.
 - **Error log.** `httpSrv.ErrorLog` writes through `serverErrorLog`, which drops lines starting
-  `http: TLS handshake error` unless `web.logging` is enabled at level `debug`, and passes every
-  other server error.
+  `http: TLS handshake error` or `http2: server: error reading preface` (a connection that
+  agreed on HTTP/2 and sent something else) unless `web.logging` is enabled at level `debug`,
+  and passes every other server error.
 - **Log lines.** At startup `TLS 1.3 only, with the certificate for <names>, <key>, issued by
   "<CN>" | self-signed, valid until <date>` (`describeCertificate`), a `Security Warning` when
   the certificate is outside its dates (`validityWarning`), and
@@ -397,7 +399,10 @@ and a refused WebSocket handshake (`403`
 for a foreign Origin, `429` over a connection limit, `400` for a malformed upgrade).
 `jsonError` writes them with `json.Marshal` (not `fmt.Sprintf`) to prevent JSON injection.
 `/api/current` answers through `writeJSON`, which turns a sample that cannot be encoded (a NaN
-or infinity) into a `500` instead of an empty `200`. `/api/history` streams its samples
+or infinity) into a `500` instead of an empty `200`, and logs it; a write that fails is the
+client's doing (it went away, or sent a `HEAD` over HTTP/2) and is not logged, since anyone who
+reaches the port could add such a line with each request
+(`TestWriteJSONLogsNoFailedWrite`). `/api/history` streams its samples
 (`writeHistoryJSON`): such a sample is a `500` while nothing has been sent yet, within the first
 MiB of the body; after that the response can only be cut short, and the failure is logged.
 `/metrics` and the static assets answer errors in plain text.

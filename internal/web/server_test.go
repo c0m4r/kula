@@ -1438,6 +1438,43 @@ func TestWriteJSONAnswersAnEncodingFailure(t *testing.T) {
 	}
 }
 
+// TestWriteJSONLogsNoFailedWrite: the response to a HEAD over HTTP/2 ends at
+// its headers, so a JSON body past net/http's buffer fails to be written
+// there, every time. That was logged as a "JSON encode error": a line in the
+// log for each request, from anyone who reaches the port. A value
+// encoding/json refuses is Kula's own fault and is still logged.
+func TestWriteJSONLogsNoFailedWrite(t *testing.T) {
+	logs := captureLog(t)
+	big := map[string]string{"v": strings.Repeat("x", 3*4096)}
+	ts := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		writeJSON(w, big)
+	}))
+	ts.EnableHTTP2 = true
+	ts.StartTLS()
+	for range 5 {
+		resp, err := ts.Client().Head(ts.URL)
+		if err != nil {
+			ts.Close()
+			t.Fatal(err)
+		}
+		_ = resp.Body.Close()
+		if resp.StatusCode != http.StatusOK || resp.ProtoMajor != 2 || resp.Header.Get("Content-Type") != "application/json" {
+			t.Errorf("HEAD answered %d over %s as %q, want 200 over HTTP/2 as application/json",
+				resp.StatusCode, resp.Proto, resp.Header.Get("Content-Type"))
+		}
+	}
+	// The response arrives before its handler returns: Close waits for it.
+	ts.Close()
+	if strings.Contains(logs.String(), "JSON encode error") {
+		t.Errorf("a HEAD over HTTP/2 was logged as an encoding failure:\n%s", logs.String())
+	}
+
+	writeJSON(httptest.NewRecorder(), map[string]float64{"load": math.Inf(1)})
+	if !strings.Contains(logs.String(), "JSON encode error") {
+		t.Error("a value encoding/json refuses was not logged")
+	}
+}
+
 // TestShutdownRacingStart: kula serve runs Start on a goroutine of its own and
 // Shutdown when a signal comes, possibly before Start has begun serving. The
 // server must stop either way, and the two must not race on it.

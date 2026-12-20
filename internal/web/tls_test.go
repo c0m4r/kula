@@ -1329,8 +1329,9 @@ func TestDescribeCertificate(t *testing.T) {
 }
 
 // TestTLSHandshakeErrorsAreLoggedAtDebugLevelOnly: anyone who reaches the
-// port can fail a handshake, so those lines stay out of the log unless
-// web.logging is at the debug level; the server's other errors are logged.
+// port can fail a handshake, or complete one for HTTP/2 and then not speak
+// it, so those lines stay out of the log unless web.logging is at the debug
+// level; the server's other errors are logged.
 func TestTLSHandshakeErrorsAreLoggedAtDebugLevelOnly(t *testing.T) {
 	for _, tc := range []struct {
 		name    string
@@ -1349,13 +1350,28 @@ func TestTLSHandshakeErrorsAreLoggedAtDebugLevelOnly(t *testing.T) {
 			if _, err := ts.handshake(cfg); err == nil {
 				t.Fatal("a TLS 1.2 handshake completed")
 			}
+			// HTTP/2 agreed on, and an HTTP/1.1 request sent: the server
+			// closes the connection, having logged what it read.
+			cfg = ts.clientConfig()
+			cfg.NextProtos = []string{"h2"}
+			conn, err := tls.DialWithDialer(&net.Dialer{Timeout: 5 * time.Second}, "tcp", ts.addr, cfg)
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, _ = io.WriteString(conn, "GET / HTTP/1.1\r\nHost: "+ts.addr+"\r\n\r\n")
+			_ = conn.SetReadDeadline(time.Now().Add(5 * time.Second))
+			_, _ = io.Copy(io.Discard, conn)
+			_ = conn.Close()
+
 			ts.srv.httpSrv.ErrorLog.Print("http: Accept error: for the test")
 			deadline := time.Now().Add(5 * time.Second)
-			for tc.want && !strings.Contains(logs.String(), handshakeErrorPrefix) && time.Now().Before(deadline) {
-				time.Sleep(10 * time.Millisecond)
-			}
-			if got := strings.Contains(logs.String(), handshakeErrorPrefix); got != tc.want {
-				t.Errorf("handshake error logged: %v, want %v:\n%s", got, tc.want, logs.String())
+			for _, prefix := range []string{handshakeErrorPrefix, prefaceErrorPrefix} {
+				for tc.want && !strings.Contains(logs.String(), prefix) && time.Now().Before(deadline) {
+					time.Sleep(10 * time.Millisecond)
+				}
+				if got := strings.Contains(logs.String(), prefix); got != tc.want {
+					t.Errorf("%q logged: %v, want %v:\n%s", prefix, got, tc.want, logs.String())
+				}
 			}
 			if !strings.Contains(logs.String(), "http: Accept error: for the test\n") {
 				t.Errorf("another server error was not logged:\n%s", logs.String())

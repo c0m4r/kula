@@ -171,9 +171,12 @@ settings.
   `Security Warning` at startup or a `Warning` at reload: refusing it would let a clock that is
   wrong at boot take the dashboard down, and clients refuse such a certificate anyway.
 - **Handshake errors at debug only.** Anyone who reaches the port can fail a handshake, and every
-  scanner that offers TLS 1.2 does (as does plain HTTP with `redirect_http: false`), so
-  `serverErrorLog` drops the `http: TLS handshake error` lines unless `web.logging.level` is
-  `debug`; every other server error is logged as before.
+  scanner that offers TLS 1.2 does (as does plain HTTP with `redirect_http: false`); anyone can
+  agree on HTTP/2 and then not speak it. So `serverErrorLog` drops the
+  `http: TLS handshake error` and `http2: server: error reading preface` lines unless
+  `web.logging.level` is `debug`; every other server error is logged as before. For the same
+  reason `writeJSON` does not log a write that failed: a `HEAD` over HTTP/2 fails one with
+  every JSON answer past 4 KiB.
 - **Scheme-dependent behavior follows `r.TLS`** (`requestIsHTTPS`), as for a trusted
   `X-Forwarded-Proto: https`: the cookie's `Secure` flag, and the `https` an `Origin` must have
   ([CSRF](#csrf-protection)). With `allowed_origins`, the startup warning that cross-origin
