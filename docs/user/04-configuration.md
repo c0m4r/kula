@@ -17,6 +17,34 @@ there (its directory does not exist, or is not writable) or cannot be read, Kula
 start with an error naming the path: an explicit `-config` never falls back to built-in
 defaults, which would serve without authentication.
 
+## The settings without the comments
+
+Most lines of the example are comments. To read only what it sets, or to keep a short file,
+drop the lines that hold nothing but a comment, and the blank ones:
+
+```bash
+grep -vE '^[[:space:]]*(#|$)' config.example.yaml
+```
+
+A setting that has a comment after it keeps the comment. To remove those too:
+
+```bash
+sed -E '/^[[:space:]]*#/d; s/[[:space:]]+#.*$//; /^[[:space:]]*$/d' config.example.yaml
+```
+
+Both print the result: redirect it to another file (`> config.yaml`), never onto the file
+being read, which would empty it. They work on your own config as well, such as
+`/etc/kula/config.yaml`, which root and the `kula` group can read; the packages keep the
+example beside it, as `/etc/kula/config.example.yaml`.
+
+- Do not drop every line that has a `#` in it, as `grep -v '#'` does. Some settings carry a
+  comment on their own line (`session_max_lifetime: 168h # …`), and the setting would go with
+  it: Kula then runs with the default for it, without a word.
+- The `sed` command takes a `#` after a space for the start of a comment, as YAML does, but
+  it does not know quotes: of `password: "top #secret"` it keeps `password: "top`, and Kula
+  refuses to start on that line. If a value of yours holds a space and a `#`, use the `grep`
+  command.
+
 ## Environment variable overrides
 
 A handful of settings can be overridden by environment variables, which take precedence over
