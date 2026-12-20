@@ -15,6 +15,7 @@ Types of changes: Added, Changed, Deprecated, Removed, Fixed, Security
 - Native HTTPS with `web.tls`: TLS 1.3 only, post-quantum key exchange and HTTP/2
 - Self-signed certificate for `kula.local` and `localhost` when `web.tls` names no `cert` and `key`
 - Plain HTTP on the HTTPS port is redirected to `https://` (`web.tls.redirect_http`); HSTS is opt-in with `web.tls.hsts`
+- `scripts/kula-cert.sh` makes the keys, certificates, signing requests and private CA for `web.tls`
 
 ### Changed
 

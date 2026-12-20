@@ -294,7 +294,8 @@ browser's `http://` request on the same port to `https://`, and presents a renew
 without a restart. Without `cert` and `key`, it makes a self-signed certificate for
 `kula.local` and `localhost`, which names nothing of the host, and keeps it. HSTS is sent only
 with `hsts: true`. Let's Encrypt, self-signed, CA-issued and Docker setups:
-[HTTPS][https].
+[HTTPS][https]. [`scripts/kula-cert.sh`](scripts/kula-cert.sh) makes the keys, certificates,
+signing requests and a certificate authority of your own.
 
 ## ⚙️ Configuration
 

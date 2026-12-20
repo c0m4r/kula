@@ -369,7 +369,54 @@ ML-DSA-65 and ML-DSA-87. It is not ready for a dashboard that browsers open:
 Until that changes, P-384 with Kula's key exchange is the strongest setup that works
 everywhere.
 
+## A script for the certificates
+
+[`scripts/kula-cert.sh`](../../scripts/kula-cert.sh) runs the `openssl` commands of the three
+sections that follow, which explain each choice it makes. It is in the release tarball, under
+`scripts/`, and in the repository, and needs `bash` and `openssl`. It needs no root and
+installs nothing: it writes the files in the directory you name and prints the commands that
+install them.
+
+| To make | Run |
+|---|---|
+| A self-signed certificate | `kula-cert.sh selfsigned -n kula.lan -n 192.0.2.10` |
+| A certificate authority of your own | `kula-cert.sh ca --permit lan --permit 192.0.2.0/24 -o ~/kula-ca` |
+| A key and a certificate from that CA, in one step | `kula-cert.sh issue -c ~/kula-ca -n kula1.lan -n 192.0.2.11 -o kula1` |
+| A key and a signing request, for a CA elsewhere | `kula-cert.sh csr -n kula.example.com -o kula` |
+| A certificate for a request, signed by your CA | `kula-cert.sh sign kula/kula.csr -c ~/kula-ca` |
+| A key alone | `kula-cert.sh key -t p256 -o kula` |
+
+`kula-cert.sh check kula` says of a certificate and key what Kula says at startup: whether it
+serves the pair, and what browsers make of its key and signatures. `kula-cert.sh types` lists
+the key types, and the script without arguments its usage.
+
+- **`-n`** names a DNS name or an IP address Kula is reached by, once for each: they all go
+  into `subjectAltName`.
+- **`-t`** is the key, `p384` unless you say otherwise: `p256`, `p384`, `p521`, `rsa2048`,
+  `rsa3072`, `rsa4096`, `ed25519`, `mldsa44`, `mldsa65` or `mldsa87`, every type of the
+  [table above](#key-types) that Kula serves. For the ones not every browser accepts, the
+  script warns as Kula's log does. An ML-DSA key needs OpenSSL 3.5 or later.
+- **`-o`** is the directory of the files, the current one by default: `privkey.pem` and
+  `fullchain.pem`, the two that `web.tls` names, and `kula.csr`. The CA's are `kula-ca.key`
+  and `kula-ca.pem`, in the directory `-c` names.
+- **The CA's key** is protected by a passphrase, which `openssl` asks for, at `ca` and at each
+  `issue` and `sign`. It is taken from the environment variable `KULA_CA_PASSPHRASE` when
+  that is set, and `--no-passphrase` leaves the key without one.
+- **`--permit`**, with `ca`, limits what the CA is believed for (`nameConstraints`): a domain
+  such as `lan`, or a network such as `192.0.2.0/24`, once for each. A certificate for any
+  other name is not signed, since no client would accept it.
+- **`sign`** signs for the names the request asks for, or for those given with `-n`, and
+  copies nothing else from the request: one that asks to be a CA gets a server's certificate.
+- **Files that exist are kept.** `--reuse-key` keeps `privkey.pem` and makes the certificate
+  or the request again; `--force` replaces what is there, as `sign … --force` does at a
+  renewal. Each file is renamed into place, so a running Kula that reads the directory
+  presents the new pair [without a restart](#renewal-without-a-restart).
+- A server's certificate is valid for 825 days and a CA's for ten years; `--days` changes it.
+
 ## Making your own self-signed certificate
+
+With the [script](#a-script-for-the-certificates), steps 1 to 3 are
+`kula-cert.sh selfsigned -n kula.lan -n 192.0.2.10`.
 
 Kula's own certificate names no host. One you make names the host as you reach it, so the
 browser's second warning goes; the first stays, as for any self-signed certificate, until a
@@ -463,6 +510,9 @@ time it is replaced. A certificate authority (CA) of your own turns that into on
 device is told once to trust the CA, and it then accepts every certificate the CA signed, for
 the Kula instances you have and the ones you add later, with no warning and with
 [HSTS](#hsts) working.
+
+With the [script](#a-script-for-the-certificates), step 1 is `kula-cert.sh ca`, and steps 2 to 4
+are `kula-cert.sh issue` on the CA's machine, or `csr` on the Kula host and `sign` on the CA's.
 
 The CA is a key and a certificate. Its certificate, `kula-ca.pem`, goes to every device and is
 no secret. **Its key, `kula-ca.key`, stays in one place and never on a monitored host**:
@@ -572,6 +622,9 @@ A CA that your devices already trust, a commercial one or your organization's ow
 certificate for your key without seeing the key (to make such a CA yourself, see
 [above](#your-own-certificate-authority)): you send it a certificate signing request
 (CSR), which holds the public key and the names, signed with the private key.
+
+With the [script](#a-script-for-the-certificates), steps 1 to 3 are
+`kula-cert.sh csr -n kula.example.com`, and `kula-cert.sh check` verifies the pair of step 6.
 
 1. **The key**, with the same choices as [above](#making-your-own-self-signed-certificate)
    (and one the CA signs):

@@ -93,6 +93,11 @@ loopback port and a certificate from a test CA. The listener must:
 - answer a plain HTTP request with nothing of Kula's, on each listener of a dual-stack bind
   too: a redirect to `https://` with `redirect_http`, a `400` without, and TLS 1.3 on the same
   port either way (`TestTLSListenerServesNothingInTheClear`);
+- load what [`scripts/kula-cert.sh`](../../scripts/kula-cert.sh) makes with `openssl`, for
+  every key type it offers, self-signed and signed by its CA, and warn of the same types as
+  the script does; its `check` refuses the pairs Kula refuses, and its CA signs nothing a
+  request asks for beyond its key (`cert_script_test.go`, skipped without `bash` and
+  `openssl`; the ML-DSA cases need OpenSSL 3.5);
 - not start, with the port left closed, on a missing certificate or key, a key of another
   certificate, a file that is no certificate, a 1024-bit RSA key, a file over 1 MiB, a FIFO or
   a directory in place of a file, a key protected by a passphrase (named as that, in both PEM

@@ -35,7 +35,7 @@ For operators and administrators who deploy and use Kula.
 | 14 | [CLI Reference](user/14-cli-reference.md) | Every command and flag |
 | 15 | [Service Management](user/15-service-management.md) | systemd, OpenRC, runit |
 | 16 | [Troubleshooting](user/16-troubleshooting.md) | Common problems and fixes |
-| 17 | [HTTPS](user/17-https.md) | Native HTTPS (`web.tls`), HSTS, its self-signed certificate, key types, making your own certificate or your own CA, certbot, Docker, the snap |
+| 17 | [HTTPS](user/17-https.md) | Native HTTPS (`web.tls`), HSTS, its self-signed certificate, key types, making your own certificate or your own CA (and a script that does), certbot, Docker, the snap |
 
 ## 🛠️ Developer Guide
 

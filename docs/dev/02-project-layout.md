@@ -52,7 +52,7 @@ kula/
 │   ├── man/                # man page (kula.1)
 │   └── packaging/          # Packaging helpers (font/game removal)
 │
-├── scripts/                # Operator examples (nvidia-exporter.sh, custom_example.py)
+├── scripts/                # Operator helpers (kula-cert.sh, nvidia-exporter.sh, custom_example.py)
 ├── landing/                # kula.ovh landing page
 ├── reviews/                # Historical review documents per version
 ├── dist/                   # Build output (packages)
