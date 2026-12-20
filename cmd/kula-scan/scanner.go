@@ -236,7 +236,10 @@ type Scanner struct {
 	loginTried  bool
 	login       loginOutcome // how the login attempt ended
 	loginDetail string       // why it failed, for AUTH-005
-	sessionLost string       // why the session ended before the run did (markSessionLost)
+	// loginRefusal is Kula's JSON error when the login was answered neither
+	// 200, 401 nor 429: "invalid origin" from its origin validation.
+	loginRefusal string
+	sessionLost  string // why the session ended before the run did (markSessionLost)
 
 	// What the fuzz probes leave for FUZZ-LIVENESS: what /health answered
 	// before the first of them (fuzzProbe; nil when none ran), and how many
@@ -1298,6 +1301,11 @@ func (s *Scanner) ensureSession() bool {
 		s.login, s.loginDetail = loginThrottled, "login is rate-limited for this account or address (HTTP 429); retry in five minutes"
 	case r.status != http.StatusOK:
 		s.login, s.loginDetail = loginFailed, fmt.Sprintf("the login request answered HTTP %d", r.status)
+		// Kula says why it refused, in its JSON error: "invalid origin".
+		if refusal, ok := kulaErrorOf(r.body); ok {
+			s.loginRefusal = refusal.Error
+			s.loginDetail += fmt.Sprintf(" (%q)", truncate(refusal.Error, 120))
+		}
 	default:
 		for _, c := range (&http.Response{Header: r.header}).Cookies() {
 			if c.Name == "kula_session" {

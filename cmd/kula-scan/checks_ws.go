@@ -245,18 +245,11 @@ func crossOriginUpgradeFinding(s *Scanner) Finding {
 			"a cross-origin WebSocket upgrade from "+foreignOrigin+" succeeded with auth off; any website a visitor opens can read the live stream through their browser.").
 			withRemediation("Keep web.security.origin_validation enabled so CheckOrigin rejects foreign origins.")
 	}
-	sameSite, attribute := http.SameSiteDefaultMode, "no SameSite attribute"
+	sameSite := http.SameSiteDefaultMode
 	if s.loginCookie != nil {
 		sameSite = s.loginCookie.SameSite
 	}
-	switch sameSite {
-	case http.SameSiteStrictMode:
-		attribute = "SameSite=Strict"
-	case http.SameSiteLaxMode:
-		attribute = "SameSite=Lax"
-	case http.SameSiteNoneMode:
-		attribute = "SameSite=None"
-	}
+	attribute := sameSiteAttribute(sameSite)
 	if sameSite == http.SameSiteStrictMode || sameSite == http.SameSiteLaxMode {
 		return finding("WS-002", SevMedium, StatusWarn,
 			"a cross-origin WebSocket upgrade from "+foreignOrigin+" succeeded with a session cookie: origin validation is off, and only the cookie's "+attribute+" keeps other sites from opening the live stream with a visitor's session.").

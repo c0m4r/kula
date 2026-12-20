@@ -713,8 +713,15 @@ func runAuthChecks(s *Scanner) []Finding {
 			"no -username/-password supplied; skipping authenticated login probe."))
 	} else if !s.ensureSession() {
 		// The checks that need a session skip, so the run is inconclusive.
-		out = append(out, finding("AUTH-005", SevInfo, StatusError,
-			"could not log in with the supplied credentials: "+s.loginDetail+"; the checks that need a session are skipped."))
+		f := finding("AUTH-005", SevInfo, StatusError,
+			"could not log in with the supplied credentials: "+s.loginDetail+"; the checks that need a session are skipped.")
+		if s.loginRefusal == "invalid origin" {
+			// The login carried the scanner's own Origin, so the Host Kula
+			// received is not the one the URL names, or the scheme is not.
+			f = f.withRemediation("Kula refused the scanner's own Origin, the scheme and host of the target URL: it compares that host, port included, with the Host header it receives, and over HTTPS requires the https scheme. " +
+				"A proxy in front must pass the Host header on unchanged (nginx: proxy_set_header Host $http_host), which a browser's login needs too; with -connect, name in the URL the host and port Kula is reached by.")
+		}
+		out = append(out, f)
 	} else {
 		out = append(out, finding("AUTH-005", SevInfo, StatusPass,
 			"the supplied credentials logged in and returned a session cookie + CSRF token."))
@@ -742,7 +749,7 @@ func cookieAttributeFindings(s *Scanner) []Finding {
 	}
 	if c.SameSite != http.SameSiteDefaultMode {
 		out = append(out, finding("AUTH-008", SevLow, StatusPass,
-			"the session cookie sets a SameSite attribute.").withEvidence("SameSite=%d", c.SameSite))
+			"the session cookie sets a SameSite attribute.").withEvidence("%s", sameSiteAttribute(c.SameSite)))
 	} else {
 		out = append(out, finding("AUTH-008", SevLow, StatusWarn,
 			"the session cookie has no SameSite attribute."))
@@ -831,6 +838,22 @@ func insertAfterCategory(findings []Finding, f Finding) []Finding {
 		}
 	}
 	return slices.Insert(findings, at, f)
+}
+
+// sameSiteAttribute names a cookie's SameSite attribute as Set-Cookie writes
+// it. A cookie without one, or with a value that is none of the three, has
+// none: net/http reads both as SameSiteDefaultMode.
+func sameSiteAttribute(mode http.SameSite) string {
+	switch mode {
+	case http.SameSiteStrictMode:
+		return "SameSite=Strict"
+	case http.SameSiteLaxMode:
+		return "SameSite=Lax"
+	case http.SameSiteNoneMode:
+		return "SameSite=None"
+	default:
+		return "no SameSite attribute"
+	}
 }
 
 // noSessionReason says why a check that needs a session has none, for its
