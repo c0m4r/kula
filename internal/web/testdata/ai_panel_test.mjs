@@ -413,6 +413,21 @@ try {
     await waitFor(() => evaluate(`!document.getElementById('ai-status-banner').classList.contains('hidden')`),
         'the unavailable banner did not show');
     assert.equal(await evaluate(`document.getElementById('btn-ai-send').disabled`), true, 'Send stayed enabled while down');
+    // The example prompts of a new session and Retry are questions too:
+    // neither sends one while the banner says the backend is down.
+    const downSession = await evaluate(`document.getElementById('ai-session-select').value`);
+    await evaluate(`document.getElementById('btn-ai-session-new').click()`);
+    const prompts = () => evaluate(`[...document.querySelectorAll('#ai-messages .ai-welcome-prompt[data-prompt]')].map(b => b.disabled)`);
+    // Two prompts: the model picked here was found to lack tools, so the history question is left out.
+    assert.deepEqual(await prompts(), [true, true], 'the example prompts stayed enabled while down');
+    await evaluate(`(() => {
+        const prompt = document.querySelector('#ai-messages .ai-welcome-prompt[data-prompt]');
+        prompt.disabled = false; // as a click that was already on its way
+        prompt.click();
+    })()`);
+    await delay(500);
+    assert.equal(chats.length, before, 'an example prompt was sent while the backend was down');
+    assert.equal(await evaluate(`document.querySelectorAll('#ai-messages .ai-msg').length`), 0, 'the prompt was put in the conversation');
     await evaluate(`document.getElementById('ai-input').value = 'a half-typed dra'`);
     tagsDown = false;
     await waitFor(() => evaluate(`document.getElementById('ai-status-banner').classList.contains('hidden')`),
@@ -420,7 +435,9 @@ try {
     await delay(1000);
     assert.equal(chats.length, before, 'a draft was sent when the backend came back');
     assert.equal(await evaluate(`document.getElementById('ai-input').value`), 'a half-typed dra');
+    assert.deepEqual(await prompts(), [false, false], 'the example prompts stayed disabled once the backend was back');
     await evaluate(`document.getElementById('ai-input').value = ''`);
+    await switchTo(downSession);
 
     // A series hidden through the chart legend is not in the chart's CSV.
     await waitFor(() => evaluate(`(() => {

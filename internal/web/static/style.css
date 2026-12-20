@@ -4399,13 +4399,18 @@ html.tv-mode.tv-idle * {
     transition: background 0.12s ease, border-color 0.12s ease, transform 0.08s ease;
 }
 
-.ai-welcome-prompt:hover {
+.ai-welcome-prompt:hover:not(:disabled) {
     background: color-mix(in srgb, var(--ai-accent) 18%, transparent);
     border-color: color-mix(in srgb, var(--ai-accent) 50%, transparent);
 }
 
-.ai-welcome-prompt:active {
+.ai-welcome-prompt:active:not(:disabled) {
     transform: translateY(1px);
+}
+
+.ai-welcome-prompt:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
 }
 
 .ai-msg-label {

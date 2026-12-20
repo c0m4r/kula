@@ -76,10 +76,10 @@ When enabled, a 🤖 button appears in the dashboard header.
   method's composition does not send. Escape closes the panel while focus is in it, and focus
   returns to the button that opened it. An empty input sends nothing.
 
-When the backend is down the panel says so and Send is disabled; when Ollama runs but has no
-model, the panel names the `ollama pull` command to run. Text typed meanwhile is never sent on
-its own once the backend is back. Conversations live in the browser tab and are gone when it
-closes.
+When the backend is down the panel says so, and Send, the example prompts and Retry are
+disabled; when Ollama runs but has no model, the panel names the `ollama pull` command to run.
+Text typed meanwhile is never sent on its own once the backend is back. Conversations live in
+the browser tab and are gone when it closes.
 
 ## How requests are protected
 

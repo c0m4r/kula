@@ -327,6 +327,7 @@ function renderWelcomePrompts() {
         btn.className = 'ai-welcome-prompt';
         btn.dataset.prompt = t(key);
         btn.textContent = t(key);
+        btn.disabled = backendBlocked();
         wrap.appendChild(btn);
     }
     return wrap;
@@ -435,7 +436,7 @@ function paintMessage(msg, node, sess) {
     if (msg.content) actions.appendChild(actionButton('copy', t('ai_copy')));
     const last = sess.messages[sess.messages.length - 1] === msg;
     if (last && (msg.error || msg.stopped || !msg.content) && msg.prompt) {
-        actions.appendChild(actionButton('retry', t('ai_retry')));
+        actions.appendChild(actionButton('retry', t('ai_retry'))).disabled = backendBlocked();
     }
     if (actions.childElementCount) footer.appendChild(actions);
 }
@@ -524,15 +525,22 @@ function renderContextBar() {
     }
 }
 
+/** While the banner says the backend is down or has no model, nothing is sent to it. */
+const backendBlocked = () => service === 'down' || service === 'nomodels';
+
 /** Send, Stop and the session controls for the active session's state. */
 function updateControls() {
     const sess = getActiveSession();
     const busy = !!sess?.stream;
-    const blocked = service === 'down' || service === 'nomodels';
+    const blocked = backendBlocked();
     el.send.textContent = busy ? t('ai_stop') : t('ai_send');
     el.send.classList.toggle('is-stop', busy);
     el.send.disabled = !busy && blocked;
     el.send.title = !busy && blocked ? el.bannerText?.textContent || '' : '';
+    // The example prompts and Retry send a question too.
+    for (const button of el.messages.querySelectorAll('.ai-welcome-prompt[data-prompt], [data-action="retry"]')) {
+        button.disabled = blocked;
+    }
     el.messages.setAttribute('aria-busy', String(busy));
     if (el.deleteSession) el.deleteSession.disabled = busy;
     if (el.contextAction) el.contextAction.disabled = busy;
@@ -562,7 +570,7 @@ async function onMessagesClick(e) {
         return;
     }
     if (target.classList.contains('ai-welcome-prompt') && target.dataset.prompt) {
-        if (sess) ask(sess, target.dataset.prompt);
+        if (sess && !backendBlocked()) ask(sess, target.dataset.prompt);
         return;
     }
     const msg = sess?.messages.find((m) => String(m.id) === target.closest('.ai-msg')?.dataset.msgId);
@@ -574,7 +582,7 @@ async function onMessagesClick(e) {
         if (msg) copyText(msg.content, target);
         break;
     case 'retry':
-        if (msg && sess && !sess.stream) {
+        if (msg && sess && !sess.stream && !backendBlocked()) {
             // Drop the failed turn and ask again.
             const at = sess.messages.indexOf(msg);
             const prompt = msg.prompt;
@@ -699,8 +707,7 @@ function setService(next) {
 
 function renderBanner() {
     if (!el.banner) return;
-    const down = service === 'down' || service === 'nomodels';
-    el.banner.classList.toggle('hidden', !down);
+    el.banner.classList.toggle('hidden', !backendBlocked());
     if (el.bannerText) {
         el.bannerText.textContent = service === 'nomodels'
             ? fmt('ai_no_models', { model: configuredModel })
@@ -791,7 +798,7 @@ function openChartSession(canvasId, title, opener) {
 function runChartAnalysis(sess) {
     if (sess.stream) return;
     sess.note = '';
-    if (service === 'down' || service === 'nomodels') {
+    if (backendBlocked()) {
         pendingChartSession = sess.id;
         renderContextBar();
         return;
@@ -980,8 +987,7 @@ function submitInput() {
     const sess = getActiveSession();
     const prompt = el.input.value.trim();
     // An empty input sends nothing; the summary is an example prompt.
-    if (!sess || sess.stream || !prompt) return;
-    if (service === 'down' || service === 'nomodels') return;
+    if (!sess || sess.stream || !prompt || backendBlocked()) return;
     el.input.value = '';
     onInputChanged();
     ask(sess, prompt);
