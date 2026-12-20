@@ -198,13 +198,18 @@ browser warns again. So Kula keeps the one it has and makes a new one only:
 - when there is none, or the one kept cannot be loaded;
 - 30 days before it ends, also while Kula keeps running: at the first connection after that
   point, without a restart;
+- when the host's clock is set back, while Kula runs, to before the certificate begins: Kula
+  made it while the clock was ahead, and clients refuse it until its start comes round;
 - when the one kept names more than `kula.local` and `localhost`: one made by an earlier
   version of Kula, which named the host.
 
 Nothing about the host or the configuration counts: a new host name, address or `allowed_hosts`
 entry leaves the certificate as it is. A start that makes one logs why (`Made a self-signed TLS
 certificate: the one kept names more than kula.local and localhost`); a renewal while Kula runs
-logs `TLS certificate reloaded: …` and a `Security Note` with the new fingerprint. To have a new
+logs that line too, then `TLS certificate reloaded: …` and a `Security Note` with the new
+fingerprint. A certificate that is not valid yet when Kula starts is kept, with a
+`Security Warning`: the clock may be what is wrong
+([Troubleshooting](16-troubleshooting.md#https-webtls)). To have a new
 one made, with a new key, delete the two files and restart Kula:
 
 ```bash

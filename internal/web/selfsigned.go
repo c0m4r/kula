@@ -73,6 +73,13 @@ func newSelfSigned(storageDir string) *selfSigned {
 // selfSignedRenewBefore of its end, and when it names anything but
 // selfSignedNames, as one made by a build that named the host did. Nothing
 // about the host or its configuration is a reason for a new one.
+//
+// Nor is a certificate that is not valid yet. Either the clock was ahead
+// when it was made, or the clock is behind now, as that of a host without a
+// battery is at boot until it is synchronised, and a start cannot tell which:
+// a new certificate at each such boot would change the fingerprint each
+// time. Start warns, and says how to have a new one made. While Kula runs it
+// does see the clock set back (certStore.ownOutdated).
 func (s *selfSigned) ensure(now time.Time) (made string, err error) {
 	cert, err := loadCertificate(s.certPath, s.keyPath)
 	switch {

@@ -346,6 +346,7 @@ type certStore struct {
 
 	mu         sync.Mutex // one look at a time; guards the fields below
 	looked     time.Time
+	latest     time.Time // the latest the host's clock has read at a look
 	certFile   fileStamp // the files as they were before the last load
 	keyFile    fileStamp
 	failure    string // why the last load failed, "" when it did not
@@ -364,6 +365,7 @@ func newCertStore(certPath, keyPath string) (*certStore, error) {
 	}
 	c.cert.Store(cert)
 	c.looked = time.Now()
+	c.latest = c.looked.Round(0)
 	return c, nil
 }
 
@@ -398,17 +400,23 @@ func (c *certStore) refresh(now time.Time) {
 	}
 	c.looked = now
 
-	// Kula's own certificate is replaced before it ends, by a new one in
-	// the same files, which the look that follows loads.
-	if leaf := c.leaf(); c.own != nil && now.After(leaf.NotAfter.Add(-selfSignedRenewBefore)) {
+	// Kula's own certificate is replaced by a new one in the same files,
+	// which the look that follows loads.
+	if why := c.ownOutdated(now); why != "" {
 		err := c.own.make(now)
 		switch {
 		case err == nil:
 			c.ownFailure = ""
+			log.Printf("Made a self-signed TLS certificate: %s", why)
 		case err.Error() != c.ownFailure:
 			c.ownFailure = err.Error()
-			log.Printf("Warning: the self-signed TLS certificate ends on %s and could not be replaced: %v", leaf.NotAfter.Format("2006-01-02"), err)
+			log.Printf("Warning: the self-signed TLS certificate could not be replaced (%s): %v", why, err)
 		}
+	}
+	// The wall clock, without the monotonic reading two times of this
+	// process are compared by otherwise.
+	if wall := now.Round(0); wall.After(c.latest) {
+		c.latest = wall
 	}
 
 	certFile, keyFile := stampOf(c.certPath), stampOf(c.keyPath)
@@ -443,6 +451,31 @@ func (c *certStore) refresh(now time.Time) {
 	if refusal := browserRefusal(c.chain()); refusal != "" {
 		log.Printf("Warning: not every browser opens the dashboard with the reloaded TLS certificate: %s. %s", refusal, browserAdvice)
 	}
+}
+
+// ownOutdated says why the certificate Kula made for itself is replaced at
+// now, while Kula runs, or returns "". It is replaced before it ends. It is
+// also replaced when the host's clock was set back to before it begins: a
+// clock that was ahead when the certificate was made, at a first start or
+// at a renewal, and was synchronised since. Every client would refuse it
+// until its start came round.
+//
+// Only a clock this process saw at or past that start counts. A
+// certificate that is not valid yet when Kula finds it is kept (see
+// selfSigned.ensure).
+func (c *certStore) ownOutdated(now time.Time) string {
+	if c.own == nil {
+		return ""
+	}
+	const day = "2006-01-02"
+	leaf := c.leaf()
+	switch {
+	case now.After(leaf.NotAfter.Add(-selfSignedRenewBefore)):
+		return "the one kept ends on " + leaf.NotAfter.Format(day)
+	case now.Before(leaf.NotBefore) && !c.latest.Before(leaf.NotBefore):
+		return "this host's clock was set back, and the one kept is not valid until " + leaf.NotBefore.Format(day)
+	}
+	return ""
 }
 
 // tlsListeners wraps each TCP listener so that it speaks TLS only. With

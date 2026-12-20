@@ -160,6 +160,10 @@ without `cert` and `key`:
 - `TestSelfSignedCertificateIsRenewedWhileRunning`: a running server that finds its own
   certificate ten days from its end presents a new one, the one kept, logs its fingerprint, and
   does not replace it again.
+- `TestSelfSignedCertificateFollowsAClockSetBack`: a store whose clock read a time past the
+  certificate's start, and reads one before it now, makes a new one, once; a certificate that
+  is not valid yet when Kula finds it is kept, by `ensure` and by the running store, and the
+  start's `Security Warning` names the directory to delete.
 - `TestSelfSignedStartFailsClosed`: a certificate Kula cannot write stops `Start` with the port
   closed, and a certificate without its key is not taken for none.
 

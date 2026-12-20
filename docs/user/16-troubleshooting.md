@@ -230,6 +230,16 @@ ask for the passphrase: write the key without one, readable by Kula alone
 (`openssl pkey -in privkey.pem -out privkey-plain.pem`, which asks for it once). A
 `Failed to load config: web.tls…` error names a missing, relative or conflicting setting.
 
+```
+Security Warning: the TLS certificate is not valid now: it is not valid until 2027-06-01. Clients will refuse it. Kula made it when this host's clock was ahead, or the clock is behind now. If the clock is right, delete /var/lib/kula/tls and restart Kula, which makes a new one.
+```
+
+Kula's [self-signed certificate](17-https.md#self-signed-certificate) begins an hour before the
+time the host's clock showed when it was made. Kula does not replace it at a start, because it
+cannot tell a clock that was ahead then from one that is behind now, as that of a machine
+without a clock battery is until it is synchronised. Check the clock (`timedatectl`), then do as
+the line says; browsers warn about the new fingerprint once more.
+
 **A renewed certificate is not presented.** Kula looks at the files at most every 10 seconds,
 and only when a client connects; a browser tab may keep the connection it opened before. Check
 the log:

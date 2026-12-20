@@ -127,7 +127,10 @@ per-application reducer branches.
   `kula.local` and `localhost` and nothing of the host: no host name, no address, nothing from
   the configuration (`TestSelfSignedCertificateSaysNothingOfTheHost`). Its fingerprint is all a
   user can check, so a new one is made only when it must be
-  (`TestSelfSignedCertificateIsRemadeOnlyWhenItMust`). It is not a CA certificate; keep it so.
+  (`TestSelfSignedCertificateIsRemadeOnlyWhenItMust`). One that is not valid yet at a start is
+  kept, with a warning: the clock may be what is wrong, as at a boot before it is synchronised.
+  Only a clock set back while Kula runs replaces it
+  (`TestSelfSignedCertificateFollowsAClockSetBack`). It is not a CA certificate; keep it so.
 - `Strict-Transport-Security` on Kula's own listener is `web.tls.hsts`, off by default: a
   browser that trusts the certificate then refuses plain HTTP for the host name, on every port
   and for its subdomains, for a year. Without `web.tls`, behind a trusted proxy, the header

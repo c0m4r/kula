@@ -313,6 +313,83 @@ func TestSelfSignedCertificateIsRenewedWhileRunning(t *testing.T) {
 	}
 }
 
+// TestSelfSignedCertificateFollowsAClockSetBack: a certificate Kula made while
+// the host's clock was ahead is not valid once the clock is synchronised, and
+// every client refuses it until its start comes round. A Kula that sees the
+// clock go back past that start replaces it. One that finds such a
+// certificate when it starts keeps it, because the clock may be what is
+// wrong, as at a boot before it is synchronised: a new certificate at each
+// would change the fingerprint each time. Start says so, and how to have a
+// new one made.
+func TestSelfSignedCertificateFollowsAClockSetBack(t *testing.T) {
+	logs := captureLog(t)
+	now := time.Now()
+	ahead := now.Add(400 * 24 * time.Hour)
+	store := func(dir string) *certStore {
+		t.Helper()
+		own := newSelfSigned(dir)
+		certs, err := newCertStore(own.certPath, own.keyPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		certs.own, certs.every = own, 0
+		return certs
+	}
+
+	// Made by this Kula, whose clock read a year ahead then.
+	dir := t.TempDir()
+	if err := newSelfSigned(dir).make(ahead); err != nil {
+		t.Fatal(err)
+	}
+	certs := store(dir)
+	certs.refresh(ahead)
+	made := certs.leaf()
+	if !made.Equal(keptCertificate(t, dir)) || !now.Before(made.NotBefore) {
+		t.Fatalf("the test's certificate is valid from %s, want one not valid yet", made.NotBefore)
+	}
+	certs.refresh(now.Add(time.Minute))
+	remade := certs.leaf()
+	if remade.Equal(made) || now.Before(remade.NotBefore) || !remade.Equal(keptCertificate(t, dir)) {
+		t.Errorf("after the clock was set back, Kula presents a certificate valid from %s; want a new one, valid now and kept",
+			remade.NotBefore.Format(time.RFC3339))
+	}
+	if want := "Made a self-signed TLS certificate: this host's clock was set back, and the one kept is not valid until " + made.NotBefore.Format("2006-01-02"); !strings.Contains(logs.String(), want) {
+		t.Errorf("the log lacks %q:\n%s", want, logs.String())
+	}
+	certs.refresh(now.Add(2 * time.Minute))
+	if again := certs.leaf(); !again.Equal(remade) {
+		t.Error("the certificate was replaced a second time")
+	}
+
+	// Found by a Kula whose clock never read that far.
+	dir = t.TempDir()
+	if err := newSelfSigned(dir).make(ahead); err != nil {
+		t.Fatal(err)
+	}
+	found := keptCertificate(t, dir)
+	if made, err := newSelfSigned(dir).ensure(now); err != nil || made != "" {
+		t.Errorf("a start made a new certificate (%q, %v) in place of one that is not valid yet", made, err)
+	}
+	certs = store(dir)
+	certs.refresh(now.Add(time.Minute))
+	if kept := certs.leaf(); !kept.Equal(found) || !keptCertificate(t, dir).Equal(found) {
+		t.Error("a certificate that was not valid yet when Kula started was replaced")
+	}
+
+	// A start with it warns, and names the directory to delete.
+	_, addr := selfSignedServer(t, dir, nil)
+	st, err := handshakeWith(addr, &tls.Config{InsecureSkipVerify: true, MinVersion: tls.VersionTLS13})
+	if err != nil {
+		t.Fatalf("handshake: %v", err)
+	}
+	if !st.PeerCertificates[0].Equal(found) {
+		t.Error("the server does not present the certificate it found")
+	}
+	if want := "it is not valid until " + found.NotBefore.Format("2006-01-02") + ". Clients will refuse it. Kula made it when this host's clock was ahead, or the clock is behind now. If the clock is right, delete " + filepath.Join(dir, "tls") + " and restart Kula"; !strings.Contains(logs.String(), want) {
+		t.Errorf("the log lacks %q:\n%s", want, logs.String())
+	}
+}
+
 // TestSelfSignedStartFailsClosed: a certificate Kula cannot make stops Start,
 // with the port closed.
 func TestSelfSignedStartFailsClosed(t *testing.T) {

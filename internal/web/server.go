@@ -753,7 +753,13 @@ func (s *Server) Listen() error {
 		leaf := certs.leaf()
 		log.Printf("TLS 1.3 only, with the certificate %s", describeCertificate(leaf))
 		if warning := validityWarning(leaf, time.Now()); warning != "" {
-			log.Printf("Security Warning: the TLS certificate is not valid now: %s. Clients will refuse it.", warning)
+			advice := ""
+			if certs.own != nil {
+				// Not yet valid, that is: openCertStore has replaced one
+				// that ends.
+				advice = fmt.Sprintf(" Kula made it when this host's clock was ahead, or the clock is behind now. If the clock is right, delete %s and restart Kula, which makes a new one.", filepath.Dir(certs.certPath))
+			}
+			log.Printf("Security Warning: the TLS certificate is not valid now: %s. Clients will refuse it.%s", warning, advice)
 		}
 		if refusal := browserRefusal(certs.chain()); refusal != "" {
 			log.Printf("Warning: not every browser opens the dashboard with the TLS certificate: %s. %s", refusal, browserAdvice)

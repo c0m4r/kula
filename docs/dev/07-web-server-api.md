@@ -87,12 +87,15 @@ handlers run. Config loading refuses `web.tls` with `web.unix_socket` (`validate
   in use and is logged once per distinct error. A load of the same chain logs nothing; a new
   chain, or the first load after a failure, logs `TLS certificate reloaded: …`, plus a warning
   when its dates do not cover now. When the certificate is Kula's own (`own` set), a look first
-  checks whether the one presented is within `selfSignedRenewBefore` (30 days) of its end, and
-  if so has `own.make` write a new pair into the same files, which the same look then finds
-  changed and loads; the reload also logs `Security Note: Kula made a new self-signed
-  certificate, which browsers warn about again: its SHA-256 fingerprint is …`. A pair it cannot
-  make logs `Warning: the self-signed TLS certificate ends on <date> and could not be replaced:
-  …` once per distinct error, and is tried again at each look.
+  asks `ownOutdated` whether to replace the one presented: within `selfSignedRenewBefore` (30
+  days) of its end, or not valid yet although the host's clock, at an earlier look of this
+  process (`latest`), read a time at or past its start, which is a clock set back since. If so
+  `own.make` writes a new pair into the same files, logged as `Made a self-signed TLS
+  certificate: <why>`, which the same look then finds changed and loads; the reload also logs
+  `Security Note: Kula made a new self-signed certificate, which browsers warn about again: its
+  SHA-256 fingerprint is …`. A pair it cannot make logs `Warning: the self-signed TLS
+  certificate could not be replaced (<why>): …` once per distinct error, and is tried again at
+  each look.
 - **Error log.** `httpSrv.ErrorLog` writes through `serverErrorLog`, which drops lines starting
   `http: TLS handshake error` or `http2: server: error reading preface` (a connection that
   agreed on HTTP/2 and sent something else) unless `web.logging` is enabled at level `debug`,
@@ -143,7 +146,12 @@ the host are never read for it. A client that verifies it asks for one of the tw
   names anything but the two names (`namesNoHost`: the subject CN, the DNS names in order, no
   IP address, e-mail address or URI), as one an earlier build made does (`the one kept names
   more than kula.local and localhost`). Nothing about the host or its configuration is a reason
-  for a new one.
+  for a new one. Nor is a certificate that is not valid yet: a start cannot tell a clock that
+  was ahead when the certificate was made from one that is behind now, as before it is
+  synchronised at boot, and a new certificate at each such boot would change the fingerprint
+  each time. `Listen` logs a `Security Warning` that names the directory to delete; the running
+  store does replace it when it sees the clock set back (`ownOutdated`, above;
+  `TestSelfSignedCertificateFollowsAClockSetBack`).
 - **`make`** writes an ECDSA P-384 key (`selfSignedCurve`) and a certificate signed by it with
   ECDSA-SHA384: a random 127-bit serial, subject and issuer `CN=kula.local, O=Kula self-signed`,
   the two DNS names, valid from an hour back (for clients whose clock is behind) for

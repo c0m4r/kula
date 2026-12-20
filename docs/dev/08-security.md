@@ -169,7 +169,10 @@ settings.
   applies the same checks and keeps the old certificate.
 - **Dates are not enforced.** A certificate outside its validity dates is presented, with a
   `Security Warning` at startup or a `Warning` at reload: refusing it would let a clock that is
-  wrong at boot take the dashboard down, and clients refuse such a certificate anyway.
+  wrong at boot take the dashboard down, and clients refuse such a certificate anyway. Kula's
+  own certificate is kept too when it is not valid yet at a start, for the same wrong clock,
+  and replaced when the clock is set back while Kula runs
+  ([Web Server & API](07-web-server-api.md#https-webtls)).
 - **Handshake errors at debug only.** Anyone who reaches the port can fail a handshake, and every
   scanner that offers TLS 1.2 does (as does plain HTTP with `redirect_http: false`); anyone can
   agree on HTTP/2 and then not speak it. So `serverErrorLog` drops the
