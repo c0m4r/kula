@@ -1,4 +1,4 @@
-.TH KULA 1 "November 2026" "kula" "User Manuals"
+.TH KULA 1 "December 2026" "kula" "User Manuals"
 .SH NAME
 kula \- lightweight system monitoring daemon
 .SH SYNOPSIS
@@ -89,6 +89,35 @@ applications.postgres.password.
 .TP
 .B KULA_MYSQL_PASSWORD
 applications.mysql.password.
+.SH HTTPS
+With \fBweb.tls.enabled\fR, \fBkula serve\fR speaks HTTPS on its TCP listener, TLS 1.3
+only; no setting changes the protocol. It never falls back to plain HTTP: a certificate
+or key it cannot use stops it with an error naming the file. \fBweb.tls\fR does not apply
+to \fBweb.unix_socket\fR, and the two together are refused. The settings, under
+\fBweb.tls\fR in the configuration file:
+.TP
+.B enabled
+Serve HTTPS (default: false).
+.TP
+.B cert
+Absolute path of the PEM certificate chain, the server's certificate first. A renewed
+certificate is presented without a restart.
+.TP
+.B key
+Absolute path of its PEM private key, not protected by a passphrase. With neither
+\fBcert\fR nor \fBkey\fR, Kula makes a self-signed certificate for kula.local and
+localhost, keeps it in the \fItls\fR directory of the storage directory, and logs its
+SHA-256 fingerprint. One of the two without the other is refused.
+.TP
+.B redirect_http
+Answer a plain HTTP GET or HEAD sent to the port without an Authorization header with a
+307 redirect to the same URL over https; any other plain request gets a 400 (default:
+true).
+.TP
+.B hsts
+Send Strict\-Transport\-Security with the other security headers: a browser that trusts
+the certificate then insists on HTTPS for the host name, on every port and for its
+subdomains, for a year (default: false).
 .SH EXIT STATUS
 .TP
 .B 0
@@ -108,6 +137,10 @@ Default system-wide configuration file.
 .TP
 .I /var/lib/kula
 Default directory for persistent data storage.
+.TP
+.I /var/lib/kula/tls
+With \fBweb.tls\fR and neither \fBcert\fR nor \fBkey\fR: the self-signed certificate,
+\fIcert.pem\fR, and its private key, \fIkey.pem\fR, readable by Kula's user only.
 .SH AUTHORS
 Written by c0m4r.
 .SH WEBSITE
