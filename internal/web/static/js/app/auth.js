@@ -62,6 +62,8 @@ export function requireLogin() {
     state.liveQueue = [];
     clearAllChartData();
     updateAllCharts();
+    // What else belongs to whoever was signed in (the AI conversations).
+    document.dispatchEvent(new Event('kula-signed-out'));
 }
 
 export function fetchConfig() {

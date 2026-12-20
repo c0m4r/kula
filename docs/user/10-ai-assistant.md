@@ -79,7 +79,8 @@ When enabled, a 🤖 button appears in the dashboard header.
 When the backend is down the panel says so, and Send, the example prompts and Retry are
 disabled; when Ollama runs but has no model, the panel names the `ollama pull` command to run.
 Text typed meanwhile is never sent on its own once the backend is back. Conversations live in
-the browser tab and are gone when it closes.
+the browser tab: they are gone when it closes, and when you sign out or your session ends, so
+the next person to sign in on that tab does not see them.
 
 ## How requests are protected
 

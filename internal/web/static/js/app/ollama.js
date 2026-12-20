@@ -177,6 +177,9 @@ export function initOllama(cfg) {
 
     wirePanelDragResize();
 
+    // The conversations are those of whoever was signed in.
+    document.addEventListener('kula-signed-out', forgetConversations);
+
     // Strings painted from script follow a language switch.
     new MutationObserver(() => {
         if (!panelOpen) return;
@@ -256,6 +259,27 @@ function deleteSession(id) {
     following = true;
     renderSessionsBar();
     renderPane();
+}
+
+/**
+ * Sign-out, or a session that ended: stop every answer, drop every
+ * conversation and close the panel, so whoever signs in next starts with
+ * none. The button stays hidden until a sign-in fetches the configuration.
+ */
+function forgetConversations() {
+    for (const sess of sessions) sess.stream?.controller.abort();
+    sessions = [];
+    activeSessionId = null;
+    pendingChartSession = null;
+    service = 'unknown';
+    hideDeleteConfirm(false);
+    closeAIPanel();
+    el.messages.replaceChildren();
+    el.input.value = '';
+    onInputChanged();
+    renderSessionsBar();
+    renderContextBar();
+    el.toggle?.classList.add('hidden');
 }
 
 function sessionLabel(sess) {

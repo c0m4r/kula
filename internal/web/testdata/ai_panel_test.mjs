@@ -9,8 +9,11 @@
 // switching sessions, Stop ends it, reasoning arrives collapsed, code blocks
 // stay verbatim, a model without tools is retried without them, a half-typed
 // draft is never sent when the backend comes back, a composing or empty Enter
-// sends nothing, and a series hidden through the legend is not sent. Set KULA_BINARY to reuse a built binary; otherwise
-// the test builds one.
+// sends nothing, and a series hidden through the legend is not sent. "Data
+// used" names only the fetches that gave the model data, each once; the
+// example prompts and Retry send nothing while the backend is down; and a
+// sign-out leaves no conversation behind. Set KULA_BINARY to reuse a built
+// binary; otherwise the test builds one.
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
@@ -128,6 +131,9 @@ function fakeOllama(req, res) {
                 { content: '', thinking: 'the load' },
                 { content: '```bash\n' + CODE + '\n```\nDone.' },
             ], 50);
+        }
+        if (last.startsWith('Analyse this data')) {
+            return slowNdjson(res, Array.from({ length: 100 }, (_, i) => ({ content: `part${i} ` })), 100);
         }
         if (last === 'notools' && chat.tools?.length) {
             res.writeHead(400, { 'Content-Type': 'application/json' });
@@ -455,7 +461,30 @@ try {
     const csv = chats.at(-1).messages[0].content;
     assert.match(csv, /# Range: /, 'the chart CSV states no range');
     assert.ok(!csv.includes(`"${hidden}`), `the hidden series ${hidden} was sent`);
-    await waitFor(() => evaluate(`document.getElementById('ai-messages').getAttribute('aria-busy') === 'false'`), 'chart: not done');
+
+    // A sign-out, or a session that ended, leaves no conversation for
+    // whoever signs in next: the analysis still streaming is stopped, the
+    // panel closes and opens again on one empty session.
+    await waitFor(async () => (await shown()).includes('part1'), 'chart: the analysis did not start');
+    assert.ok(await evaluate(`document.getElementById('ai-session-select').options.length`) >= 3, 'too few sessions to forget');
+    await evaluate(`import('./js/app/auth.js').then(auth => auth.requireLogin())`);
+    assert.deepEqual(await evaluate(`({
+        panel: document.getElementById('ai-panel').classList.contains('hidden'),
+        button: document.getElementById('btn-ai').classList.contains('hidden'),
+        messages: document.getElementById('ai-messages').childElementCount,
+        sessions: document.getElementById('ai-session-select').options.length,
+    })`), { panel: true, button: true, messages: 0, sessions: 0 }, 'a sign-out left the conversations in the tab');
+    await evaluate(`import('./js/app/auth.js').then(auth => auth.fetchConfig())`);
+    await waitFor(() => evaluate(`!document.getElementById('btn-ai').classList.contains('hidden')`),
+        'the AI button did not come back with the configuration');
+    await evaluate(`document.getElementById('btn-ai').click()`);
+    assert.deepEqual(await evaluate(`({
+        sessions: document.getElementById('ai-session-select').options.length,
+        messages: document.querySelectorAll('#ai-messages .ai-msg').length,
+        busy: document.getElementById('ai-messages').getAttribute('aria-busy'),
+    })`), { sessions: 1, messages: 0, busy: 'false' }, 'the panel opened on something other than one empty session');
+    await delay(500);
+    assert.ok(!(await shown()).includes('part'), 'an answer from before the sign-out is shown');
 
     assert.deepEqual(errors, [], 'the dashboard threw exceptions');
     assert.deepEqual(cspViolations, [], 'the page broke its Content-Security-Policy');
