@@ -336,6 +336,10 @@ and [DMTF SMBIOS specification, section 7.18](https://www.dmtf.org/sites/default
   1 MiB (`writeHistoryJSON`), never built whole, because the JSON of a long window at full width
   is tens of megabytes, more than its decoded samples. The bytes are the ones `writeJSON` would
   send for the whole payload.
+- A client must take the response within the server's `WriteTimeout`, 60 seconds from when its
+  request was read, or the connection is cut. That is on purpose: the timeout is what frees one
+  of the two slots from a client that stopped reading, and a rolling deadline would let a slow
+  reader hold it for as long as it liked.
 - Returns `{ samples, tier, resolution, source_resolution, downsampled, requested_from, requested_to,
   actual_from, actual_to, complete, exact_complete, valid_aggregations }`. When `sections` is supplied, the same compatible envelope
   also includes the canonical ordered `sections` list, and each sample's Data/Min/Max tree
