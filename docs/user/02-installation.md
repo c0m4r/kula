@@ -269,6 +269,7 @@ sudo userdel kula        # then sudo groupdel kula, if the group remains
 
 `sudo snap remove kula` deletes `/var/snap/kula`, but first saves a snapshot of it, private key
 included: `sudo snap saved` lists it and `sudo snap forget <id>` deletes it.
-`sudo snap remove --purge kula` saves none.
+`sudo snap remove --purge kula` saves none. A container leaves its data in the `kula_data`
+volume until `docker volume rm kula_data`.
 
 Next: [Quick Start](03-quick-start.md).
