@@ -65,6 +65,31 @@ func TestParseSize(t *testing.T) {
 		{"", 0, true},
 		{"100XB", 0, true},
 		{"abc", 0, true},
+		{"-5MB", 0, true},
+		{"NaNMB", 0, true},
+		{"InfGB", 0, true},
+		{"+InfGB", 0, true},
+		{"1e100GB", 0, true},
+		{"999999999999999999999GB", 0, true},
+		{"10MB garbage", 0, true},
+		{"10 MB", 10 * 1024 * 1024, false},
+		// Exactly 2^63 bytes: float64(math.MaxInt64) rounds up to 2^63,
+		// so these used to slip past a > check and convert to the
+		// minimum int64. 9223372036854775807B rounds to 2^63 as a
+		// float64 too; the largest size that still parses is the
+		// float64 just below it.
+		{"8589934592GB", 0, true},
+		{"8796093022208MB", 0, true},
+		{"9007199254740992KB", 0, true},
+		{"9223372036854775808B", 0, true},
+		{"9223372036854775807B", 0, true},
+		{"9223372036854774784B", 9223372036854774784, false},
+		{"8589934591GB", 9223372035781033984, false},
+		// A space inside the number is not the two-field form.
+		{"1 0MB", 0, true},
+		{"2 50MB", 0, true},
+		{"1. 5GB", 0, true},
+		{"1e 3MB", 0, true},
 	}
 
 	for _, tt := range tests {
@@ -948,6 +973,21 @@ func TestParseRetention(t *testing.T) {
 		{"abc", 0, true},
 		{"-1d", 0, true},
 		{"10", 0, true},
+		{"NaNd", 0, true},
+		{"Infd", 0, true},
+		{"+Infh", 0, true},
+		{"1e100d", 0, true},
+		{"999999999999999999d", 0, true},
+		// Exactly 2^63 nanoseconds, as in TestParseSize: these used to
+		// convert to the minimum Duration with no error. The largest
+		// retention that still parses is the float64 just below it.
+		{"106751.99116730064d", 0, true},
+		{"9223372036.854776s", 0, true},
+		{"9223372036.854774s", time.Duration(9223372036854774784), false},
+		// No two-field form here: a space anywhere is invalid.
+		{"1 0d", 0, true},
+		{"1e 3d", 0, true},
+		{"10 d", 0, true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.input, func(t *testing.T) {

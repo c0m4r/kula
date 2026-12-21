@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"math"
 	"net"
 	"net/netip"
 	"net/url"
@@ -1257,21 +1258,32 @@ func parseRetention(s string) (time.Duration, error) {
 	}
 	unit := s[len(s)-1]
 	n, err := strconv.ParseFloat(s[:len(s)-1], 64)
-	if err != nil || n < 0 {
+	// ParseFloat accepts "NaN" and "+Inf", and neither is < 0: converting
+	// either (or a value too large for a Duration) to time.Duration yields
+	// the minimum int64, which the backup pruner reads as "disabled".
+	if err != nil || n < 0 || math.IsNaN(n) || math.IsInf(n, 0) {
 		return 0, fmt.Errorf("invalid retention %q (expected e.g. 1d, 12h, 30m)", s)
 	}
+	var scale float64
 	switch unit {
 	case 's':
-		return time.Duration(n * float64(time.Second)), nil
+		scale = float64(time.Second)
 	case 'm':
-		return time.Duration(n * float64(time.Minute)), nil
+		scale = float64(time.Minute)
 	case 'h':
-		return time.Duration(n * float64(time.Hour)), nil
+		scale = float64(time.Hour)
 	case 'd':
-		return time.Duration(n * 24 * float64(time.Hour)), nil
+		scale = 24 * float64(time.Hour)
 	default:
 		return 0, fmt.Errorf("invalid retention unit %q in %q (use s, m, h, or d)", string(unit), s)
 	}
+	// >=, not >: float64(math.MaxInt64) itself rounds up to 2^63, so a
+	// value landing exactly on the quotient converts to the minimum
+	// Duration instead of overflowing visibly.
+	if n >= float64(math.MaxInt64)/scale {
+		return 0, fmt.Errorf("invalid retention %q (expected e.g. 1d, 12h, 30m)", s)
+	}
+	return time.Duration(n * scale), nil
 }
 
 func checkStorageDirectory(cfg *Config) error {
@@ -1305,22 +1317,50 @@ func (c *Config) parseMaxBytes() error {
 }
 
 func parseSize(s string) (int64, error) {
-	var val float64
-	var unit string
-	_, err := fmt.Sscanf(s, "%f%s", &val, &unit)
-	if err != nil {
+	// One field ("250MB") or two ("250 MB"); anything after the unit is a
+	// typo Sscanf would silently ignore.
+	fields := strings.Fields(s)
+	if len(fields) == 0 || len(fields) > 2 {
 		return 0, fmt.Errorf("invalid size %q", s)
 	}
+	var val float64
+	var unit string
+	if len(fields) == 2 {
+		// Parse the fields separately: joining them first would also
+		// accept a space inside the number ("1 0MB" as 10MB, "1. 5GB"
+		// as 1.5GB), which the one-field form never allowed.
+		v, err := strconv.ParseFloat(fields[0], 64)
+		if err != nil {
+			return 0, fmt.Errorf("invalid size %q", s)
+		}
+		val, unit = v, fields[1]
+	} else if _, err := fmt.Sscanf(fields[0], "%f%s", &val, &unit); err != nil {
+		return 0, fmt.Errorf("invalid size %q", s)
+	}
+	// %f accepts "NaN" and "Inf" too: converting either, a negative value,
+	// or one too large for an int64 gives a negative byte count (the
+	// minimum int64 for the non-finite and overflowing cases).
+	if val < 0 || math.IsNaN(val) || math.IsInf(val, 0) {
+		return 0, fmt.Errorf("invalid size %q", s)
+	}
+	var scale float64
 	switch unit {
 	case "B":
-		return int64(val), nil
+		scale = 1
 	case "KB":
-		return int64(val * 1024), nil
+		scale = 1024
 	case "MB":
-		return int64(val * 1024 * 1024), nil
+		scale = 1024 * 1024
 	case "GB":
-		return int64(val * 1024 * 1024 * 1024), nil
+		scale = 1024 * 1024 * 1024
 	default:
 		return 0, fmt.Errorf("unknown unit %q in size %q", unit, s)
 	}
+	// >=, not >: float64(math.MaxInt64) itself rounds up to 2^63, so a
+	// value landing exactly on the quotient (8589934592GB, say) converts
+	// to the minimum int64 instead of overflowing visibly.
+	if val >= float64(math.MaxInt64)/scale {
+		return 0, fmt.Errorf("invalid size %q", s)
+	}
+	return int64(val * scale), nil
 }
