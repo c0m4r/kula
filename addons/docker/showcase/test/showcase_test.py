@@ -31,6 +31,7 @@ AI = os.environ.get("SHOWCASE_AI") == "1"
 MODEL = os.environ.get("OLLAMA_MODEL", "")
 LOGINS = os.environ.get("SHOWCASE_LOGINS") == "1"
 
+
 # Caddy issues the proxy's certificate from its own local CA; showcase.sh
 # copies that CA's root certificate out of the proxy container.
 def tls_context() -> ssl.SSLContext:
