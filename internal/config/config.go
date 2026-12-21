@@ -1277,7 +1277,10 @@ func parseRetention(s string) (time.Duration, error) {
 	default:
 		return 0, fmt.Errorf("invalid retention unit %q in %q (use s, m, h, or d)", string(unit), s)
 	}
-	if n > float64(math.MaxInt64)/scale {
+	// >=, not >: float64(math.MaxInt64) itself rounds up to 2^63, so a
+	// value landing exactly on the quotient converts to the minimum
+	// Duration instead of overflowing visibly.
+	if n >= float64(math.MaxInt64)/scale {
 		return 0, fmt.Errorf("invalid retention %q (expected e.g. 1d, 12h, 30m)", s)
 	}
 	return time.Duration(n * scale), nil
@@ -1322,7 +1325,16 @@ func parseSize(s string) (int64, error) {
 	}
 	var val float64
 	var unit string
-	if _, err := fmt.Sscanf(strings.Join(fields, ""), "%f%s", &val, &unit); err != nil {
+	if len(fields) == 2 {
+		// Parse the fields separately: joining them first would also
+		// accept a space inside the number ("1 0MB" as 10MB, "1. 5GB"
+		// as 1.5GB), which the one-field form never allowed.
+		v, err := strconv.ParseFloat(fields[0], 64)
+		if err != nil {
+			return 0, fmt.Errorf("invalid size %q", s)
+		}
+		val, unit = v, fields[1]
+	} else if _, err := fmt.Sscanf(fields[0], "%f%s", &val, &unit); err != nil {
 		return 0, fmt.Errorf("invalid size %q", s)
 	}
 	// %f accepts "NaN" and "Inf" too: converting either, a negative value,
@@ -1344,7 +1356,10 @@ func parseSize(s string) (int64, error) {
 	default:
 		return 0, fmt.Errorf("unknown unit %q in size %q", unit, s)
 	}
-	if val > float64(math.MaxInt64)/scale {
+	// >=, not >: float64(math.MaxInt64) itself rounds up to 2^63, so a
+	// value landing exactly on the quotient (8589934592GB, say) converts
+	// to the minimum int64 instead of overflowing visibly.
+	if val >= float64(math.MaxInt64)/scale {
 		return 0, fmt.Errorf("invalid size %q", s)
 	}
 	return int64(val * scale), nil

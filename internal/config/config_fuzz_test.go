@@ -124,6 +124,7 @@ func FuzzParseSize(f *testing.F) {
 	for _, s := range []string{
 		"250MB", "1.5GB", "0B", "100KB", "1B", "", "MB", "-5MB", "1e308GB",
 		"999999999999999999999GB", "NaNMB", "1.2.3MB", "  10 MB", "+1MB", "InfGB",
+		"8589934592GB", "9223372036854775808B", "1 0MB", "1. 5GB",
 	} {
 		f.Add(s)
 	}
