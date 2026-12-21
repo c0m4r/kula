@@ -237,7 +237,7 @@ Go-native fuzz targets (each with a committed seed corpus that also runs under p
 
 | Package | Target |
 |---------|--------|
-| `config` | `FuzzNormalizeBasePath`, `FuzzValidateOllamaURL`, `FuzzParseSize` |
+| `config` | `FuzzNormalizeBasePath`, `FuzzValidateOllamaURL`, `FuzzParseSize`, `FuzzParseRetention` |
 | `web` | `FuzzValidateOrigin`, `FuzzGetClientIP`, `FuzzRedirectToHTTPS`, `FuzzMinifyJS`, `FuzzMinifyCSS` |
 | `collector` | `FuzzParseNginxStatus`, `FuzzParseApache2Status`, `FuzzParseUintBytes`, `FuzzCustomMessage`, `FuzzCollectProcessesStat` |
 | `storage` | `FuzzDecodeSample`, `FuzzReadRecord`, `FuzzExtractTimestamp`, `FuzzEncodeDecodeRoundTrip`, `FuzzSeekSidecar`, `FuzzOpenTier` |

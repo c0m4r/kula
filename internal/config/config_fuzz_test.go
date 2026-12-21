@@ -125,6 +125,7 @@ func FuzzParseSize(f *testing.F) {
 		"250MB", "1.5GB", "0B", "100KB", "1B", "", "MB", "-5MB", "1e308GB",
 		"999999999999999999999GB", "NaNMB", "1.2.3MB", "  10 MB", "+1MB", "InfGB",
 		"8589934592GB", "9223372036854775808B", "1 0MB", "1. 5GB",
+		"10\nMB", "\n10MB", "10MB\n", "1p4MB", "1p4 MB", "0x1p4MB", "10", "5TB",
 	} {
 		f.Add(s)
 	}
@@ -133,6 +134,26 @@ func FuzzParseSize(f *testing.F) {
 		got, err := parseSize(s) // must not panic
 		if err == nil && got < 0 {
 			t.Fatalf("parseSize(%q) = %d, want a non-negative size or an error", s, got)
+		}
+	})
+}
+
+// FuzzParseRetention ensures the backup retention parser never panics on
+// arbitrary config values and never returns a negative duration: the pruner
+// keeps every backup under a retention that is not above zero.
+func FuzzParseRetention(f *testing.F) {
+	for _, s := range []string{
+		"1d", "12h", "30m", "45s", "", " 7d ", "1.5d", "0d", "-1d", "10", "d", "1 d",
+		"NaNd", "Infd", "+Infh", "1e100d", "1e999s", "999999999999999999d",
+		"106751.99116730064d", "9223372036.854776s", "9223372036.854774s", "0x1p4d",
+	} {
+		f.Add(s)
+	}
+
+	f.Fuzz(func(t *testing.T, s string) {
+		got, err := parseRetention(s) // must not panic
+		if err == nil && got < 0 {
+			t.Fatalf("parseRetention(%q) = %d, want a non-negative duration or an error", s, got)
 		}
 	})
 }

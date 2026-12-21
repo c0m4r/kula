@@ -1281,7 +1281,7 @@ func parseRetention(s string) (time.Duration, error) {
 	// value landing exactly on the quotient converts to the minimum
 	// Duration instead of overflowing visibly.
 	if n >= float64(math.MaxInt64)/scale {
-		return 0, fmt.Errorf("invalid retention %q (expected e.g. 1d, 12h, 30m)", s)
+		return 0, fmt.Errorf("retention %q is too long", s)
 	}
 	return time.Duration(n * scale), nil
 }
@@ -1316,32 +1316,36 @@ func (c *Config) parseMaxBytes() error {
 	return nil
 }
 
+// parseSize parses a tier size: a number and a unit (B, KB, MB or GB), with
+// or without spaces between the two ("250MB", "250 MB").
 func parseSize(s string) (int64, error) {
-	// One field ("250MB") or two ("250 MB"); anything after the unit is a
-	// typo Sscanf would silently ignore.
-	fields := strings.Fields(s)
-	if len(fields) == 0 || len(fields) > 2 {
-		return 0, fmt.Errorf("invalid size %q", s)
+	invalid := fmt.Errorf("invalid size %q", s)
+	// White space after the unit is no part of the size (a YAML block scalar
+	// ends in a newline). Before the unit a newline separates nothing.
+	text := strings.TrimRightFunc(s, unicode.IsSpace)
+	if strings.Contains(text, "\n") {
+		return 0, invalid
 	}
-	var val float64
-	var unit string
-	if len(fields) == 2 {
-		// Parse the fields separately: joining them first would also
-		// accept a space inside the number ("1 0MB" as 10MB, "1. 5GB"
-		// as 1.5GB), which the one-field form never allowed.
-		v, err := strconv.ParseFloat(fields[0], 64)
-		if err != nil {
-			return 0, fmt.Errorf("invalid size %q", s)
-		}
-		val, unit = v, fields[1]
-	} else if _, err := fmt.Sscanf(fields[0], "%f%s", &val, &unit); err != nil {
-		return 0, fmt.Errorf("invalid size %q", s)
+	var num, unit string
+	switch fields := strings.Fields(text); len(fields) {
+	case 1:
+		// The unit is the letters the field ends in: a number ends in a
+		// digit or a point.
+		num = strings.TrimRightFunc(fields[0], unicode.IsLetter)
+		unit = fields[0][len(num):]
+	case 2:
+		num, unit = fields[0], fields[1]
+	default:
+		// Nothing at all, or more than a number and a unit.
+		return 0, invalid
 	}
-	// %f accepts "NaN" and "Inf" too: converting either, a negative value,
-	// or one too large for an int64 gives a negative byte count (the
-	// minimum int64 for the non-finite and overflowing cases).
-	if val < 0 || math.IsNaN(val) || math.IsInf(val, 0) {
-		return 0, fmt.Errorf("invalid size %q", s)
+	// One parser for both forms, so that they read the same numbers.
+	// ParseFloat accepts "NaN" and "Inf" too, and neither is < 0. Converted
+	// to an int64 either is the minimum int64, as is a value too large for
+	// one, which is refused below, once the unit is known.
+	val, err := strconv.ParseFloat(num, 64)
+	if err != nil || val < 0 || math.IsNaN(val) || math.IsInf(val, 0) {
+		return 0, invalid
 	}
 	var scale float64
 	switch unit {
@@ -1353,6 +1357,8 @@ func parseSize(s string) (int64, error) {
 		scale = 1024 * 1024
 	case "GB":
 		scale = 1024 * 1024 * 1024
+	case "":
+		return 0, invalid
 	default:
 		return 0, fmt.Errorf("unknown unit %q in size %q", unit, s)
 	}
@@ -1360,7 +1366,7 @@ func parseSize(s string) (int64, error) {
 	// value landing exactly on the quotient (8589934592GB, say) converts
 	// to the minimum int64 instead of overflowing visibly.
 	if val >= float64(math.MaxInt64)/scale {
-		return 0, fmt.Errorf("invalid size %q", s)
+		return 0, fmt.Errorf("size %q is too large", s)
 	}
 	return int64(val * scale), nil
 }

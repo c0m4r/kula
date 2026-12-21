@@ -90,6 +90,24 @@ func TestParseSize(t *testing.T) {
 		{"2 50MB", 0, true},
 		{"1. 5GB", 0, true},
 		{"1e 3MB", 0, true},
+		// A newline is no separator; after the unit it is white space.
+		{"10\nMB", 0, true},
+		{"10\r\nMB", 0, true},
+		{"\n10MB", 0, true},
+		{"10MB\n", 10 * 1024 * 1024, false},
+		{"10\tMB", 10 * 1024 * 1024, false},
+		// Both forms read the same numbers: fmt's binary exponent on a
+		// decimal number was read without the space only.
+		{"1p4MB", 0, true},
+		{"1p4 MB", 0, true},
+		{"1e3MB", 1000 * 1024 * 1024, false},
+		{"1e3 MB", 1000 * 1024 * 1024, false},
+		{".5KB", 512, false},
+		{".5 KB", 512, false},
+		// No unit, in either form.
+		{"10", 0, true},
+		{"10 ", 0, true},
+		{"1e3", 0, true},
 	}
 
 	for _, tt := range tests {
@@ -1006,6 +1024,47 @@ func TestParseRetention(t *testing.T) {
 				t.Errorf("parseRetention(%q) = %v, want %v", tt.input, got, tt.want)
 			}
 		})
+	}
+}
+
+// A value that is a number, only too large, is told so: "invalid", with an
+// example of the format, sends the reader looking for a typo.
+func TestOversizedSizeAndRetentionSaySo(t *testing.T) {
+	for _, tt := range []struct {
+		input string
+		large bool
+	}{
+		{"1e100GB", true},
+		{"8589934592GB", true},
+		{"9223372036854775808 B", true},
+		{"-5MB", false},
+		{"NaNMB", false},
+		{"10", false},
+		{"5TB", false},
+	} {
+		_, err := parseSize(tt.input)
+		if err == nil {
+			t.Errorf("parseSize(%q) expected error", tt.input)
+		} else if got := strings.Contains(err.Error(), "too large"); got != tt.large {
+			t.Errorf("parseSize(%q) = %q, says too large: %v, want %v", tt.input, err, got, tt.large)
+		}
+	}
+	for _, tt := range []struct {
+		input string
+		long  bool
+	}{
+		{"1e100d", true},
+		{"9223372036.854776s", true},
+		{"-1d", false},
+		{"Infd", false},
+		{"10", false},
+	} {
+		_, err := parseRetention(tt.input)
+		if err == nil {
+			t.Errorf("parseRetention(%q) expected error", tt.input)
+		} else if got := strings.Contains(err.Error(), "too long"); got != tt.long {
+			t.Errorf("parseRetention(%q) = %q, says too long: %v, want %v", tt.input, err, got, tt.long)
+		}
 	}
 }
 
