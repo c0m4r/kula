@@ -828,6 +828,22 @@ For the [self-signed certificate](#self-signed-certificate) instead, mount nothi
 as the volume does. A container without a volume makes a new one, with a new fingerprint, at
 every start.
 
+A healthcheck written against `http://127.0.0.1:27960/health` stops passing once `web.tls` is
+on: the port answers it with a [`307`](#plain-http-on-the-https-port) to `https://`, and the
+probe then refuses the certificate, unless a CA it trusts issued it for `127.0.0.1`. Check
+over HTTPS without verifying the certificate: the check sends nothing secret and asks only
+whether Kula answers. With the image's `wget` (BusyBox), in Compose:
+
+```yaml
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "--no-check-certificate", "https://127.0.0.1:27960/health"]
+```
+
+or, with `docker run`,
+`--health-cmd 'wget -q --spider --no-check-certificate https://127.0.0.1:27960/health'`.
+`--spider` writes nothing. With `--network host`, `127.0.0.1` reaches Kula when `web.listen` is
+empty, `0.0.0.0` or `127.0.0.1`; put your `web.port` in place of 27960.
+
 ## Snap
 
 The snap's daemon runs confined: it reads only what snapd allows it, which is neither
