@@ -236,8 +236,8 @@ pass `./addons/check.sh` there.
    release, and replace the release's `CHECKSUMS.sha256.txt` with the one it updated.
 8. In [`README.md`](../../README.md), move the tarball, `.deb` and `.rpm` download URLs and
    their sha256 checksums to the new version, taking the checksums from the release's
-   `CHECKSUMS.sha256.txt`. The checksums exist only once the release is built, so this
-   follows it.
+   `CHECKSUMS.sha256.txt`, and the version in the pinned Docker image example. The checksums
+   exist only once the release is built, so this follows it.
 9. If the installer changed, it is a new `install_vN.sh` (see
    [Install scripts](#install-scripts)); check that every pinned URL and checksum names it, and
    that the earlier installers still hash to what they were published with.

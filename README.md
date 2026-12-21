@@ -147,11 +147,19 @@ cd kula
 
 ### Docker
 
-The examples use the "latest" tag, which pulls the most recent version; however, 
-using this tag does not verify the image. I recommend pinning a specific version and its checksum. 
-A trade-off of this approach is that you must manually check and update both the tag and the checksum whenever you want to move to a newer version.
+The examples use the `latest` tag, which moves to each new release. A tag can be pointed at
+another image; a digest names one image, and Docker checks what it pulls against it. To run a
+fixed image, name the version and its digest in place of `c0m4r/kula:latest`, and change both
+to upgrade:
 
-https://docs.docker.com/dhi/explore/security-concepts/digests/
+```text
+c0m4r/kula:0.22.0@sha256:<digest>
+```
+
+`<digest>` is a placeholder. `docker buildx imagetools inspect c0m4r/kula:0.22.0` prints the
+release's digest, which covers every architecture, on its `Digest:` line, and
+`docker inspect --format '{{index .RepoDigests 0}}' c0m4r/kula:0.22.0` prints it after a
+`docker pull`. See [Image digests](https://docs.docker.com/dhi/explore/security-concepts/digests/).
 
 Kula needs the host's PID, network and cgroup namespaces and a read-only `/proc`, and no
 capabilities.

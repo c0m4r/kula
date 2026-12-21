@@ -135,6 +135,15 @@ even with an image up to 0.22.0. Its
 utmp and logind session mounts are commented out: uncomment whichever the host has.
 Images are published on [Docker Hub](https://hub.docker.com/r/c0m4r/kula) and GHCR.
 
+The commands use the `latest` tag, which moves to each new release. A tag can be pointed at
+another image; a digest names one image, and Docker checks what it pulls against it. To run a
+fixed image, name the version and its digest, `c0m4r/kula:<version>@sha256:<digest>`, in place
+of `c0m4r/kula:latest`, and change both to upgrade.
+`docker buildx imagetools inspect c0m4r/kula:<version>` prints the release's digest, which
+covers every architecture, on its `Digest:` line, and
+`docker inspect --format '{{index .RepoDigests 0}}' c0m4r/kula:<version>` prints it after a
+`docker pull`. See [Image digests](https://docs.docker.com/dhi/explore/security-concepts/digests/).
+
 To see every feature at once, [`addons/docker/showcase/`](../../addons/docker/showcase/README.md)
 runs Kula against nginx, Apache, PostgreSQL, MariaDB, Prometheus, an HTTPS reverse proxy and,
 optionally, Ollama, all under generated load, on `127.0.0.1` only.
