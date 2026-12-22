@@ -1642,43 +1642,41 @@ func BenchmarkQueryRange_SourceBudget(b *testing.B) {
 
 // TestQueryCacheHit verifies that a second identical query is served from the
 // in-process cache and returns the same results.
+// TestQueryCacheHit: the same query is answered from the cache until its entry
+// expires.
 func TestQueryCacheHit(t *testing.T) {
 	store := newTestStore(t)
 	defer func() { _ = store.Close() }()
+	store.queryCacheTTL = time.Hour
 
 	base := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
-	for i := 0; i < 5; i++ {
-		ts := base.Add(time.Duration(i) * time.Second)
-		if err := store.WriteSample(makeSampleWithCPU(ts, float64(i*10))); err != nil {
-			t.Fatalf("WriteSample(%d): %v", i, err)
+	if err := store.WriteSample(makeSample(base)); err != nil {
+		t.Fatal(err)
+	}
+	resolution := func() string {
+		t.Helper()
+		result, err := store.QueryRangeWithMeta(base.Add(-time.Second), base.Add(time.Second), 100)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return result.Resolution
+	}
+	read := resolution()
+
+	// What only the cache holds shows where the answer came from.
+	mark := func(expiresIn time.Duration) {
+		for key, entry := range store.queryCache {
+			entry.result.Resolution, entry.expiresAt = "cached", time.Now().Add(expiresIn)
+			store.queryCache[key] = entry
 		}
 	}
-
-	from := base.Add(-time.Second)
-	to := base.Add(10 * time.Second)
-
-	r1, err := store.QueryRangeWithMeta(from, to, 100)
-	if err != nil {
-		t.Fatalf("first QueryRangeWithMeta: %v", err)
+	mark(time.Hour)
+	if got := resolution(); got != "cached" {
+		t.Errorf("the second query was read again: resolution %q", got)
 	}
-	if len(r1.Samples) == 0 {
-		t.Fatal("first query returned 0 samples")
-	}
-
-	r2, err := store.QueryRangeWithMeta(from, to, 100)
-	if err != nil {
-		t.Fatalf("second QueryRangeWithMeta: %v", err)
-	}
-	if len(r1.Samples) != len(r2.Samples) {
-		t.Errorf("cache hit returned different sample count: first=%d second=%d",
-			len(r1.Samples), len(r2.Samples))
-	}
-
-	store.queryCacheMu.Lock()
-	cacheSize := len(store.queryCache)
-	store.queryCacheMu.Unlock()
-	if cacheSize == 0 {
-		t.Error("queryCache is empty after two identical queries — cache not populated")
+	mark(-time.Second)
+	if got := resolution(); got != read {
+		t.Errorf("an expired entry still answered: resolution %q, want %q", got, read)
 	}
 }
 

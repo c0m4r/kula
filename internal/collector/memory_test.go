@@ -35,6 +35,23 @@ func TestCollectSwap(t *testing.T) {
 	}
 }
 
+// TestMemoryFiguresFromMeminfo pins every memory and swap figure: the kernel's
+// kB are KiB, and used memory is neither free nor buffers nor cache.
+func TestMemoryFiguresFromMeminfo(t *testing.T) {
+	diskTestEnvironment(t)
+	diskTestFile(t, procPath, "meminfo", "MemTotal:       1000 kB\nMemFree:         100 kB\nMemAvailable:    600 kB\nBuffers:          50 kB\n"+
+		"Cached:          200 kB\nSwapCached:        7 kB\nSwapTotal:       400 kB\nSwapFree:        300 kB\nShmem:            30 kB\n")
+	mem, swap := collectMemSwap()
+	wantMem := MemoryStats{Total: 1000 << 10, Free: 100 << 10, Available: 600 << 10, Buffers: 50 << 10, Cached: 200 << 10,
+		Shmem: 30 << 10, Used: 650 << 10, UsedPercent: 65}
+	if mem != wantMem {
+		t.Errorf("memory %+v, want %+v", mem, wantMem)
+	}
+	if want := (SwapStats{Total: 400 << 10, Free: 300 << 10, Used: 100 << 10, UsedPercent: 25}); swap != want {
+		t.Errorf("swap %+v, want %+v", swap, want)
+	}
+}
+
 // TestMemoryUsedNeverWraps: meminfo whose parts exceed the total (it is not
 // an atomic snapshot, and container views of it are synthesized) reads as
 // nothing used, not as an unsigned wrap to about 1.8e19 bytes.

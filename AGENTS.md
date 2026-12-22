@@ -51,8 +51,8 @@ identified by its byte offset in a fixed sequence, so **section order is the con
   (`collector.BoundString`, applied in `Collect()` and again by `appendStr`), and a list past its
   `u16` count keeps its first 65,535 entries (`storedCount`).
 - `FuzzDecodeSample` and `FuzzReadRecord` must never panic on malformed input.
-- `TestCodecPersistsEveryAggregatedNumericField` fails when a numeric field with an `agg`
-  policy does not survive encode → decode; a new field needs a codec home, not just a tag.
+- `TestCodecPersistsEveryField` fails when a field of a sample does not survive
+  encode → decode; a new field needs a codec home, not just an `agg` tag.
 
 Full walkthrough: [Adding a Metric Type](docs/dev/14-adding-metrics.md),
 [Binary Codec](docs/dev/06-storage-codec.md).

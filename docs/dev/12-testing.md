@@ -47,20 +47,22 @@ Notable suites:
 
 Collectors are driven against synthetic `/proc` and `/sys` fixture trees under
 [`internal/collector/testdata/`](../../internal/collector/testdata/), so they run deterministically
-on any machine. The sandbox tests are mostly *negative* tests — they assert that forbidden
-writes/exec/network actually fail once Landlock is enforced, as far as the kernel's Landlock ABI
-enforces it — and `TestServeUnderTheSandbox` checks that every collector and listener still
-reaches its target under it, running `kula serve` four times: with the web server on a Unix
-socket, on TCP, over HTTPS (`web.tls`, whose certificate directory must be the one grant it
-adds and whose certificate must be announced in the log), and over HTTPS with its own
-certificate (no grant added; Kula must write the self-signed pair into its storage directory
-under the sandbox, the key `0600`, and serve it to a client that verifies it as `kula.local`). Over HTTPS, a plain request to the port must
-be redirected to the same URL over `https://`. `TestWebTLSGrants` (`rules_test.go`)
-pins what `web.tls` grants, and `TestSandboxKeepsRenewedTLSFilesReadable` (`sandbox_test.go`)
-renews the certificate and key from outside an enforced child process in each way a deployment
-does (renamed over, certbot's symlinks moved, a mounted secret's directory swapped, rewritten in
-place) and requires the child to read the new files and nothing beside them. See
-[Landlock Sandbox](09-sandbox.md#the-https-certificate-webtls).
+on any machine. `TestCollectFillsTheWholeSample` runs the whole collector on such a host twice, two
+seconds apart, and requires every part of the sample. The sandbox tests are mostly *negative* tests
+— they assert that forbidden writes/exec/network actually fail once Landlock is enforced, as far as
+the kernel's Landlock ABI enforces it — and `TestServeUnderTheSandbox` checks that every collector
+and listener still reaches its target under it, running `kula serve` four times: with the web
+server on a Unix socket, on TCP, over HTTPS (`web.tls`, whose certificate directory must be the one
+grant it adds and whose certificate must be announced in the log), and over HTTPS with its own
+certificate (no grant added; Kula must write the self-signed pair into its storage directory under
+the sandbox, the key `0600`, and serve it to a client that verifies it as `kula.local`). Over
+HTTPS, a plain request to the port must be redirected to the same URL over `https://`.
+`TestWebTLSGrants` (`rules_test.go`) pins what `web.tls` grants, and
+`TestSandboxKeepsRenewedTLSFilesReadable` (`sandbox_test.go`) renews the certificate and key from
+outside an enforced child process in each way a deployment does (renamed over, certbot's symlinks
+moved, a mounted secret's directory swapped, rewritten in place) and requires the child to read the
+new files and nothing beside them. See [Landlock
+Sandbox](09-sandbox.md#the-https-certificate-webtls).
 
 [`tls_test.go`](../../internal/web/tls_test.go) starts the real `Server` with `web.tls` on a
 loopback port and a certificate from a test CA. The listener must:
@@ -186,6 +188,15 @@ when a test writes to it, and `HOME=/nonexistent go test ./...` passes.
 `HOME`, `KULA_DIRECTORY` and `KULA_UNIX_SOCKET` inside its temporary directory, and kills it
 after 20 s. It covers `--help` after every command, a refused extra argument, a `-config` after
 the command, and the exit status of `inspect`.
+`TestExampleConfigShowsTheDefaults` (`internal/config`) fails when `config.example.yaml` shows a
+value that is not the built-in default, but for the few it names.
+`TestEveryMetricReportsItsField` compares each line of `/metrics` with
+[`testdata/metrics.txt`](../../internal/web/testdata/metrics.txt), by the field of the sample its
+value comes from: dashboards and alerts depend on these names and labels.
+`TestPageHasTheElementsItsModulesLookUp`, `TestPageSpeaksToScreenReaders` and
+`TestPagesAskOnlyForKnownTranslations` (`static_assets_test.go`) check the embedded pages against
+the dashboard's modules and `en.json`: every element looked up by id exists, buttons that show
+only a symbol have a translated name, and every translation key used is a known one.
 `TestLandingPagePinsItsScript` (root package) fails when the integrity hash
 `landing/index.html` pins for `landing.js` is stale; `landing/gen_sri.sh` regenerates it.
 
@@ -363,17 +374,21 @@ Run the dashboard regression against actual frontend modules and a controlled lo
 node internal/web/testdata/history_dashboard_test.mjs
 ```
 
-It requires Node.js 22+, Chromium/Chrome, and localhost access. It exercises the real grid/list transition,
-legend and instance preservation, Data opt-in/opt-out, two accelerated hours of rolling
-24-hour history, failed refreshes, a 5,000-observation response with extra gap markers,
-horizontal time labels, visible sampling tiers, custom-range validation and time zone
-conversion, frozen custom ranges, sub-three-hour tier-0 aggregation/zoom, slow collection
-cadence, sensor reorder/disappearance, application gaps, and live language switching.
-Card placement checks require every card to go through `card-layout.js` with no CSS `order`.
-They feed a battery and Postgres replication late, and check Focus Mode's combined grid and
-its round trip. They also check that a split card built during Focus Mode and re-created cards
-keep their places. Rearrange mode is driven by keyboard: arrow keys, Home/End and RTL, then
-Cancel, Done, Reset and the announcements.
+It requires Node.js 22+, Chromium/Chrome, and localhost access. It exercises the real grid/list
+transition, legend and instance preservation, Data opt-in/opt-out, two accelerated hours of rolling
+24-hour history, failed refreshes, a 5,000-observation response with extra gap markers, horizontal
+time labels, visible sampling tiers, custom-range validation and time zone conversion, the Back,
+Forward, Zoom out and Live buttons, frozen custom ranges, sub-three-hour tier-0 aggregation/zoom,
+slow collection cadence, sensor reorder/disappearance, application gaps, live language switching,
+and the translations a login brings. The browser runs in the `Europe/Warsaw` time zone, since in
+UTC, as on a CI runner, nothing tells local time from UTC. One check reads the pixels of a chart:
+the Min/Max band and the time without observations must be painted, and nothing else behind the
+lines.
+Card placement checks require every card to go through `card-layout.js` with no CSS `order`. They
+feed a battery and Postgres replication late, and check Focus Mode's combined grid, its round trip,
+and leaving it with nothing selected. They also check that a split card built during Focus Mode and
+re-created cards keep their places. Rearrange mode is driven by keyboard: arrow keys, Home/End and
+RTL, then Cancel, Done, Reset and the announcements.
 History replay reports median preparation time and enforces a DOM-mutation budget proportional
 to chart count. Device-selection checks preserve unrelated datasets and shared gap metadata;
 all chart coordinates must remain valid for disabled Chart.js parsing.

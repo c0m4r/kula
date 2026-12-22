@@ -216,6 +216,10 @@ Add the config section with comments explaining prerequisites (and update the us
 - Valid parse output.
 - Malformed output → `nil`.
 - Counter reset doesn't produce insane rates (if cumulative counters apply).
+- `TestCodecPersistsEveryField` (storage) fails until every field of `FooStats` has its place in
+  the codec.
+- Each metric `/metrics` exports needs its line in `internal/web/testdata/metrics.txt`;
+  `TestEveryMetricReportsItsField` prints the missing one.
 
 ## 14. Verify
 

@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -113,6 +114,33 @@ func TestDiskIdentityRenameReplacementAndReset(t *testing.T) {
 		if d.ReadsPerSec != 0 {
 			t.Fatalf("reappearing disk reused counters: %+v", d)
 		}
+	}
+}
+
+// TestDiskRatesBetweenTwoReadings pins the disk figures: operations and bytes
+// per second over the time that passed, with /proc/diskstats counting sectors
+// of 512 bytes whatever the disk's own. Every column has a value of its own.
+func TestDiskRatesBetweenTwoReadings(t *testing.T) {
+	c := diskTestEnvironment(t)
+	diskTestFile(t, sysPath, "class/block/sda/device/serial", "A")
+	read := func(columns string) DiskDevice {
+		t.Helper()
+		diskTestFile(t, procPath, "diskstats", "   8       0 sda "+columns+"\n")
+		devices := c.collectDisks(2).Devices
+		if len(devices) != 1 {
+			t.Fatalf("devices %+v, want sda alone", devices)
+		}
+		return devices[0]
+	}
+	want := DiskDevice{ID: "serial:||A", Name: "sda"}
+	// reads merged sectors ms, writes merged sectors ms, in flight, io ms, weighted ms
+	if got := read("100 7 1000 8 50 9 2000 10 0 0 11"); !reflect.DeepEqual(got, want) {
+		t.Errorf("first reading %+v, want no rates", got)
+	}
+	want.ReadsPerSec, want.ReadBytesPS = 100, 4000*512/2
+	want.WritesPerSec, want.WriteBytesPS = 5, 400*512/2
+	if got := read("300 70 5000 80 60 90 2400 100 0 0 110"); !reflect.DeepEqual(got, want) {
+		t.Errorf("2 s later\n got %+v\nwant %+v", got, want)
 	}
 }
 

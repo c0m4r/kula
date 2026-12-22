@@ -6,6 +6,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"html"
 	"io"
@@ -18,7 +19,17 @@ import (
 	"testing"
 
 	"kula/internal/config"
+	"kula/internal/i18n"
 )
+
+func mustReadStatic(t *testing.T, name string) []byte {
+	t.Helper()
+	source, err := staticFS.ReadFile(name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return source
+}
 
 // embeddedWOFF2 returns the URL path of an embedded WOFF2 font, or "" when
 // the tree ships none (addons/packaging/remove_fonts.sh deletes them all).
@@ -324,6 +335,111 @@ func TestDashboardStorageGoesThroughPrefs(t *testing.T) {
 			t.Errorf("%s:%d uses localStorage directly; read and write it through prefs.js", module, line)
 		}
 	}
+}
+
+// TestPageHasTheElementsItsModulesLookUp: a module goes on without an element
+// it does not find, so an id changed on one side only leaves a dead button. An
+// element that is not in the page is one a module makes, naming its id again.
+func TestPageHasTheElementsItsModulesLookUp(t *testing.T) {
+	page := string(mustReadStatic(t, "static/index.html"))
+	modules, err := fs.Glob(staticFS, "static/js/app/*.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var sources strings.Builder
+	for _, module := range modules {
+		sources.Write(mustReadStatic(t, module))
+	}
+	lookups := map[string]int{}
+	for _, match := range regexp.MustCompile(`(?:getElementById\('|querySelector(?:All)?\('#)([\w-]+)'`).FindAllStringSubmatch(sources.String(), -1) {
+		lookups[match[1]]++
+	}
+	for id, looked := range lookups {
+		if !strings.Contains(page, `id="`+id+`"`) && !strings.Contains(sources.String(), `id="`+id+`"`) &&
+			strings.Count(sources.String(), "'"+id+"'") <= looked {
+			t.Errorf("a module looks up #%s, which is neither in the page nor made by a module", id)
+		}
+	}
+	if len(lookups) < 80 {
+		t.Errorf("found only %d ids: the way modules look up elements has changed", len(lookups))
+	}
+}
+
+// TestPageSpeaksToScreenReaders: a button that shows a symbol alone has a
+// translated name, and what an announcement says is read out.
+func TestPageSpeaksToScreenReaders(t *testing.T) {
+	page := string(mustReadStatic(t, "static/index.html"))
+	tag, word := regexp.MustCompile(`<[^>]*>`), regexp.MustCompile(`[\pL\pN]`)
+	buttons := regexp.MustCompile(`(?s)<button[^>]*>.*?</button>`).FindAllString(page, -1)
+	for _, button := range buttons {
+		named := strings.Contains(button, "data-i18n") || strings.Contains(button, "aria-labelledby") ||
+			word.MatchString(tag.ReplaceAllString(button, ""))
+		if !named && !strings.HasSuffix(button, "></button>") { // an empty one is filled by a module
+			t.Errorf("this button has no name:\n%s", button)
+		}
+	}
+	announcements := regexp.MustCompile(`<[^>]*id="[\w-]+-announcement"[^>]*>`).FindAllString(page, -1)
+	for _, announcement := range announcements {
+		if !strings.Contains(announcement, `aria-live="polite"`) {
+			t.Errorf("this announcement is not a live region:\n%s", announcement)
+		}
+	}
+	if len(buttons) < 50 || len(announcements) < 2 {
+		t.Errorf("found %d buttons and %d announcements", len(buttons), len(announcements))
+	}
+}
+
+// TestPagesAskOnlyForKnownTranslations: a key en.json does not have shows as the
+// key itself, in every language. Keys a module computes are not seen here.
+func TestPagesAskOnlyForKnownTranslations(t *testing.T) {
+	raw, err := i18n.GetRawLocale("en")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var english map[string]string
+	if err := json.Unmarshal(raw, &english); err != nil {
+		t.Fatal(err)
+	}
+	asked := []*regexp.Regexp{
+		regexp.MustCompile(`data-i18n(?:-[a-z-]+)?="(\w+)"`),
+		regexp.MustCompile(`\b(?:i18n\.t|i18n\.format|translate|t)\(\s*'(\w+)'`),
+		regexp.MustCompile(`\b(?:i18n\.t|translate|t)\([^()]*\?\s*'(\w+)'\s*:\s*'(\w+)'\s*\)`),
+	}
+	// The system page looks up "si_" and the name, then the name alone.
+	label := regexp.MustCompile(`\b(?:label|rawLabel)\('(\w+)'`)
+	checked := 0
+	err = fs.WalkDir(staticFS, "static", func(name string, _ fs.DirEntry, err error) error {
+		if err != nil || (path.Ext(name) != ".html" && path.Dir(name) != "static/js/app") {
+			return err
+		}
+		source := mustReadStatic(t, name)
+		if path.Base(name) == "system-info.js" {
+			for _, match := range label.FindAllSubmatch(source, -1) {
+				checked++
+				if key := string(match[1]); english["si_"+key] == "" && english[key] == "" {
+					t.Errorf("%s asks for the label %q, which en.json does not have", name, key)
+				}
+			}
+		}
+		for _, pattern := range asked {
+			for _, match := range pattern.FindAllSubmatch(source, -1) {
+				for _, key := range match[1:] {
+					checked++
+					if english[string(key)] == "" {
+						t.Errorf("%s asks for the translation %q, which en.json does not have", name, key)
+					}
+				}
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if checked < 200 {
+		t.Errorf("found only %d keys: the way pages ask for a translation has changed", checked)
+	}
+	t.Logf("%d keys checked", checked)
 }
 
 // Chart.js binds its dataset controllers again only in update(), which a chart

@@ -79,6 +79,37 @@ func TestCollectSelf(t *testing.T) {
 	}
 }
 
+func TestFormatUptime(t *testing.T) {
+	for secs, want := range map[float64]string{
+		59.9: "0m", 3599: "59m", 3600: "1h 0m", 86399: "23h 59m", 86400: "1d 0h 0m", 100*86400 + 2*3600 + 3*60: "100d 2h 3m",
+	} {
+		if got := FormatUptime(secs); got != want {
+			t.Errorf("FormatUptime(%v) = %q, want %q", secs, got, want)
+		}
+	}
+}
+
+// TestSelfCPUBetweenTwoReadings: Kula's own CPU use is its user and system
+// time, in ticks of 10 ms, over the time that passed. The command name in
+// /proc/self/stat may itself hold spaces and parentheses.
+func TestSelfCPUBetweenTwoReadings(t *testing.T) {
+	c := diskTestEnvironment(t)
+	read := func(utime, stime string) float64 {
+		t.Helper()
+		diskTestFile(t, procPath, "self/stat", "77 (kula (x) y) S 1 2 3 4 5 6 7 8 9 10 "+utime+" "+stime+" 900 901 20 0 9\n")
+		return c.collectSelf(2).CPUPercent
+	}
+	if got := read("100", "50"); got != 0 {
+		t.Errorf("first reading: %v %%, want 0 without a baseline", got)
+	}
+	if got := read("130", "60"); got != 20 { // 0.4 s of CPU in 2 s
+		t.Errorf("40 ticks in 2 s: %v %%, want 20", got)
+	}
+	if got := read("131", "60"); got != 0.5 {
+		t.Errorf("one tick in the next 2 s: %v %%, want 0.5", got)
+	}
+}
+
 // utmpRecord builds one utmp record of size bytes, as glibc lays it out.
 func utmpRecord(size int, utType int16, line, user string) []byte {
 	record := make([]byte, size)

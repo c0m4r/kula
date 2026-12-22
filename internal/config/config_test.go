@@ -4,10 +4,13 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strconv"
 	"strings"
 	"testing"
 	"time"
+
+	"gopkg.in/yaml.v3"
 )
 
 // TestMain runs the tests with HOME at an empty directory of their own, and
@@ -298,11 +301,14 @@ func TestLoadRejectsBrokenWebLimits(t *testing.T) {
 	}
 	for _, tc := range []struct{ name, yaml string }{
 		{"session timeout with auth off", "  auth:\n    session_timeout: 0s\n"},
+		{"the smallest limits", "  max_websocket_conns: 1\n  max_websocket_conns_per_ip: 1\n  auth:\n    argon2:\n      time: 1\n      threads: 1\n"},
+		{"the smallest text", fmt.Sprintf("  accessibility:\n    text_size: %d\n", MinTextSize)},
+		{"the largest text", fmt.Sprintf("  accessibility:\n    text_size: %d\n", MaxTextSize)},
 		{"websocket limits with the web server off", "  enabled: false\n  max_websocket_conns: 0\n  max_websocket_conns_per_ip: 0\n"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if err := load(t, tc.yaml); err != nil {
-				t.Errorf("Load() refused a setting that is not in use:\n%s\n%v", tc.yaml, err)
+				t.Errorf("Load() refused a setting that works or is not in use:\n%s\n%v", tc.yaml, err)
 			}
 		})
 	}
@@ -409,6 +415,36 @@ func TestLoadRefusesUnknownSettings(t *testing.T) {
 	}
 	if _, err := Load(path); err != nil {
 		t.Fatalf("Load() of an empty file: %v", err)
+	}
+}
+
+// TestExampleConfigShowsTheDefaults: the example Kula ships, and seeds a
+// missing -config from, gives every setting the value it has without a file,
+// but for four that show what one may look like.
+func TestExampleConfigShowsTheDefaults(t *testing.T) {
+	data, err := os.ReadFile(filepath.Join("..", "..", "config.example.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	example, want := DefaultConfig(), DefaultConfig()
+	if err := decodeStrict(data, example); err != nil {
+		t.Fatalf("config.example.yaml: %v", err)
+	}
+	want.Web.Auth.Username = "admin"
+	want.Applications.Mysql.Host = "127.0.0.1"
+	want.Ollama.Model, want.Ollama.Timeout = "gemma4:e4b", "300s"
+	lines := func(cfg *Config) []string {
+		out, err := yaml.Marshal(cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return strings.Split(string(out), "\n")
+	}
+	got := lines(example)
+	for i, line := range lines(want) {
+		if i >= len(got) || got[i] != line {
+			t.Fatalf("the default is %q, the example has %q", line, got[min(i, len(got)-1)])
+		}
 	}
 }
 
@@ -753,21 +789,71 @@ func TestLoadInvalidYAML(t *testing.T) {
 	}
 }
 
+// TestLoadEnvOverrides: each documented KULA_ variable wins over the file and
+// changes nothing else, and a port that is none leaves the file's.
 func TestLoadEnvOverrides(t *testing.T) {
-	ownStorage(t)
-	t.Setenv("KULA_LISTEN", "10.0.0.1")
-	t.Setenv("KULA_PORT", "1234")
-
-	cfg, err := Load("/nonexistent/path/config.yaml")
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	if err := os.WriteFile(path, []byte(`
+storage: {directory: ~/history}
+collection: {mounts_detection: host}
+applications: {postgres: {password: file}, mysql: {password: file}}
+web: {listen: 192.0.2.1, port: 8080, base_path: /file, logging: {enabled: true, level: perf}}
+`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	file, err := Load(path)
 	if err != nil {
-		t.Fatalf("Load() error: %v", err)
+		t.Fatal(err)
+	}
+	if want := filepath.Join(os.Getenv("HOME"), "history"); file.Storage.Directory != want {
+		t.Errorf("storage.directory ~/history = %q, want %q", file.Storage.Directory, want)
+	}
+	for _, tt := range []struct {
+		name, value string
+		change      func(*Config)
+	}{
+		{"KULA_LISTEN", "10.0.0.1", func(c *Config) { c.Web.Listen = "10.0.0.1" }},
+		{"KULA_PORT", "1", func(c *Config) { c.Web.Port = 1 }},
+		{"KULA_PORT", "65535", func(c *Config) { c.Web.Port = 65535 }},
+		{"KULA_PORT", "0", func(*Config) {}},
+		{"KULA_PORT", "65536", func(*Config) {}},
+		{"KULA_PORT", "http", func(*Config) {}},
+		{"KULA_UNIX_SOCKET", "/run/kula.sock", func(c *Config) { c.Web.UnixSocket = "/run/kula.sock" }},
+		{"KULA_BASE_PATH", "/kula/", func(c *Config) { c.Web.BasePath = "/kula" }},
+		{"KULA_BASE_PATH", "", func(c *Config) { c.Web.BasePath = "" }},
+		{"KULA_LOGLEVEL", "debug", func(c *Config) { c.Web.Logging.Level = "debug" }},
+		{"KULA_LOGLEVEL", "", func(c *Config) { c.Web.Logging.Enabled = false }},
+		{"KULA_MOUNTS_DETECTION", "self", func(c *Config) { c.Collection.MountsDetection = "self" }},
+		{"KULA_DIRECTORY", "/srv/kula", func(c *Config) { c.Storage.Directory = "/srv/kula" }},
+		{"KULA_POSTGRES_PASSWORD", "env", func(c *Config) { c.Applications.Postgres.Password = "env" }},
+		{"KULA_MYSQL_PASSWORD", "env", func(c *Config) { c.Applications.Mysql.Password = "env" }},
+	} {
+		t.Run(tt.name+"="+tt.value, func(t *testing.T) {
+			want, err := Load(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			tt.change(want)
+			t.Setenv(tt.name, tt.value)
+			if got, err := Load(path); err != nil || !reflect.DeepEqual(got, want) {
+				t.Errorf("Load() = %+v, %v\nwant %+v", got, err, want)
+			}
+		})
 	}
 
-	if cfg.Web.Listen != "10.0.0.1" {
-		t.Errorf("Web.Listen = %q, want 10.0.0.1", cfg.Web.Listen)
+	// A level given in the environment also turns on a log the file has off.
+	ownStorage(t)
+	t.Setenv("KULA_LOGLEVEL", "access")
+	off := filepath.Join(t.TempDir(), "off.yaml")
+	if err := os.WriteFile(off, []byte("web: {logging: {enabled: false}}"), 0o600); err != nil {
+		t.Fatal(err)
 	}
-	if cfg.Web.Port != 1234 {
-		t.Errorf("Web.Port = %d, want 1234", cfg.Web.Port)
+	cfg, err := Load(off)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := (LogConfig{Enabled: true, Level: "access"}); cfg.Web.Logging != want {
+		t.Errorf("KULA_LOGLEVEL=access over a log turned off: %+v, want %+v", cfg.Web.Logging, want)
 	}
 }
 
@@ -956,18 +1042,6 @@ func TestNormalizeBasePath(t *testing.T) {
 	}
 }
 
-func TestLoadBasePathEnvOverride(t *testing.T) {
-	ownStorage(t)
-	t.Setenv("KULA_BASE_PATH", "/kula/")
-	cfg, err := Load("/nonexistent/path/config.yaml")
-	if err != nil {
-		t.Fatalf("Load() error: %v", err)
-	}
-	if cfg.Web.BasePath != "/kula" {
-		t.Errorf("Web.BasePath = %q, want /kula", cfg.Web.BasePath)
-	}
-}
-
 func TestLoadBasePathEnvInvalid(t *testing.T) {
 	t.Setenv("KULA_BASE_PATH", "/bad#frag")
 	if _, err := Load("/nonexistent/path/config.yaml"); err == nil {
@@ -1078,9 +1152,10 @@ func TestValidateBackup(t *testing.T) {
 		t.Errorf("disabled backup should not validate: %v", err)
 	}
 
-	// Enabled with good defaults: retention parsed.
+	// Enabled with good defaults, of one tier: retention parsed.
 	cfg = DefaultConfig()
 	cfg.Backup.Enabled = true
+	cfg.Backup.MaxTier = 1
 	if err := cfg.validateBackup(); err != nil {
 		t.Fatalf("default backup should validate: %v", err)
 	}
@@ -1244,5 +1319,32 @@ func TestLoadValidatesMysqlTLS(t *testing.T) {
 				t.Fatalf("Load() = %v, want an error containing %q", err, tc.wantErr)
 			}
 		})
+	}
+}
+
+// TestLoadKeepsTheAssistantOnThisMachine: Kula sends the host's metrics to
+// ollama.url, so an assistant that is turned on may only be a loopback one.
+func TestLoadKeepsTheAssistantOnThisMachine(t *testing.T) {
+	ownStorage(t)
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	for _, tt := range []struct {
+		enabled bool
+		url     string
+		loads   bool
+	}{
+		{true, "http://localhost:11434", true},
+		{true, "http://127.0.0.1:11434", true},
+		{true, "http://[::1]:11434", true},
+		{true, "http://ollama.example.com:11434", false},
+		{true, "http://localhost.example.com:11434", false},
+		{true, "http://localhost@192.0.2.1:11434", false},
+		{false, "http://ollama.example.com:11434", true}, // never contacted
+	} {
+		if err := os.WriteFile(path, fmt.Appendf(nil, "ollama: {enabled: %v, url: %q}", tt.enabled, tt.url), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := Load(path); (err == nil) != tt.loads {
+			t.Errorf("Load() with ollama enabled=%v at %s: %v, want it to load: %v", tt.enabled, tt.url, err, tt.loads)
+		}
 	}
 }

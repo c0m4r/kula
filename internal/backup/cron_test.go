@@ -20,6 +20,8 @@ func TestParseScheduleErrors(t *testing.T) {
 		"a * * * *",    // non-numeric
 		"1,,2 * * * *", // empty list term
 		"1/x * * * *",  // bad step
+		"a-5 * * * *",  // bad range
+		"5-b * * * *",
 	}
 	for _, expr := range cases {
 		if _, err := ParseSchedule(expr); err == nil {
@@ -63,6 +65,12 @@ func TestScheduleMatches(t *testing.T) {
 		{"0 0 * * 1", midnight, false}, // Monday
 		// dom and dow both restricted -> OR semantics: the 1st OR Thursday.
 		{"0 0 1 * 4", midnight, true},
+		{"0 0 4 * 1", midnight, true},
+		{"0 0 1 * 1", midnight, false},
+		{"0 9-12 * * *", noon, true},
+		{"0 9-11,13 * * *", noon, false},
+		{"5/10 * * * *", min15, true}, // 5, 15, 25...
+		{"5/10 * * * *", min16, false},
 	}
 	for _, c := range cases {
 		got := mustParse(c.expr).Matches(c.t)

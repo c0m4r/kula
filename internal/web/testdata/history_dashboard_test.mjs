@@ -132,6 +132,8 @@ try {
     await call('Emulation.setDeviceMetricsOverride', { width: 1440, height: 1000, deviceScaleFactor: 1, mobile: false });
     await call('Runtime.enable');
     await watchCSPViolations(call);
+    // A browser in UTC, as on a CI runner, cannot tell local time from UTC.
+    await call('Emulation.setTimezoneOverride', { timezoneId: 'Europe/Warsaw' });
     await call('Page.navigate', { url: `http://127.0.0.1:${port}/fixture/` });
     let ready;
     for (let i = 0; i < 2400; i++) {

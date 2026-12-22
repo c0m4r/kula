@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 	"testing"
 
 	"kula/internal/config"
@@ -161,6 +163,48 @@ func TestTCPRatesFromABaseline(t *testing.T) {
 			t.Errorf("%s: got %+v, want %+v", step.name, got, step.want)
 		}
 	}
+}
+
+// TestInterfaceRatesBetweenTwoReadings pins the network figures: totals as the
+// kernel counts them, Mbps in megabits (not bytes) and packets per second, over
+// the time that passed. Every column of /proc/net/dev has a value of its own.
+// The first reading of an interface, and one whose counters started over, give
+// no rate.
+func TestInterfaceRatesBetweenTwoReadings(t *testing.T) {
+	c := diskTestEnvironment(t)
+	diskTestFile(t, procPath, "net/sockstat", "sockets: used 300\nTCP: inuse 20 orphan 1 tw 5 alloc 30 mem 9\nUDP: inuse 10 mem 4\n")
+	diskTestFile(t, procPath, "net/snmp", "Tcp: CurrEstab InErrs OutRsts RetransSegs\nTcp: 12 0 0 0\n")
+	// bytes packets errs drop fifo frame compressed multicast, received then sent
+	read := func(lines ...string) NetworkStats {
+		t.Helper()
+		diskTestFile(t, procPath, "net/dev", "Inter-|   Receive | Transmit\n face |bytes ...\n"+strings.Join(lines, "\n")+"\n")
+		return c.collectNetwork(2)
+	}
+	check := func(what string, got NetworkStats, want ...NetInterface) {
+		t.Helper()
+		if !slices.Equal(got.Interfaces, want) {
+			t.Errorf("%s:\n got %+v\nwant %+v", what, got.Interfaces, want)
+		}
+	}
+
+	first := read("  eth0: 1000000 1000 1 2 90 91 92 93 2000000 3000 3 4 94 95 96 97")
+	check("the first reading", first,
+		NetInterface{Name: "eth0", RxBytes: 1000000, RxPkts: 1000, RxErrs: 1, RxDrop: 2, TxBytes: 2000000, TxPkts: 3000, TxErrs: 3, TxDrop: 4})
+	if want := (SocketStats{TCPInUse: 20, TCPTw: 5, UDPInUse: 10}); first.Sockets != want || first.TCP.CurrEstab != 12 {
+		t.Errorf("sockets %+v, %d connections; want %+v, 12", first.Sockets, first.TCP.CurrEstab, want)
+	}
+
+	// The kernel leaves no space after the colon of a long counter.
+	check("2 s later, with a new interface",
+		read("  eth0:3500000 1600 5 6 90 91 92 93 2500000 3100 7 8 94 95 96 97", " wlan0: 7000000 700 0 0 0 0 0 0 80 8 0 0 0 0 0 0"),
+		NetInterface{Name: "eth0", RxBytes: 3500000, RxPkts: 1600, RxErrs: 5, RxDrop: 6, TxBytes: 2500000, TxPkts: 3100, TxErrs: 7, TxDrop: 8,
+			RxMbps: 10, TxMbps: 2, RxPPS: 300, TxPPS: 50},
+		NetInterface{Name: "wlan0", RxBytes: 7000000, RxPkts: 700, TxBytes: 80, TxPkts: 8})
+
+	check("after the counters of eth0 started over",
+		read("  eth0: 100 10 0 0 0 0 0 0 200 20 0 0 0 0 0 0", " wlan0: 7000000 700 0 0 0 0 0 0 1000080 1008 0 0 0 0 0 0"),
+		NetInterface{Name: "eth0", RxBytes: 100, RxPkts: 10, TxBytes: 200, TxPkts: 20},
+		NetInterface{Name: "wlan0", RxBytes: 7000000, RxPkts: 700, TxBytes: 1000080, TxPkts: 1008, TxMbps: 4, TxPPS: 500})
 }
 
 // TestCollectNetworkListsInterfacesInNameOrder: interfaces come from a map;

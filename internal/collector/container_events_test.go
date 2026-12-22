@@ -199,6 +199,32 @@ func TestContainersAreListedWhenTheyChange(t *testing.T) {
 	}
 }
 
+// TestStartFollowsTheRuntimesEvents: Start asks for the first listing at once,
+// not at a tick, and opens the event stream, without which every tick lists.
+// Ticks no closer than a listing stands list each time, and need no stream.
+func TestStartFollowsTheRuntimesEvents(t *testing.T) {
+	for interval, follows := range map[time.Duration]bool{time.Second: true, containerListEvery: false} {
+		t.Run(interval.String(), func(t *testing.T) {
+			rt := newEventRuntime(t)
+			rt.add(fakeContainer{id: strings.Repeat("a1", 32), name: "web", networkMode: "bridge", pid: 5101}, true)
+			cc := newContainerCollector(ContainersCollectorConfig{Enabled: true, SocketPath: rt.sock, Interval: interval})
+			ctx, cancel := context.WithCancel(context.Background())
+			t.Cleanup(cancel)
+			cc.Start(ctx)
+			rt.until("the first listing", func() bool { return cc.disc.listedSince(0) })
+			if list, _ := cc.disc.containers(); len(list) != 1 || list[0].name != "web" {
+				t.Errorf("listed %+v, want web", list)
+			}
+			if got := cc.disc.events != nil; got != follows {
+				t.Fatalf("follows the runtime's events: %v, want %v", got, follows)
+			}
+			if follows {
+				rt.until("the stream to open", func() bool { open, _ := cc.disc.events.state(); return open })
+			}
+		})
+	}
+}
+
 // TestUnresolvedContainersAreInspectedEverLessOften: where no container's
 // process or cgroup can be seen, inspect was asked for each with every sample.
 func TestUnresolvedContainersAreInspectedEverLessOften(t *testing.T) {

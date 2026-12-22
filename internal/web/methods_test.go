@@ -5,6 +5,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"kula/internal/collector"
@@ -105,6 +106,9 @@ func TestReadOnlyRoutesRefuseOtherMethods(t *testing.T) {
 		if preflight.status != http.StatusNoContent || preflight.header.Get("Access-Control-Allow-Origin") != allowedOrigin {
 			t.Errorf("preflight %s from an allowed origin = %d, ACAO %q; want 204, %q",
 				path, preflight.status, preflight.header.Get("Access-Control-Allow-Origin"), allowedOrigin)
+		}
+		if allowed := preflight.header.Get("Access-Control-Allow-Headers"); !strings.Contains(allowed, "X-CSRF-Token") {
+			t.Errorf("preflight %s allows the headers %q, without the CSRF token's", path, allowed)
 		}
 		foreign := doMethod(t, ts, http.MethodOptions, path, map[string]string{
 			"Origin": "https://evil.example", "Access-Control-Request-Method": http.MethodGet,

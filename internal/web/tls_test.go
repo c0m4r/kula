@@ -966,6 +966,57 @@ func TestTLSListenerPresentsARenewedCertificate(t *testing.T) {
 	}
 }
 
+// TestFileStampSeesEveryChange: a certificate or key is read again after any
+// change to its file: written in place with its old size and time, replaced by
+// another, made readable, gone or back.
+func TestFileStampSeesEveryChange(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "cert.pem")
+	write := func(file, content string) {
+		t.Helper()
+		if err := os.WriteFile(file, []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chtimes(file, time.Unix(1, 0), time.Unix(1, 0)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	last := stampOf(path)
+	for _, step := range []struct {
+		name   string
+		change func()
+	}{
+		{"created", func() { write(path, "one") }},
+		{"written in place", func() { write(path, "two") }},
+		{"replaced", func() {
+			write(path+".new", "two")
+			if err := os.Rename(path+".new", path); err != nil {
+				t.Fatal(err)
+			}
+		}},
+		{"made readable", func() {
+			if err := os.Chmod(path, 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}},
+		{"removed", func() {
+			if err := os.Remove(path); err != nil {
+				t.Fatal(err)
+			}
+		}},
+	} {
+		if now := stampOf(path); !now.same(last) || !last.same(now) {
+			t.Errorf("a file nobody touched differs before it is %s", step.name)
+		}
+		time.Sleep(20 * time.Millisecond) // the kernel's clock for ctime may tick only every 10 ms
+		step.change()
+		now := stampOf(path)
+		if now.same(last) || last.same(now) {
+			t.Errorf("a file %s is taken for the one before", step.name)
+		}
+		last = now
+	}
+}
+
 // TestCertStoreKeepsTheCertificateItCannotReplace pins what a look at the
 // files does in each state they can be found in: unchanged, they are not read
 // again; unreadable, weak or half replaced, the certificate in use stays and

@@ -268,34 +268,41 @@ func TestQueryAdvertisesExtremaAfterTrustedReduction(t *testing.T) {
 	}
 }
 
-func TestQueryDoesNotPromoteLegacyCoarseDataOnlyRecords(t *testing.T) {
-	store := newMultiTierStore(t)
-	defer func() { _ = store.Close() }()
-
+// TestCoarseReductionKeepsWhatItsRecordsProve: a reduction of a rollup tier has
+// a minimum and a maximum only when every record of it does. An early release
+// wrote rollups that hold a mean alone.
+func TestCoarseReductionKeepsWhatItsRecordsProve(t *testing.T) {
 	base := time.Date(2026, 9, 3, 14, 0, 0, 0, time.UTC)
-	for i := 1; i <= 3; i++ {
-		ts := base.Add(time.Duration(i) * time.Minute)
-		if err := store.tiers[1].Write(&AggregatedSample{
-			Timestamp: ts,
-			Duration:  time.Minute,
-			Data:      makeSampleWithCPU(ts, float64(i)),
-		}); err != nil {
-			t.Fatalf("write legacy tier-1 record: %v", err)
-		}
-	}
-
-	result, err := store.QueryRangeWithMeta(base, base.Add(3*time.Minute), 1)
-	if err != nil {
-		t.Fatalf("QueryRangeWithMeta: %v", err)
-	}
-	if result.Tier != 1 || len(result.Samples) != 1 {
-		t.Fatalf("tier/samples = %d/%d, want 1/1", result.Tier, len(result.Samples))
-	}
-	if result.Samples[0].AggregationVersion != 0 {
-		t.Fatalf("legacy coarse reduction was promoted to version %d", result.Samples[0].AggregationVersion)
-	}
-	if got, want := result.ValidAggregations, []string{"data"}; !reflect.DeepEqual(got, want) {
-		t.Fatalf("valid aggregations = %v, want %v", got, want)
+	for _, tt := range []struct {
+		name   string
+		legacy int // the record that holds a mean alone
+		want   []string
+	}{
+		{"every record has an envelope", 0, []string{"data", "min", "max"}},
+		{"one has not", 2, []string{"data"}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			store := newMultiTierStore(t)
+			defer func() { _ = store.Close() }()
+			for i := 1; i <= 3; i++ {
+				ts := base.Add(time.Duration(i) * time.Minute)
+				record := &AggregatedSample{Timestamp: ts, Duration: time.Minute, Data: makeSampleWithCPU(ts, float64(i))}
+				if i != tt.legacy {
+					record.Min, record.Max, record.AggregationVersion = record.Data, record.Data, currentAggregationVersion
+				}
+				if err := store.tiers[1].Write(record); err != nil {
+					t.Fatal(err)
+				}
+			}
+			result, err := store.QueryRangeWithMeta(base, base.Add(3*time.Minute), 1)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if result.Tier != 1 || len(result.Samples) != 1 || !reflect.DeepEqual(result.ValidAggregations, tt.want) {
+				t.Errorf("tier %d, %d samples, valid aggregations %v; want 1, 1, %v",
+					result.Tier, len(result.Samples), result.ValidAggregations, tt.want)
+			}
+		})
 	}
 }
 

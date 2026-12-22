@@ -2,9 +2,12 @@ package storage
 
 import (
 	"bytes"
+	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
 	"os/exec"
+	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -97,5 +100,83 @@ print(json.dumps(results))`)
 		if !strings.Contains(results[i], "unsupported "+section.name) {
 			t.Errorf("Python %s version %d: %q, want unsupported version", section.name, section.unknown, results[i])
 		}
+	}
+}
+
+// TestOldApplicationBlocksStillDecode: the database and Apache2 blocks grew
+// over the releases. A record with an earlier layout reads as it was written,
+// with what that layout lacked empty, and the sections behind the block are
+// found where they are.
+func TestOldApplicationBlocksStillDecode(t *testing.T) {
+	block := func(version byte, fields ...any) []byte {
+		b := []byte{version}
+		for _, field := range fields {
+			var err error
+			if b, err = binary.Append(b, binary.LittleEndian, field); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return b
+	}
+	for _, tt := range []struct {
+		name  string
+		apps  collector.ApplicationsStats
+		old   []byte
+		today int // the size of the block as it is written now
+	}{
+		{"postgres v1", collector.ApplicationsStats{Postgres: &collector.PostgresStats{
+			ActiveConns: 1, IdleConns: 2, MaxConns: 3, TxCommitPS: 4, TxRollbackPS: 5, TupFetchedPS: 6,
+			TupInsertedPS: 7, TupUpdatedPS: 8, TupDeletedPS: 9, BlksHitPct: 10, DeadTuples: 11, DBSizeBytes: 12,
+		}}, block(1, []int32{1, 2, 3}, []float32{4, 5, 6, 7, 8, 9, 10}, []int64{11, 12}), 1 + 121},
+		{"postgres v2", collector.ApplicationsStats{Postgres: &collector.PostgresStats{
+			ActiveConns: 1, IdleConns: 2, IdleInTxConns: 3, WaitingConns: 4, MaxConns: 5, TxCommitPS: 6, TxRollbackPS: 7,
+			TupFetchedPS: 8, TupReturnedPS: 9, TupInsertedPS: 10, TupUpdatedPS: 11, TupDeletedPS: 12, BlksReadPS: 13, BlksHitPS: 14,
+			BlksHitPct: 15, DeadlocksPS: 16, BufCheckpointPS: 17, BufBackendPS: 18, DeadTuples: 19, LiveTuples: 20, AutovacuumCount: 21, DBSizeBytes: 22,
+		}}, block(2, []int32{1, 2, 3, 4, 5}, []float32{6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18}, []int64{19, 20, 21, 22}), 1 + 121},
+		{"mysql v1", collector.ApplicationsStats{Mysql: &collector.MysqlStats{
+			ThreadsConnected: 1, ThreadsRunning: 2, ThreadsCached: 3, MaxConnections: 4, QueriesPS: 5, ComSelectPS: 6, ComInsertPS: 7,
+			ComUpdatePS: 8, ComDeletePS: 9, SlowQueriesPS: 10, InnodbBufferPoolHitPct: 11, InnodbBPReadsPS: 12, TableLocksWaitedPS: 13,
+			RowLockWaitsPS: 14, ReplicaSecondsBehind: -1, // not known
+		}}, block(1, []int32{1, 2, 3, 4}, []float32{5, 6, 7, 8, 9, 10, 11, 12, 13, 14}), 1 + 74 + 1},
+		{"mysql v2", collector.ApplicationsStats{Mysql: &collector.MysqlStats{
+			ThreadsConnected: 1, ThreadsRunning: 2, ThreadsCached: 3, MaxConnections: 4, QueriesPS: 5, ComSelectPS: 6, ComInsertPS: 7,
+			ComUpdatePS: 8, ComDeletePS: 9, SlowQueriesPS: 10, InnodbBufferPoolHitPct: 11, InnodbBPReadsPS: 12, TableLocksWaitedPS: 13,
+			RowLockWaitsPS: 14, ReplicaCount: 15, ReplicaSQLRunning: true, ReplicaSecondsBehind: 16,
+		}}, block(2, []int32{1, 2, 3, 4}, []float32{5, 6, 7, 8, 9, 10, 11, 12, 13, 14}, int32(15), []bool{false, true}, int32(16)), 1 + 74 + 1},
+		{"apache2 v1", collector.ApplicationsStats{Apache2: &collector.Apache2Stats{
+			BusyWorkers: 1, IdleWorkers: 2, TotalAccesses: 3, TotalKBytes: 4, AccessesPS: 5, KBytesPS: 6, ReqPerSec: 7,
+			BytesPerSec: 8, BytesPerReq: 9, CPULoad: 10, Uptime: 11, Waiting: 12, Reading: 13, Sending: 14, Keepalive: 15,
+		}}, block(1, []int32{1, 2}, []int64{3, 4}, []float32{5, 6, 7, 8, 9, 10}, int64(11), []int32{12, 13, 14, 15}), 1 + 100},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			sample := makeSampleFull(time.Now()).Data
+			sample.Apps = collector.ApplicationsStats{Custom: map[string][]collector.CustomMetricValue{"rack": {{Name: "inlet", Value: 21.5}}}}
+			sample.PSU = []collector.PowerSupplyStats{{Name: "BAT0", Capacity: 80}}
+			without, err := appendVariable(nil, sample)
+			if err != nil {
+				t.Fatal(err)
+			}
+			custom := sample.Apps.Custom
+			sample.Apps = tt.apps
+			sample.Apps.Custom = custom
+			with, err := appendVariable(nil, sample)
+			if err != nil {
+				t.Fatal(err)
+			}
+			at := 0 // the block's version byte is the first to differ
+			for with[at] == without[at] {
+				at++
+			}
+			old := slices.Concat(with[:at], tt.old, with[at+tt.today:])
+
+			got := &collector.Sample{}
+			n, err := decodeVariable(old, got, true, true, true, true, true, true)
+			if err != nil || n != len(old) {
+				t.Fatalf("read %d of %d bytes: %v", n, len(old), err)
+			}
+			if !reflect.DeepEqual(got.Apps, sample.Apps) || !reflect.DeepEqual(got.PSU, sample.PSU) {
+				t.Errorf("read %+v, %+v\nwant %+v, %+v", got.Apps, got.PSU, sample.Apps, sample.PSU)
+			}
+		})
 	}
 }

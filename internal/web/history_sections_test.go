@@ -147,6 +147,48 @@ func TestHistorySectionPayloadReduction(t *testing.T) {
 	}
 }
 
+// TestHistorySectionsHoldTheirPartAlone: a sample cut to a section has that
+// part of the whole one, unchanged, and nothing else but its time.
+func TestHistorySectionsHoldTheirPartAlone(t *testing.T) {
+	parts := func(payload any) map[string]json.RawMessage {
+		t.Helper()
+		encoded, err := json.Marshal(payload)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var result struct {
+			Samples []struct{ Data, Min, Max map[string]json.RawMessage }
+		}
+		if err := json.Unmarshal(encoded, &result); err != nil {
+			t.Fatal(err)
+		}
+		first := result.Samples[0]
+		if !reflect.DeepEqual(first.Data, first.Min) || !reflect.DeepEqual(first.Data, first.Max) { // one sample is all three
+			t.Errorf("data, min and max differ: %v, %v, %v", first.Data, first.Min, first.Max)
+		}
+		return first.Data
+	}
+	full := historyPayloadFixture(true)
+	full.Samples = full.Samples[:1]
+	full.Samples[0].Data.PSU = []collector.PowerSupplyStats{{Name: "BAT0", Capacity: 80}}
+	whole := parts(full)
+	for _, name := range historySectionOrder {
+		sections, ordered, err := parseHistorySections(" " + name + ",")
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := map[string]json.RawMessage{"ts": whole["ts"], name: whole[name]}
+		if got := parts(selectHistorySections(full, sections, ordered)); whole[name] == nil || !reflect.DeepEqual(got, want) {
+			t.Errorf("section %s holds %s, want %s", name, got, want)
+		}
+	}
+	for _, bad := range []string{"cpu,nothing", ","} {
+		if _, _, err := parseHistorySections(bad); err == nil {
+			t.Errorf("sections %q were accepted", bad)
+		}
+	}
+}
+
 func TestHistorySectionsPreserveResponseMetadata(t *testing.T) {
 	full := historyPayloadFixture(false)
 	full.Downsampled = true

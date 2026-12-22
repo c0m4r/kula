@@ -1,6 +1,7 @@
 package collector
 
 import (
+	"slices"
 	"sync"
 	"sync/atomic"
 	"syscall"
@@ -44,6 +45,20 @@ func fakeStatfs(t *testing.T) (hang func(bool), calls *atomic.Int32) {
 		statfsFunc = orig
 	})
 	return hang, calls
+}
+
+// TestFileSystemSpaceFromStatfs pins the space figures: used is what is not
+// free, blocks reserved for root included, and available is what a user can
+// still take, so the two do not add up to the total.
+func TestFileSystemSpaceFromStatfs(t *testing.T) {
+	fakeStatfs(t)
+	c := diskTestEnvironment(t)
+	diskTestFile(t, procPath, "1/mounts", "/dev/sda1 / ext4 rw 0 0\n")
+	want := []FileSystemInfo{{Device: "/dev/sda1", MountPoint: "/", FSType: "ext4",
+		Total: 100 * 4096, Used: 50 * 4096, Available: 40 * 4096, UsedPct: 50}}
+	if got := c.collectFileSystems(); !slices.Equal(got, want) {
+		t.Errorf("filesystems %+v, want %+v", got, want)
+	}
 }
 
 // A mount whose statfs never returns (an NFS server gone away) must cost the

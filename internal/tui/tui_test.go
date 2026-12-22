@@ -3,6 +3,7 @@ package tui
 import (
 	"fmt"
 	"math"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -516,38 +517,58 @@ func TestEmptyHardwareStatesAreExplicit(t *testing.T) {
 	}
 }
 
+// TestHealthAssessment pins every limit of the health line: nothing is said
+// just below the first, and at each it names the figure and how bad it is.
 func TestHealthAssessment(t *testing.T) {
+	if level, findings := assessHealth(newTestSample()); level != healthOK || len(findings) != 0 {
+		t.Fatalf("a healthy host: level %d, %q", level, findings)
+	}
+
+	type limit struct {
+		at    float64
+		level healthLevel
+		says  string
+	}
+	for _, tt := range []struct {
+		set    func(s *collector.Sample, value float64)
+		limits []limit
+	}{
+		{func(s *collector.Sample, v float64) { s.CPU.Total.Usage = v }, []limit{{75, healthWatch, "CPU 75%"}, {90, healthCritical, "CPU 90%"}}},
+		{func(s *collector.Sample, v float64) { s.Memory.UsedPercent = v }, []limit{{75, healthWatch, "memory 75%"}, {90, healthCritical, "memory 90%"}}},
+		{func(s *collector.Sample, v float64) { s.Swap.UsedPercent = v }, []limit{{75, healthWatch, "swap 75%"}, {90, healthCritical, "swap 90%"}}},
+		{func(s *collector.Sample, v float64) { s.LoadAvg.Load1 = v * float64(s.CPU.NumCores) }, []limit{{1, healthWatch, "load 1.0/core"}, {1.5, healthCritical, "load 1.5/core"}}},
+		{func(s *collector.Sample, v float64) { s.Disks.Devices[0].Utilization = v }, []limit{{80, healthWatch, "nvme0n1 80% busy"}, {95, healthCritical, "nvme0n1 95% busy"}}},
+		{func(s *collector.Sample, v float64) { s.Disks.FileSystems[0].UsedPct = v }, []limit{{80, healthWatch, "disk / 80% full"}, {90, healthCritical, "disk / 90% full"}}},
+		{func(s *collector.Sample, v float64) { s.CPU.Temperature = v }, []limit{{80, healthWatch, "CPU 80°C"}, {90, healthCritical, "CPU 90°C"}}},
+		{func(s *collector.Sample, v float64) { s.GPU[0].Temperature = v }, []limit{{82, healthWatch, "GPU 82°C"}, {90, healthCritical, "GPU 90°C"}}},
+		{func(s *collector.Sample, v float64) { s.Process.Zombie = int(v) }, []limit{{1, healthWatch, "1 zombie"}}},
+		{func(s *collector.Sample, v float64) { s.Process.Blocked = int(v) }, []limit{{1, healthWatch, "1 blocked"}}},
+		{func(s *collector.Sample, v float64) { s.Network.TCP.Retrans = v }, []limit{{10, healthWatch, "10.0 TCP retrans/s"}}},
+	} {
+		before := healthOK
+		for _, l := range tt.limits {
+			sample := newTestSample()
+			tt.set(sample, l.at-0.01)
+			if level, findings := assessHealth(sample); level != before || (len(findings) > 0) != (before != healthOK) {
+				t.Errorf("just below %q: level %d, %q; want level %d", l.says, level, findings, before)
+			}
+			tt.set(sample, l.at)
+			if level, findings := assessHealth(sample); level != l.level || !slices.Equal(findings, []string{l.says}) {
+				t.Errorf("level %d, %q; want level %d, %q alone", level, findings, l.level, l.says)
+			}
+			before = l.level
+		}
+	}
+
+	// The worst of several counts, wherever it stands. Swap and load need
+	// something to be measured against.
 	sample := newTestSample()
-	level, findings := assessHealth(sample)
-	if level != healthOK || len(findings) != 0 {
-		t.Fatalf("nominal sample assessed level=%d findings=%v", level, findings)
-	}
-
-	sample.Memory.UsedPercent = 82
-	sample.Process.Zombie = 1
-	level, findings = assessHealth(sample)
-	if level != healthWatch || len(findings) < 2 {
-		t.Fatalf("watch sample assessed level=%d findings=%v", level, findings)
-	}
-
-	sample.Disks.FileSystems[0].UsedPct = 95
-	level, findings = assessHealth(sample)
-	if level != healthCritical {
-		t.Fatalf("critical filesystem assessed level=%d findings=%v", level, findings)
-	}
-
-	sample = newTestSample()
-	sample.LoadAvg.Load1 = 7
-	level, findings = assessHealth(sample)
-	if level != healthCritical {
-		t.Fatalf("critical load assessed level=%d findings=%v", level, findings)
-	}
-
-	sample = newTestSample()
-	sample.Disks.Devices[0].Utilization = 85
-	level, findings = assessHealth(sample)
-	if level != healthWatch {
-		t.Fatalf("busy disk assessed level=%d findings=%v", level, findings)
+	sample.CPU.Total.Usage, sample.System.ClockSync = 95, false
+	sample.Swap.Total, sample.Swap.UsedPercent = 0, 100
+	sample.CPU.NumCores, sample.LoadAvg.Load1 = 0, 100
+	want := []string{"CPU 95%", "clock not synchronized"}
+	if level, findings := assessHealth(sample); level != healthCritical || !slices.Equal(findings, want) {
+		t.Errorf("level %d, %q; want level %d, %q", level, findings, healthCritical, want)
 	}
 }
 

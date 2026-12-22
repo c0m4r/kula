@@ -1,6 +1,7 @@
 package storage
 
 import (
+	"bytes"
 	"encoding/binary"
 	"encoding/json"
 	"os"
@@ -27,10 +28,23 @@ func TestTierMigration_JSONToBinary(t *testing.T) {
 			Data:      &collector.Sample{Timestamp: ts1, System: collector.SystemStats{Hostname: "host1"}},
 		},
 		&AggregatedSample{
+			Timestamp: ts1,
+			Duration:  time.Second,
+			Data:      &collector.Sample{Timestamp: ts1, System: collector.SystemStats{Hostname: "damaged"}},
+		},
+		&AggregatedSample{
 			Timestamp: ts2,
 			Duration:  time.Second,
 			Data:      &collector.Sample{Timestamp: ts2, System: collector.SystemStats{Hostname: "host2"}},
 		})
+	// A record that does not read is left behind, and the ones after it kept.
+	file, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, bytes.Replace(file, []byte(`"damaged"`), []byte(`"damaged}`), 1), 0o600); err != nil {
+		t.Fatal(err)
+	}
 
 	// 2. Open with OpenTier (should trigger migration)
 	tier, err := OpenTier(path, maxSize)

@@ -164,6 +164,45 @@ func TestReadContainerMemory(t *testing.T) {
 	})
 }
 
+// TestContainerFiguresBetweenTwoReadings pins every figure of a container: CPU
+// as a share of one core, memory as docker stats counts it, network of all its
+// interfaces but loopback, and disk I/O of all its devices.
+func TestContainerFiguresBetweenTwoReadings(t *testing.T) {
+	diskTestEnvironment(t)
+	dir := t.TempDir()
+	id := strings.Repeat("ab", 32)
+	cc := newContainerCollector(ContainersCollectorConfig{Enabled: true})
+	cc.hostMem = 1 << 40
+	source := containerSource{listedContainer: listedContainer{id: id, name: "db", pid: 321}, dir: dir}
+	read := func(cpu, eth0, eth1, sda, sdb string) ContainerStats {
+		t.Helper()
+		diskTestFile(t, dir, "cpu.stat", "usage_usec "+cpu+"\nuser_usec 1\nsystem_usec 2\n")
+		diskTestFile(t, dir, "io.stat", "8:0 "+sda+" rios=9 wios=9 dbytes=9 dios=9\n8:16 "+sdb+" rios=9 wios=9 dbytes=9 dios=9\n")
+		diskTestFile(t, procPath, "321/net/dev", "Inter-|\n face |\n    lo: 777 1 0 0 0 0 0 0 777 1 0 0 0 0 0 0\n"+
+			"  eth0: "+eth0+" 1 0 0 0 0 0 0\n  eth1: "+eth1+" 1 0 0 0 0 0 0\n")
+		return cc.readContainer(source, 2)
+	}
+	diskTestFile(t, dir, "memory.current", "700\n")
+	diskTestFile(t, dir, "memory.stat", "anon 5\ninactive_file 200\n")
+	diskTestFile(t, dir, "memory.max", "2000\n")
+
+	want := ContainerStats{ID: id[:12], Name: "db", MemUsed: 500, MemLimit: 2000, MemPct: 25}
+	if got := read("1000000", "100 1 0 0 0 0 0 0 1000", "10 1 0 0 0 0 0 0 20", "rbytes=1000 wbytes=5000", "rbytes=1 wbytes=2"); got != want {
+		t.Errorf("first reading %+v, want %+v", got, want)
+	}
+	want.CPUPct = 150 // 3 s of CPU in 2 s
+	want.NetRxBPS, want.NetTxBPS = 55, 110
+	want.DiskRBPS, want.DiskWBPS = 1500, 250
+	if got := read("4000000", "200 1 0 0 0 0 0 0 1200", "20 1 0 0 0 0 0 0 40", "rbytes=3000 wbytes=5400", "rbytes=1001 wbytes=102"); got != want {
+		t.Errorf("2 s later %+v, want %+v", got, want)
+	}
+	// Restarted under the same id, all counters start over.
+	want = ContainerStats{ID: id[:12], Name: "db", MemUsed: 500, MemLimit: 2000, MemPct: 25}
+	if got := read("5", "1 1 0 0 0 0 0 0 1", "1 1 0 0 0 0 0 0 1", "rbytes=1 wbytes=1", "rbytes=1 wbytes=1"); got != want {
+		t.Errorf("after the counters started over %+v, want %+v", got, want)
+	}
+}
+
 func TestContainerCollectorCgroupDetect(t *testing.T) {
 	// Temporarily clear auto-detect paths to force cgroup fallback
 	oldPaths := knownSocketPaths

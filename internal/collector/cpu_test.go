@@ -3,6 +3,7 @@ package collector
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"sync"
 	"testing"
 
@@ -86,28 +87,99 @@ func TestCollectCPU(t *testing.T) {
 	}
 }
 
-func TestCollectCPUTemp(t *testing.T) {
-	// 1. Test hwmon discovery
-	sysPath = "testdata/sys" // mocks our newly created sys/class/hwmon files
-
-	// A new collector discovers its sensors on first use.
-	c := New(config.GlobalConfig{}, config.CollectionConfig{}, config.ApplicationsConfig{}, "")
-	temp, _ := c.collectCPUTemperature()
-	// testdata/sys/class/hwmon/hwmon0/temp1_input contains "45123", so expect 45.12
-	if temp != 45.12 {
-		t.Errorf("expected 45.12, got %v", temp)
+// TestCPUPercentagesBetweenTwoReadings pins what each CPU figure is: the share
+// one state has of all the time that passed between two readings of /proc/stat.
+// Every column moves by an amount of its own, so none can stand in for another.
+// Guest time is within user and nice time and is not added to them again.
+func TestCPUPercentagesBetweenTwoReadings(t *testing.T) {
+	c := diskTestEnvironment(t)
+	for _, step := range []struct {
+		name, line string // user nice system idle iowait irq softirq steal guest guest_nice
+		want       CPUCoreStats
+	}{
+		{"first reading", "1000 1000 1000 1000 1000 1000 1000 1000 1000 1000", CPUCoreStats{}},
+		{"1000 ticks later", "1100 1020 1150 1500 1080 1030 1070 1050 1060 1010",
+			CPUCoreStats{User: 10, System: 15, IOWait: 8, IRQ: 3, SoftIRQ: 7, Steal: 5, Usage: 50}},
+		// The kernel lets iowait step back; the other states still count.
+		{"iowait stepping back", "1200 1020 1150 1620 1060 1030 1070 1050 1060 1010",
+			CPUCoreStats{User: 50, Usage: 40}},
+		{"no time passed", "1200 1020 1150 1620 1060 1030 1070 1050 1060 1010", CPUCoreStats{}},
+		{"counters start over", "10 0 10 100 0 0 0 0 0 0", CPUCoreStats{}},
+		{"after the reset", "20 0 40 160 0 0 0 0 0 0", CPUCoreStats{User: 10, System: 30, Usage: 40}},
+	} {
+		diskTestFile(t, procPath, "stat", "cpu  "+step.line+"\ncpu0 1 1 1 1 1 1 1 1 1 1\ncpu1 2 2 2 2 2 2 2 2 2 2\nctxt 7\n")
+		got := c.collectCPU(1)
+		if got.Total != step.want || got.NumCores != 2 {
+			t.Errorf("%s: %+v on %d cores, want %+v on 2", step.name, got.Total, got.NumCores, step.want)
+		}
 	}
+	// A CPU taken offline: the lines no longer match the last reading's.
+	diskTestFile(t, procPath, "stat", "cpu  120 0 40 160 0 0 0 0 0 0\ncpu0 1 1 1 1 1 1 1 1 1 1\n")
+	if got := c.collectCPU(1); got.Total != (CPUCoreStats{}) || got.NumCores != 1 {
+		t.Errorf("with a core offline: %+v on %d cores, want no percentages on 1", got.Total, got.NumCores)
+	}
+}
 
-	// 2. Test thermal_zone fallback
-	// Temporarily break hwmon so it falls back to thermal_zone0
-	sysPath = "testdata/sys_thermal_only"
-
-	c = New(config.GlobalConfig{}, config.CollectionConfig{}, config.ApplicationsConfig{}, "")
-	temp2, _ := c.collectCPUTemperature()
-	// If the fallback fails gracefully due to missing dir, it will return 0.
-	// To actually test fallback properly we would need to mock `sys_thermal_only`.
-	// For simplicity, let's just make sure it doesn't panic.
-	_ = temp2
+// TestCPUTemperatureOfEveryKindOfHost pins which of a host's sensors are the
+// CPU's, which of those is its temperature, and the critical temperature the
+// graph is scaled to. AMD's Tctl is offset for the fans' sake: where the chip
+// has physical sensors as well, it is left out.
+func TestCPUTemperatureOfEveryKindOfHost(t *testing.T) {
+	for _, tt := range []struct {
+		name    string
+		files   map[string]string // under /sys/class
+		want    float64
+		sensors []CPUTempSensor
+		tjMax   float64
+	}{
+		{"Intel", map[string]string{
+			"hwmon/hwmon0/name": "acpitz", "hwmon/hwmon0/temp1_input": "99000",
+			"hwmon/hwmon1/name": "coretemp", "hwmon/hwmon1/temp1_label": "Core 0", "hwmon/hwmon1/temp1_input": "48000", "hwmon/hwmon1/temp1_crit": "105000",
+			"hwmon/hwmon1/temp2_label": "Package id 0", "hwmon/hwmon1/temp2_input": "50129", "hwmon/hwmon1/temp2_crit": "100000",
+			"thermal/thermal_zone0/type": "x86_pkg_temp", "thermal/thermal_zone0/temp": "99000",
+		}, 50.13, []CPUTempSensor{{"Core 0", 48}, {"Package id 0", 50.13}}, 105},
+		{"AMD with a sensor on the chiplet", map[string]string{
+			"hwmon/hwmon0/name": "k10temp", "hwmon/hwmon0/temp1_label": "Tctl", "hwmon/hwmon0/temp1_input": "70000",
+			"hwmon/hwmon0/temp3_label": "Tccd1", "hwmon/hwmon0/temp3_input": "45500", "hwmon/hwmon0/temp3_crit": "-1",
+		}, 45.5, []CPUTempSensor{{"Tccd1", 45.5}}, 0},
+		{"AMD with one on the die", map[string]string{
+			"hwmon/hwmon0/name": "zenpower", "hwmon/hwmon0/temp1_label": "Tccd1", "hwmon/hwmon0/temp1_input": "45500",
+			"hwmon/hwmon0/temp2_label": "Tdie", "hwmon/hwmon0/temp2_input": "60000", "hwmon/hwmon0/temp3_label": "Tctl", "hwmon/hwmon0/temp3_input": "70000",
+		}, 60, []CPUTempSensor{{"Tccd1", 45.5}, {"Tdie", 60}}, 0},
+		{"a Threadripper, its Tctl 27 °C above the die", map[string]string{
+			"hwmon/hwmon0/name": "k10temp", "hwmon/hwmon0/temp1_label": "Tdie", "hwmon/hwmon0/temp1_input": "60000",
+			"hwmon/hwmon0/temp2_label": "Tctl", "hwmon/hwmon0/temp2_input": "87000",
+		}, 60, []CPUTempSensor{{"Tdie", 60}}, 0},
+		{"AMD with Tctl alone", map[string]string{
+			"hwmon/hwmon0/name": "k10temp", "hwmon/hwmon0/temp1_input": "30000", "hwmon/hwmon0/temp2_label": "Tctl", "hwmon/hwmon0/temp2_input": "70000",
+			"hwmon/hwmon0/temp3_input": "unreadable",
+		}, 70, []CPUTempSensor{{"k10temp_temp1", 30}, {"Tctl", 70}}, 0},
+		{"a Raspberry Pi", map[string]string{
+			"hwmon/hwmon0/name": "cpu_thermal", "hwmon/hwmon0/temp1_input": "55456",
+		}, 55.46, []CPUTempSensor{{"cpu_thermal_temp1", 55.46}}, 0},
+		{"thermal zones, one of them the CPU's", map[string]string{
+			"thermal/cooling_device0/type": "cpu", "thermal/cooling_device0/temp": "99000",
+			"thermal/thermal_zone0/type": "acpitz", "thermal/thermal_zone0/temp": "30000", "thermal/thermal_zone1/type": "x86_pkg_temp", "thermal/thermal_zone1/temp": "61000",
+		}, 61, []CPUTempSensor{{"x86_pkg_temp", 61}}, 0},
+		{"the thermal zones of an ARM chip", map[string]string{
+			"thermal/thermal_zone0/type": "gpu-thermal", "thermal/thermal_zone0/temp": "99000", "thermal/thermal_zone1/type": "cpu-thermal", "thermal/thermal_zone1/temp": "55000",
+		}, 55, []CPUTempSensor{{"cpu-thermal", 55}}, 0},
+		{"thermal zones, none named for the CPU", map[string]string{
+			"thermal/thermal_zone0/type": "soc", "thermal/thermal_zone0/temp": "40000", "thermal/thermal_zone1/type": "gpu", "thermal/thermal_zone1/temp": "99000",
+		}, 40, []CPUTempSensor{{"thermal_zone0", 40}}, 0},
+		{"a virtual machine without sensors", nil, 0, nil, 0},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			c := diskTestEnvironment(t)
+			for name, value := range tt.files {
+				diskTestFile(t, sysPath, "class/"+name, value+"\n")
+			}
+			got, sensors := c.collectCPUTemperature()
+			if got != tt.want || !slices.Equal(sensors, tt.sensors) || c.DetectTjMax() != tt.tjMax {
+				t.Errorf("%v °C of %v, critical at %v; want %v °C of %v, critical at %v", got, sensors, c.DetectTjMax(), tt.want, tt.sensors, tt.tjMax)
+			}
+		})
+	}
 }
 
 // TestCPUTempSensorsDiscoveredOnceAcrossGoroutines: the collection loop and

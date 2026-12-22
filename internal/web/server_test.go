@@ -2,6 +2,7 @@ package web
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -16,6 +17,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -538,6 +540,39 @@ func TestHandleConfigSendsEveryGraphBound(t *testing.T) {
 		if b, ok := got.Graphs[key]; !ok || b.Mode != "on" || b.Value != want {
 			t.Errorf("graphs.%s = %+v (present %v), want on/%v", key, b, ok, want)
 		}
+	}
+}
+
+// TestHandleConfigDescribesCustomMetrics: the dashboard draws a chart for each
+// configured group, with the unit and maximum of each of its metrics.
+func TestHandleConfigDescribesCustomMetrics(t *testing.T) {
+	c := collector.New(config.GlobalConfig{}, config.CollectionConfig{}, config.ApplicationsConfig{
+		Custom: map[string][]config.CustomMetricConfig{
+			"rack":  {{Name: "inlet", Unit: "°C", Max: 60}, {Name: "fan", Unit: "rpm"}},
+			"queue": {{Name: "waiting", Max: 500}},
+		},
+	}, t.TempDir())
+	s := NewServer(config.WebConfig{}, config.GlobalConfig{}, c, nil, t.TempDir(), config.OllamaConfig{})
+	rec := httptest.NewRecorder()
+	s.handleConfig(rec, httptest.NewRequest(http.MethodGet, "/api/config", nil))
+
+	type metric struct {
+		Name string  `json:"name"`
+		Unit string  `json:"unit"`
+		Max  float64 `json:"max"`
+	}
+	var got struct {
+		CustomMetrics map[string][]metric `json:"custom_metrics"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+		t.Fatalf("decoding /api/config: %v", err)
+	}
+	want := map[string][]metric{
+		"rack":  {{"inlet", "°C", 60}, {"fan", "rpm", 0}},
+		"queue": {{"waiting", "", 500}},
+	}
+	if !reflect.DeepEqual(got.CustomMetrics, want) {
+		t.Errorf("custom_metrics = %+v, want %+v", got.CustomMetrics, want)
 	}
 }
 
@@ -1183,6 +1218,56 @@ func TestHandleHistoryTierHint(t *testing.T) {
 	for _, bad := range []string{"&tier=-1", "&tier=one", "&tier=1.5"} {
 		if code, _ := query(bad); code != http.StatusBadRequest {
 			t.Errorf("%s: status %d, want 400", bad, code)
+		}
+	}
+}
+
+// TestHandleHistoryReadsItsQuery: a time that is none, or a range backwards or
+// over 31 days, is refused with a reason; the number of points is brought into
+// range. Each request gives its slot back, or a dashboard's third would wait.
+func TestHandleHistoryReadsItsQuery(t *testing.T) {
+	store, err := storage.NewStore(config.StorageConfig{
+		Directory: t.TempDir(),
+		Tiers:     []config.TierConfig{{Resolution: time.Second, MaxBytes: 1 << 20}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = store.Close() }()
+	base := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	for i := range 40 {
+		if err := store.WriteSample(&collector.Sample{Timestamp: base.Add(time.Duration(i) * time.Second)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	s := NewServer(config.WebConfig{}, config.GlobalConfig{}, nil, store, t.TempDir(), config.OllamaConfig{})
+	const minute = "from=2026-01-01T00:00:00Z&to=2026-01-01T00:01:00Z"
+	for _, tt := range []struct {
+		query, want string // the error, or how many samples
+	}{
+		{"from=yesterday", "invalid 'from' time"},
+		{"to=2026-01-01", "invalid 'to' time"},
+		{"from=2026-01-01T00:01:00Z&to=2026-01-01T00:00:00Z", "time range inverted"},
+		{"from=2026-01-01T00:00:00Z&to=2026-02-01T00:00:01Z", "time range too large; maximum is 31 days"},
+		{"from=2026-01-01T00:00:00Z&to=2026-02-01T00:00:00Z", "1"}, // all in one bucket
+		{minute, "40"},
+		{minute + "&points=many", "40"},
+		{minute + "&points=2", "2"},
+		{minute + "&points=0", "1"},
+		{minute + "&points=-7", "1"},
+		{"to=2026-01-01T00:05:00Z", "40"}, // the five minutes before
+	} {
+		rec := httptest.NewRecorder()
+		s.handleHistory(rec, httptest.NewRequest(http.MethodGet, "/api/history?"+tt.query, nil))
+		var body struct {
+			Error   string            `json:"error"`
+			Samples []json.RawMessage `json:"samples"`
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+			t.Fatalf("%s: %v in %s", tt.query, err, rec.Body)
+		}
+		if got := cmp.Or(body.Error, strconv.Itoa(len(body.Samples))); got != tt.want || (rec.Code == http.StatusBadRequest) != (body.Error != "") {
+			t.Errorf("%s: %d %s, want %s", tt.query, rec.Code, got, tt.want)
 		}
 	}
 }

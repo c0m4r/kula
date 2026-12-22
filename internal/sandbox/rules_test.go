@@ -212,7 +212,9 @@ func TestUnixSocketGrants(t *testing.T) {
 		{filepath.Join(open, "mysql.sock"), filepath.Join(open, "mysql.sock")},
 		{"/run/docker.sock", "/run/docker.sock"},
 		{"/tmp/.s.PGSQL.5432", "/tmp/.s.PGSQL.5432"},
-		{"/run/user/1000/docker.sock", "/run/user/1000/docker.sock"},
+		// A user nobody is: the directory of one who is logged in is closed
+		// to the others, and the grant would fail.
+		{"/run/user/4000000000/docker.sock", "/run/user/4000000000/docker.sock"},
 		{"/run/systemd/private", "/run/systemd/private"},
 	} {
 		rs := &ruleset{}

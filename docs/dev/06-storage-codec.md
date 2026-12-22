@@ -132,8 +132,8 @@ Data/Min/Max variable block: `version:u8` (`1`), then the v1 block `retrans_ps:f
 means a new version with a larger block; an unknown version is a decode error, as for power
 supplies and disk IDs. Records written before 0.22.0 lack the flag and decode the rate as `0`,
 as they always did; older binaries cannot read the extended rollup records, so keep a backup if
-you may downgrade. `TestCodecPersistsEveryAggregatedNumericField` fails for any numeric field
-with an `agg` policy that does not survive encode → decode, which is how this gap went unseen.
+you may downgrade. `TestCodecPersistsEveryField` fails for any field that does not survive
+encode → decode, which is how this gap went unseen.
 
 ## Contributing statistics extension
 
@@ -216,6 +216,10 @@ belongs in its `Ring` class too.
 
 - [`codec_test.go`](../../internal/storage/codec_test.go) — round-trip encode/decode, version
   dispatch, old-record skip behavior.
+- [`codec_persistence_test.go`](../../internal/storage/codec_persistence_test.go) —
+  `TestCodecPersistsEveryField`: no field of a sample is lost between encode and decode.
+- [`section_version_test.go`](../../internal/storage/section_version_test.go) — sections with the
+  layout of an earlier release still decode, and those behind them are found.
 - [`codec_fuzz_test.go`](../../internal/storage/codec_fuzz_test.go) — `FuzzDecodeSample`, with a
   seed corpus under `testdata/fuzz/`. The decoder must never panic on malformed input.
 - [`codec_alloc_test.go`](../../internal/storage/codec_alloc_test.go) — a section's count

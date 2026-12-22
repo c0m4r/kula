@@ -3,11 +3,15 @@ package backup
 import (
 	"bytes"
 	"compress/gzip"
+	"context"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"kula/internal/config"
@@ -28,6 +32,20 @@ func (f *fakeStore) SnapshotTier(i int, dst io.WriterAt) (int64, error) {
 	data := bytes.Repeat([]byte{byte('0' + i)}, 1024)
 	n, err := dst.WriteAt(data, 0)
 	return int64(n), err
+}
+
+// failsAt is a fakeStore whose every snapshot fails in one minute of the day,
+// as in "10:30".
+type failsAt struct {
+	*fakeStore
+	minute string
+}
+
+func (f failsAt) SnapshotTier(i int, dst io.WriterAt) (int64, error) {
+	if time.Now().Format("15:04") == f.minute {
+		return 0, fmt.Errorf("induced failure at %s", f.minute)
+	}
+	return f.fakeStore.SnapshotTier(i, dst)
 }
 
 func newSched(t *testing.T, store Snapshotter, cfg config.BackupConfig) (*Scheduler, string) {
@@ -163,6 +181,73 @@ func TestRunBackupFailureLeavesNoPartial(t *testing.T) {
 	}
 	if _, err := os.Stat(runDir + tmpSuffix); !os.IsNotExist(err) {
 		t.Errorf("failed run must clean up its temp dir")
+	}
+}
+
+func TestNewRefusesASettingItCannotFollow(t *testing.T) {
+	for want, cfg := range map[string]config.BackupConfig{
+		"backup.cron":    {Cron: "every night", MaxTier: 1},
+		"backup.maxtier": {Cron: "0 0 * * *", MaxTier: 0},
+	} {
+		if s, err := New(&fakeStore{tiers: 1}, t.TempDir(), cfg); err == nil || s != nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("New(%+v) = %v, %v, want an error naming %s", cfg, s, err, want)
+		}
+	}
+}
+
+// TestRunFollowsTheSchedule lets the scheduler itself run for an hour of the
+// test's own clock, started within a minute. It makes the backup directory,
+// backs up once in each minute the schedule names, stamped with that minute,
+// goes on after a run that failed, prunes as it goes and ends when told to.
+func TestRunFollowsTheSchedule(t *testing.T) {
+	for _, tt := range []struct {
+		name      string
+		retention time.Duration
+		failAt    string // this run fails
+		want      []string
+	}{
+		{"every quarter of an hour", 0, "", []string{"10:15", "10:30", "10:45", "11:00"}},
+		{"a run that fails", 0, "10:30", []string{"10:15", "10:45", "11:00"}},
+		{"kept for half an hour", 30 * time.Minute, "", []string{"10:30", "10:45", "11:00"}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				// The first run falls on the first minute after the start.
+				start := time.Date(2030, 6, 4, 10, 14, 40, 0, time.Local)
+				time.Sleep(time.Until(start))
+				dir := t.TempDir()
+				s, err := New(failsAt{&fakeStore{tiers: 1, fail: -1}, tt.failAt}, dir, config.BackupConfig{Cron: "*/15 * * * *", MaxTier: 1, RetentionDur: tt.retention})
+				if err != nil {
+					t.Fatal(err)
+				}
+
+				ctx, cancel := context.WithCancel(t.Context())
+				stopped := make(chan struct{})
+				go func() {
+					defer close(stopped)
+					s.Run(ctx)
+				}()
+				time.Sleep(time.Hour)
+				cancel()
+				<-stopped
+
+				entries, err := os.ReadDir(filepath.Join(dir, "backup"))
+				if err != nil {
+					t.Fatalf("the backup directory: %v", err)
+				}
+				var got []string
+				for _, entry := range entries {
+					at, err := time.ParseInLocation(runDirLayout, entry.Name(), time.Local)
+					if err != nil || at.Second() != 0 || at.Format(time.DateOnly) != "2030-06-04" {
+						t.Errorf("a run left %s", entry.Name())
+					}
+					got = append(got, at.Format("15:04"))
+				}
+				if !slices.Equal(got, tt.want) {
+					t.Errorf("backups of %q, want %q", got, tt.want)
+				}
+			})
+		})
 	}
 }
 

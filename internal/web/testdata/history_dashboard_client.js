@@ -81,12 +81,21 @@ check(!state.dataBuffer.length, 'A late history response restored expired sessio
 window.fetch = (url, options) => String(url).endsWith('/api/login')
     ? Promise.resolve(new Response(JSON.stringify({ csrf_token: 'fresh-token' })))
     : authFetch(url, options);
+// Translations can need a session too: signing in loads them, applies them to
+// the page and tells the modules, all before the live stream opens.
+const translatedNode = document.querySelector('[data-i18n]');
+let languageEvents = 0;
+document.addEventListener('kula-i18n-changed', () => { languageEvents++; });
+i18n.translations = {};
+translatedNode.textContent = '';
 document.getElementById('login-user').value = 'operator';
 document.getElementById('login-pass').value = 'fixture-password';
 document.getElementById('login-form').dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
 for (let i = 0; !state.ws && i < 500; i++) await pause(10);
 check(state.ws && state.ws !== expiredSocket && state.csrfToken === 'fresh-token',
     'Signing in after expiry did not open a new session');
+check(translatedNode.textContent && translatedNode.textContent === i18n.translations[translatedNode.dataset.i18n] &&
+    languageEvents === 1, 'Signing in did not translate the page');
 state.ws.readyState = WebSocket.OPEN;
 state.ws.onopen();
 for (let i = 0; state.loadingHistory && i < 500; i++) await pause(10);
@@ -479,7 +488,8 @@ data.updateAllCharts();
 await frame();
 check(!document.querySelector('.btn-chart-data'), 'Data controls enabled by default');
 check(!document.querySelector('.chart-data-panel'), 'Data panel created without opt-in');
-check(cpu.canvas.hasAttribute('aria-describedby') && cpu.canvas.tabIndex === 0, 'Basic accessibility is missing');
+check(cpu.canvas.hasAttribute('aria-describedby') && cpu.canvas.hasAttribute('aria-keyshortcuts') &&
+    cpu.canvas.tabIndex === 0, 'Basic accessibility is missing');
 const checkbox = document.getElementById('set-chart-data-controls');
 checkbox.checked = true; checkbox.dispatchEvent(new Event('change', { bubbles: true }));
 check(document.querySelector('.btn-chart-data'), 'Data opt-in failed');
@@ -604,6 +614,19 @@ await frame();
     narrow.resize();
     data.updateAllCharts();
     await frame();
+}
+// The time axis, the choice kept and its two buttons follow Local/UTC.
+{
+    const ticks = () => cpu.scales.x.ticks.map(tick => tick.label).join();
+    const localTicks = ticks();
+    for (const zone of ['utc', 'local']) {
+        document.querySelector(`[data-time-zone="${zone}"]`).click();
+        await frame();
+        check((ticks() === localTicks) === (zone === 'local'), `The time axis did not follow the ${zone} choice: ${ticks()}`);
+        check(localStorage.getItem('kula_time_zone') === zone, `The ${zone} choice was not kept`);
+        check(['utc', 'local'].every(other => document.querySelector(`[data-time-zone="${other}"]`)
+            .getAttribute('aria-pressed') === String(other === zone)), `The Local/UTC buttons do not show ${zone}`);
+    }
 }
 document.getElementById('btn-settings').click();
 const zoneRow = document.querySelector('.settings-time-zone');
@@ -906,6 +929,36 @@ for (const scenario of [
         `${scenario.name}: obsolete zoom issued an extra history request`);
 }
 
+// The header's buttons: Zoom out doubles the window, Back and Forward walk the
+// views chosen, and Live returns to the last preset, as a double click on any
+// chart does. Screen readers get the summary of the view shown.
+{
+    const summary = document.getElementById(cpu.canvas.getAttribute('aria-describedby'));
+    const shown = () => state.timeRange ?? `${(state.customTo - state.customFrom) / 3600000} h`;
+    controls.setTimeRange(3600);
+    await historySettled();
+    controls.setCustomRange(newerFrom, newerTo);
+    await historySettled();
+    for (const [name, press, view] of [
+        ['Zoom out', () => document.getElementById('btn-zoom-out').click(), '24 h'],
+        ['Back', () => document.getElementById('btn-history-back').click(), '12 h'],
+        ['Back', () => document.getElementById('btn-history-back').click(), 3600],
+        ['Forward', () => document.getElementById('btn-history-forward').click(), '12 h'],
+        ['Live', () => document.getElementById('btn-live').click(), 3600],
+        ['Back', () => document.getElementById('btn-history-back').click(), '12 h'],
+        ['Double click', () => cpu.canvas.dispatchEvent(new MouseEvent('dblclick', { bubbles: true })), 3600],
+    ]) {
+        const before = summary.textContent;
+        press();
+        await historySettled();
+        await frame();
+        check(shown() === view, `${name} showed ${shown()} instead of ${view}`);
+        check(summary.textContent !== before, `${name} left the summary of the view before: ${before}`);
+    }
+    controls.setCustomRange(newerFrom, newerTo);
+    await historySettled();
+}
+
 // Live device discovery must not relabel or rebuild a frozen historical view.
 await data.fetchCustomHistory(state.customFrom, state.customTo);
 const savedLiveSample = state.lastSample;
@@ -1142,6 +1195,46 @@ for (let i = 0; i < 50; i++) {
 check(state.dataBuffer === frozen && cpu.data.datasets[1].data.length === frozenPoints, 'Live stream modified a custom range');
 chartUpdates.plotWidth = plotWidth;
 
+// What is painted behind the lines: the band between the extrema, the time
+// without observations, and nothing else. Three seconds in every twelve were
+// observed here.
+{
+    const from = Date.parse('2026-09-05T09:00:00Z');
+    const paintFetch = window.fetch;
+    window.fetch = async (url, options) => {
+        const response = await paintFetch(url, options);
+        if (!String(url).includes('/api/history?')) return response;
+        const payload = await response.json();
+        payload.samples = payload.samples.slice(0, 12).map((item, index) => {
+            const end = from + (index + Math.floor(index / 3) * 9) * 1000;
+            item.ts = item.data.ts = item.bucket_end = new Date(end).toISOString();
+            item.bucket_start = new Date(end - 1000).toISOString();
+            for (const [block, used] of [[item.data, 40], [item.min, 30], [item.max, 70]]) {
+                Object.assign(block.cpu.total, { usage: used, user: 1, system: 1 });
+            }
+            return item;
+        });
+        Object.assign(payload, { resolution: '1s', source_resolution: '1s' });
+        return new Response(JSON.stringify(payload), { status: 200, headers: { 'Content-Type': 'application/json' } });
+    };
+    state.customFrom = new Date(from);
+    state.customTo = new Date(from + 38000);
+    await data.fetchCustomHistory(state.customFrom, state.customTo);
+    window.fetch = paintFetch;
+    cpu.canvas.scrollIntoView({ behavior: 'instant', block: 'center' });
+    await frame();
+    cpu.update('none');
+    const { x, y } = cpu.scales;
+    const painted = (second, value) => cpu.ctx.getImageData(
+        Math.round(x.getPixelForValue(from + second * 1000) * cpu.currentDevicePixelRatio),
+        Math.round(y.getPixelForValue(value) * cpu.currentDevicePixelRatio), 1, 1).data[3] > 0;
+    // Seconds 12 to 14 were observed, 15 to 23 were not; the grid is at the tens.
+    check(painted(13, 55) && painted(13, 33), 'The band between Min and Max is not painted');
+    check(!painted(13, 85) && !painted(13, 15), 'Something is painted outside the band');
+    check(painted(19, 85) && painted(19, 15), 'The time without observations is not shaded');
+    check(cpu.getDatasetMeta(4).dataset.options.tension === 0, 'A curve shows values nobody measured');
+}
+
 // Physical identities survive kernel-name swaps in selectors, normal charts,
 // split charts and extrema. Legacy samples must produce a gap for a stable ID.
 const gapItemCount = state.dataBuffer.length;
@@ -1346,6 +1439,8 @@ bucketedView = false;
 await data.fetchHistory(300);
 check(state.currentAggregation === 'avg' && state.suspendedAggregation === 'max' && state.historyViewEnd === null,
     'A data-only native preset did not fall back to streaming Avg');
+check(state.charts.cpu.data.datasets.every(dataset => !dataset.$kulaEnvelope),
+    'Extrema the server did not call valid were drawn');
 await pushLive();
 check(liveTotal.data.at(-1).x === liveNow && Number.isFinite(liveTotal.data.at(-1).y),
     'A native raw preset stopped streaming live samples');
@@ -1501,6 +1596,17 @@ check(!document.getElementById('card-memory').classList.contains('focus-selected
 focusMode.toggleFocusMode();
 await settleHistory();
 check(!state.focusMode && sameIds(allCardIds(), withLateBattery), 'Leaving Focus mode after a selection moved cards');
+
+// Done with nothing selected leaves Focus mode, and a reload does not return to it.
+state.focusVisible = ['card-cpu'];
+localStorage.setItem('kula_focus_visible', JSON.stringify(state.focusVisible));
+focusMode.toggleFocusMode();
+document.getElementById('card-cpu').click();
+document.getElementById('btn-focus-done').click();
+await settleHistory();
+check(!state.focusMode && !state.focusSelecting && state.focusVisible === null &&
+    localStorage.getItem('kula_focus_visible') === null && !document.getElementById('focus-bar') &&
+    sameIds(allCardIds(), withLateBattery), 'Done with nothing selected did not leave Focus mode');
 
 // Re-created cards come back in the same places, whatever order they arrive in.
 initCharts();

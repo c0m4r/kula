@@ -580,3 +580,22 @@ func TestQueriesBoundRawDurations(t *testing.T) {
 		}
 	}
 }
+
+// TestRollupFragmentTakesItsShare: a record that crosses a window's edge gives
+// each side its part of the time it covers and of the weights of its means,
+// and keeps its own.
+func TestRollupFragmentTakesItsShare(t *testing.T) {
+	end := time.Date(2026, 9, 6, 12, 0, 4, 0, time.UTC)
+	for _, covered := range []time.Duration{4 * time.Second, 2 * time.Second} { // all of its 4 s, or half
+		record := &AggregatedSample{Timestamp: end, Duration: covered, Data: makeSampleWithCPU(end, 30),
+			MeanStats: map[string]meanAccumulator{"metric": {Sum: 100, Weight: 2}}}
+		part := rollupFragment(record, end.Add(-4*time.Second), end.Add(-3*time.Second), 4*time.Second)
+		if !part.Timestamp.Equal(end.Add(-3*time.Second)) || part.Duration != covered/4 || part.Data != record.Data ||
+			part.MeanStats["metric"] != (meanAccumulator{Sum: 25, Weight: 0.5}) {
+			t.Errorf("a quarter of %v: ends %v, covers %v, means %v", covered, part.Timestamp, part.Duration, part.MeanStats)
+		}
+		if record.Duration != covered || record.MeanStats["metric"] != (meanAccumulator{Sum: 100, Weight: 2}) {
+			t.Errorf("the record itself changed: %v, %v", record.Duration, record.MeanStats)
+		}
+	}
+}

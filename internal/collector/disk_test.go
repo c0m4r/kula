@@ -209,3 +209,40 @@ func TestCollectFileSystemsUnescapesMountPaths(t *testing.T) {
 		t.Fatalf("filesystems = %+v, want %q measured", fs, mount)
 	}
 }
+
+// TestLimitsDetectedForTheGraphs: with "auto", a graph is scaled to what the
+// hardware can do: the speeds of the physical links that are up, added up, and
+// the highest critical temperature of any disk, wherever its driver puts it.
+func TestLimitsDetectedForTheGraphs(t *testing.T) {
+	c := diskTestEnvironment(t)
+	if speed, temp := c.DetectLinkSpeed(), c.DetectDiskTjMax(); speed != 0 || temp != 0 {
+		t.Errorf("a host that says nothing: %v Mbps, %v °C, want 0 for both", speed, temp)
+	}
+	for name, link := range map[string][2]string{
+		"eth0": {"up", "1000"}, "eth1": {"up", "2500"}, "eth2": {"down", "10000"}, "wlan0": {"up", "-1"}, "lo": {"up", "10000"},
+		"veth1": {"up", "10000"}, "docker0": {"up", "10000"}, "br-1": {"up", "10000"}, "virbr0": {"up", "10000"},
+		"vnet0": {"up", "10000"}, "tap0": {"up", "10000"}, "tun0": {"up", "10000"},
+	} {
+		diskTestFile(t, sysPath, "class/net/"+name+"/operstate", link[0]+"\n")
+		diskTestFile(t, sysPath, "class/net/"+name+"/speed", link[1]+"\n")
+	}
+	if got := c.DetectLinkSpeed(); got != 3500 {
+		t.Errorf("link speed %v Mbps, want 3500", got)
+	}
+	for _, step := range []struct {
+		file, crit string
+		want       float64
+	}{
+		{"fd0/device/hwmon/hwmon1/temp1_crit", "99000", 0}, // a floppy
+		{"sda/device/hwmon/hwmon2/temp1_crit", "70000", 70},
+		{"nvme0n1/device/device/hwmon/hwmon3/temp1_crit", "84850", 84.85},
+		{"nvme1n1/device/hwmon4/temp2_crit", "90000", 90},
+		{"nvme1n1/device/hwmon4/temp1_crit", "81850", 90},
+		{"nvme1n1/device/hwmon4/temp3_crit", "-273150", 90}, // not known
+	} {
+		diskTestFile(t, sysPath, "class/block/"+step.file, step.crit+"\n")
+		if got := c.DetectDiskTjMax(); got != step.want {
+			t.Errorf("with %s at %s: %v °C, want %v", step.file, step.crit, got, step.want)
+		}
+	}
+}

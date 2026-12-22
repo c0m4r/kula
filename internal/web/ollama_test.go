@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"os/exec"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -307,6 +308,46 @@ func TestHandleOllamaModels_Integration(t *testing.T) {
 	}
 	if result.Models[0] != "llama3:latest" {
 		t.Errorf("unexpected first model: %q", result.Models[0])
+	}
+}
+
+// TestModelsOfAnOpenAICompatibleBackend: a server without Ollama's own API
+// (llama.cpp, vLLM, LM Studio) lists its models at /v1/models. It is asked
+// there at once from then on, and a chat may run on a model it listed.
+func TestModelsOfAnOpenAICompatibleBackend(t *testing.T) {
+	var asked []string // one request at a time
+	backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		asked = append(asked, r.URL.Path)
+		switch r.URL.Path {
+		case "/v1/models":
+			_, _ = fmt.Fprint(w, `{"object":"list","data":[{"id":"qwen3-8b"},{"id":""},{"id":"gemma-3-4b"}]}`)
+		case "/v1/chat/completions":
+			var body struct {
+				Model string `json:"model"`
+			}
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			_, _ = fmt.Fprintf(w, "data: {\"choices\":[{\"delta\":{\"content\":%q},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n", "I am "+body.Model)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer backend.Close()
+	srv := &Server{ollama: newOllamaClient(config.OllamaConfig{Enabled: true, URL: backend.URL, Model: "qwen3-8b", Timeout: "5s"})}
+
+	for range 2 {
+		rec := httptest.NewRecorder()
+		srv.handleOllamaModels(rec, httptest.NewRequest(http.MethodGet, "/api/ollama/models", nil))
+		if want := `{"models":["qwen3-8b","gemma-3-4b"]}`; rec.Code != http.StatusOK || strings.TrimSpace(rec.Body.String()) != want {
+			t.Fatalf("models: %d %s, want %s", rec.Code, rec.Body, want)
+		}
+	}
+	rec := httptest.NewRecorder()
+	srv.handleOllamaChat(rec, httptest.NewRequest(http.MethodPost, "/api/ollama/chat", strings.NewReader(`{"prompt":"x","model":"gemma-3-4b"}`)))
+	if events, want := sseStream(t, rec.Body.String()), []sseEvent{{"model", "gemma-3-4b"}, {"message", "I am gemma-3-4b"}, {"done", ""}}; !slices.Equal(events, want) {
+		t.Errorf("chat events %q, want %q", events, want)
+	}
+	if want := []string{"/api/tags", "/v1/models", "/v1/models", "/v1/chat/completions"}; !slices.Equal(asked, want) {
+		t.Errorf("the backend was asked for %q, want %q", asked, want)
 	}
 }
 
@@ -1045,6 +1086,67 @@ func TestChatStreamFramesModelOutputAsJSON(t *testing.T) {
 	}
 }
 
+// TestChatReachesTheBrowserAsTheModelWritesIt: each part of an answer is sent
+// on when the backend sends it, through the whole handler chain with the access
+// log on, whose response writer must pass the flushes on.
+func TestChatReachesTheBrowserAsTheModelWritesIt(t *testing.T) {
+	received := make(chan struct{})
+	backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/chat" {
+			http.NotFound(w, r)
+			return
+		}
+		_, _ = fmt.Fprintln(w, `{"message":{"content":"first part"},"done":false}`)
+		_ = http.NewResponseController(w).Flush()
+		select { // the rest of the answer waits until the browser has this part
+		case <-received:
+			_, _ = fmt.Fprintln(w, `{"message":{"content":"second part"},"done":true}`)
+		case <-r.Context().Done():
+		}
+	}))
+	defer backend.Close()
+
+	s := NewServer(config.WebConfig{
+		UI:                true,
+		EnableCompression: true,
+		Logging:           config.LogConfig{Enabled: true, Level: "access"},
+	}, config.GlobalConfig{}, &collector.Collector{}, nil, t.TempDir(),
+		config.OllamaConfig{Enabled: true, URL: backend.URL, Model: "llama3", Timeout: "30s"})
+	ts := httptest.NewServer(s.buildHandler())
+	defer ts.Close()
+
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, ts.URL+"/api/ollama/chat", strings.NewReader(`{"prompt":"x"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := ts.Client().Do(req)
+	if err != nil {
+		t.Fatalf("no response while the model was still answering: %v", err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	var stream strings.Builder
+	buf := make([]byte, 4096)
+	for !strings.Contains(stream.String(), "first part") {
+		n, err := resp.Body.Read(buf)
+		stream.Write(buf[:n])
+		if err != nil {
+			t.Fatalf("the first part did not arrive before the answer was complete: %v (got %q)", err, stream.String())
+		}
+	}
+	close(received)
+	rest, err := io.ReadAll(resp.Body)
+	if err != nil {
+		t.Fatalf("reading the rest of the answer: %v", err)
+	}
+	stream.Write(rest)
+	events := sseStream(t, stream.String())
+	if want := []sseEvent{{"model", "llama3"}, {"message", "first part"}, {"message", "second part"}, {"done", ""}}; !slices.Equal(events, want) {
+		t.Errorf("events %q, want %q", events, want)
+	}
+}
+
 // TestOllamaBackendErrorsStayInTheLog: a failing backend's detail (its
 // loopback address and port, its answer) goes to the server log, escaped and
 // once per reason for the model list; the client gets a generic error.
@@ -1317,6 +1419,84 @@ func TestFormatMetricsData_NetworkTruncation(t *testing.T) {
 	// eth10 is the first one that should be truncated.
 	if strings.Contains(out, fmt.Sprintf("eth%d", ollamaToolMaxItems)) {
 		t.Errorf("expected eth%d to be truncated, got %q", ollamaToolMaxItems, out)
+	}
+}
+
+// TestGetMetricsReadsWhatIsStored gives the model, through its tool, every
+// resource of a sample in the store, and pins each figure to its column and
+// unit. A window without samples is said to have no data.
+func TestGetMetricsReadsWhatIsStored(t *testing.T) {
+	store, err := storage.NewStore(config.StorageConfig{
+		Directory: t.TempDir(),
+		Tiers:     []config.TierConfig{{Resolution: time.Second, MaxBytes: 1 << 20}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = store.Close() }()
+	at := time.Now().Add(-10 * time.Minute).Truncate(time.Second)
+	if err := store.WriteSample(&collector.Sample{
+		Timestamp: at,
+		CPU:       collector.CPUStats{Total: collector.CPUCoreStats{Usage: 42}},
+		LoadAvg:   collector.LoadAvg{Load1: 1.25, Load5: 2.5, Load15: 3.75},
+		Memory:    collector.MemoryStats{Total: 16 << 30, Used: 4 << 30, UsedPercent: 25},
+		Swap:      collector.SwapStats{Total: 8 << 30, Used: 1 << 30, UsedPercent: 12.5},
+		Network:   collector.NetworkStats{Interfaces: []collector.NetInterface{{Name: "eth0", RxMbps: 10.5, TxMbps: 2.25}, {Name: "wlan0"}}},
+		Disks: collector.DiskStats{
+			Devices:     []collector.DiskDevice{{Name: "sda", ReadBytesPS: 3_000_000, WriteBytesPS: 500_000, Utilization: 7.5}},
+			FileSystems: []collector.FileSystemInfo{{MountPoint: "/", Total: 100 << 30, Used: 30 << 30, UsedPct: 30}},
+		},
+		GPU: []collector.GPUStats{{Name: "RTX 4070", LoadPct: 80, VRAMUsed: 1, VRAMTotal: 4, VRAMUsedPct: 25}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	srv := &Server{store: store}
+	want := map[string]string{
+		"cpu":        "Time,CPU%\n@,42.0\n",
+		"memory":     "Time,Used%,Used_GiB,Total_GiB\n@,25.0,4.00,16.00\n",
+		"swap":       "Time,Swap_Used%\n@,12.5\n",
+		"load":       "Time,Load1,Load5,Load15\n@,1.25,2.50,3.75\n",
+		"network":    "Time,Interface,RxMbps,TxMbps\n@,eth0,10.50,2.25\n@,wlan0,0.00,0.00\n",
+		"disk_io":    "Time,Device,Read_MBps,Write_MBps,Util%\n@,sda,3.00,0.50,7.5\n",
+		"disk_space": "Time,MountPoint,Used%,Used_GiB,Total_GiB\n@,/,30.0,30.00,100.00\n",
+		"gpu":        "Time,GPU,Load%,VRAM%\n@,RTX 4070,80.0,25.0\n",
+	}
+	for _, resource := range metricsToolResources {
+		out, ok := srv.executeGetMetrics(json.RawMessage(`{"resource":"` + resource + `","from":"-20m"}`))
+		header, table, _ := strings.Cut(out, "\n")
+		// The time of day, or with the date when the range crosses midnight.
+		table = strings.NewReplacer(at.Local().Format(metricsLayoutDate), "@", at.Local().Format(metricsLayoutYear), "@", at.Local().Format(metricsLayoutTime), "@").Replace(table)
+		if !ok || !strings.HasPrefix(header, "# "+resource+" ") || table != want[resource] {
+			t.Errorf("%s (data=%t):\n%s\nwant the table\n%s", resource, ok, out, want[resource])
+		}
+	}
+	if out, ok := srv.executeGetMetrics(json.RawMessage(`{"resource":"cpu","from":"-5m"}`)); ok || !strings.Contains(out, "no data available") {
+		t.Errorf("a window without samples: %q (data=%t), want no data", out, ok)
+	}
+
+	// The same through a chat whose model asks for it.
+	var given string
+	backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body ollamaChatRequest
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		if last := body.Messages[len(body.Messages)-1]; last.Role == "tool" {
+			given = last.Content
+			_, _ = fmt.Fprintln(w, `{"message":{"content":"fine"},"done":true}`)
+			return
+		}
+		_, _ = fmt.Fprintln(w, `{"message":{"tool_calls":[{"function":{"name":"get_metrics","arguments":{"resource":"load","from":"-20m"}}}]},"done":true}`)
+	}))
+	defer backend.Close()
+	srv.ollama = newOllamaClient(config.OllamaConfig{Enabled: true, URL: backend.URL, Model: "llama3", Timeout: "5s"})
+	rec := httptest.NewRecorder()
+	srv.handleOllamaChat(rec, httptest.NewRequest(http.MethodPost, "/api/ollama/chat", strings.NewReader(`{"prompt":"load?"}`)))
+	var events []string
+	for _, event := range sseStream(t, rec.Body.String()) {
+		events = append(events, event.event)
+	}
+	if want := []string{"model", "tool_call", "tool_result", "message", "done"}; !slices.Equal(events, want) || !strings.Contains(given, ",1.25,2.50,3.75\n") {
+		t.Errorf("a chat that asks for the load: events %q, the model was given %q", events, given)
 	}
 }
 

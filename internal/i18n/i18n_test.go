@@ -14,6 +14,27 @@ func TestDetectLang(t *testing.T) {
 	}
 }
 
+// TestDetectLangFollowsTheLocale: LC_ALL decides, then LC_MESSAGES, then LANG.
+func TestDetectLangFollowsTheLocale(t *testing.T) {
+	for _, tt := range []struct{ all, messages, lang, want string }{
+		{"", "", "", "en"},
+		{"", "", "pl_PL.UTF-8", "pl"},
+		{"", "de_AT.UTF-8", "pl_PL.UTF-8", "de"},
+		{"fr", "de_AT.UTF-8", "pl_PL.UTF-8", "fr"},
+	} {
+		t.Setenv("LC_ALL", tt.all)
+		t.Setenv("LC_MESSAGES", tt.messages)
+		t.Setenv("LANG", tt.lang)
+		if got := DetectLang(); got != tt.want {
+			t.Errorf("LC_ALL=%q LC_MESSAGES=%q LANG=%q: %q, want %q", tt.all, tt.messages, tt.lang, got, tt.want)
+		}
+	}
+	t.Setenv("LC_ALL", "C.UTF-8")
+	if got := NewTranslator("").T("cpu"); got != "CPU" {
+		t.Errorf("without a language, cpu reads %q, want the English CPU", got)
+	}
+}
+
 func TestTranslator_FallbackToEnglish(t *testing.T) {
 	// English translator basic functionality
 	translator := NewTranslator("en")

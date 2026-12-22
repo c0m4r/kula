@@ -1,9 +1,12 @@
 package web
 
 import (
+	"cmp"
 	"math"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"reflect"
 	"regexp"
 	"strconv"
 	"strings"
@@ -234,6 +237,80 @@ func TestHandleMetrics(t *testing.T) {
 		}
 	}
 	checkExposition(t, body)
+}
+
+// TestEveryMetricReportsItsField gives every field of a sample a value of its
+// own and compares what /metrics reports with testdata/metrics.txt: its type,
+// name, labels and, in place of the value, the field it came from. Dashboards
+// and alerts are built on these, so a line that changes or goes is a breaking
+// change. A new metric gets a line: the failure prints it.
+func TestEveryMetricReportsItsField(t *testing.T) {
+	sample, fieldOf := &collector.Sample{}, map[string]string{} // by the number put into the field
+	var fill func(v reflect.Value, path string)
+	fill = func(v reflect.Value, path string) {
+		switch kind := v.Kind(); {
+		case v.Type() == reflect.TypeFor[time.Time]():
+			v.Set(reflect.ValueOf(time.Now()))
+		case kind == reflect.Pointer:
+			v.Set(reflect.New(v.Type().Elem()))
+			fill(v.Elem(), path)
+		case kind == reflect.Struct:
+			for i := range v.NumField() {
+				fill(v.Field(i), strings.TrimPrefix(path+"."+v.Type().Field(i).Name, "."))
+			}
+		case kind == reflect.Slice:
+			v.Set(reflect.MakeSlice(v.Type(), 1, 1))
+			fill(v.Index(0), path)
+		case kind == reflect.Map:
+			element := reflect.New(v.Type().Elem()).Elem()
+			fill(element, path)
+			v.Set(reflect.MakeMap(v.Type()))
+			v.SetMapIndex(reflect.ValueOf(path+" key"), element)
+		case kind == reflect.String:
+			v.SetString(path)
+		case kind == reflect.Bool:
+			v.SetBool(true)
+		default:
+			n := 1000 + len(fieldOf)
+			fieldOf[strconv.Itoa(n)], fieldOf[strconv.Itoa(n*1024)] = path, path+" * 1024"
+			v.Set(reflect.ValueOf(n).Convert(v.Type()))
+		}
+	}
+	fill(reflect.ValueOf(sample).Elem(), "")
+	store := newTestStoreWithSample(t)
+	defer func() { _ = store.Close() }()
+	if err := store.WriteSample(sample); err != nil {
+		t.Fatal(err)
+	}
+	w := httptest.NewRecorder()
+	newTestServer(t, store).handleMetrics(w, httptest.NewRequest(http.MethodGet, "/metrics", nil))
+	checkExposition(t, w.Body.String())
+
+	listed, err := os.ReadFile("testdata/metrics.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]bool{}
+	for line := range strings.Lines(string(listed)) {
+		want[strings.TrimSpace(line)] = true
+	}
+	var kind string
+	number := regexp.MustCompile(`\b\d{4,}\b`)
+	for line := range strings.Lines(w.Body.String()) {
+		line = strings.TrimSpace(line)
+		if strings.HasPrefix(line, "#") {
+			kind = line[strings.LastIndexByte(line, ' ')+1:]
+			continue
+		}
+		got := kind + " " + number.ReplaceAllStringFunc(line, func(n string) string { return cmp.Or(fieldOf[n], n) })
+		if !want[got] {
+			t.Errorf("not in testdata/metrics.txt: %s", got)
+		}
+		delete(want, got)
+	}
+	for line := range want {
+		t.Errorf("no longer reported: %s", line)
+	}
 }
 
 // checkExposition checks body is valid text exposition as strict parsers

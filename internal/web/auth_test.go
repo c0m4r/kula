@@ -22,6 +22,25 @@ var defaultArgonParams = config.Argon2Config{
 	Threads: 4,
 }
 
+// TestHashPasswordKnownAnswers: the hashes in a user's configuration must stay
+// valid with every later version. These are the argon2 command's.
+func TestHashPasswordKnownAnswers(t *testing.T) {
+	for _, tt := range []struct {
+		password, salt string
+		params         config.Argon2Config
+		want           string
+	}{
+		{"correct horse battery", "1f0e8b6c5a4d3c2b9f8e7d6c5b4a3928", defaultArgonParams,
+			"6a55ae7d979008b5562e66ed6cb6f4ddb731595b29ca23caa30f92bd1e482627"},
+		{"zażółć gęślą jaźń", "pepper-salt", config.Argon2Config{Time: 3, Memory: 512, Threads: 2},
+			"f8e6e37a690e0d954987e9ce95441da089d9e01e053d6321547df4aaab0f1331"},
+	} {
+		if got := HashPassword(tt.password, tt.salt, tt.params); got != tt.want {
+			t.Errorf("HashPassword(%q, %q, %+v) = %s, want %s", tt.password, tt.salt, tt.params, got, tt.want)
+		}
+	}
+}
+
 func TestHashPasswordDeterminism(t *testing.T) {
 	hash1 := HashPassword("testpass", "salt123", defaultArgonParams)
 	hash2 := HashPassword("testpass", "salt123", defaultArgonParams)
@@ -261,6 +280,37 @@ func TestValidateCredentialsWrong(t *testing.T) {
 	}
 }
 
+// TestValidateCredentialsOfAdditionalUsers: each account of web.auth.users logs
+// in with its own password and salt, and with nobody else's.
+func TestValidateCredentialsOfAdditionalUsers(t *testing.T) {
+	params := config.Argon2Config{Time: 1, Memory: 8, Threads: 1}
+	am := NewAuthManager(config.AuthConfig{
+		Enabled:      true,
+		Username:     "admin",
+		PasswordHash: HashPassword("admin-pass", "admin-salt", params),
+		PasswordSalt: "admin-salt",
+		Users: []config.UserConfig{
+			{Username: "alice", PasswordHash: HashPassword("alice-pass", "alice-salt", params), PasswordSalt: "alice-salt"},
+			{Username: "bob", PasswordHash: HashPassword("bob-pass", "bob-salt", params), PasswordSalt: "bob-salt"},
+		},
+		Argon2: params,
+	}, "", false, config.SecurityConfig{})
+
+	users := []string{"admin", "alice", "bob"}
+	for _, user := range users {
+		for _, owner := range users {
+			if got, want := am.ValidateCredentials(user, owner+"-pass"), user == owner; got != want {
+				t.Errorf("%s with the password of %s: valid = %t, want %t", user, owner, got, want)
+			}
+		}
+	}
+	for _, user := range []string{"", "Alice", "alice ", "carol"} {
+		if am.ValidateCredentials(user, "alice-pass") {
+			t.Errorf("a login as %q passed with alice's password", user)
+		}
+	}
+}
+
 func TestValidateCredentialsConstantTime(t *testing.T) {
 	// An unknown username must trigger the same Argon2id work as a known one;
 	// otherwise the login response time leaks which usernames exist.
@@ -307,6 +357,34 @@ func TestValidateCredentialsConstantTime(t *testing.T) {
 	if unknown < known/4 {
 		t.Errorf("unknown-user path too fast (%v) vs known-user path (%v): "+
 			"username enumeration timing oracle likely present", unknown, known)
+	}
+}
+
+// TestOriginValidationCanBeTurnedOff: web.security.origin_validation: false
+// lets a state-changing request through whatever its Origin, but a session's
+// still needs its CSRF token.
+func TestOriginValidationCanBeTurnedOff(t *testing.T) {
+	for _, tt := range []struct {
+		validate, session bool
+		want              int
+	}{
+		{true, false, http.StatusForbidden}, {false, false, http.StatusOK}, {false, true, http.StatusForbidden},
+	} {
+		am := NewAuthManager(config.AuthConfig{Enabled: true, SessionTimeout: time.Hour}, "", false, config.SecurityConfig{OriginValidation: tt.validate})
+		r := httptest.NewRequest(http.MethodPost, "/api/logout", nil)
+		r.Header.Set("Origin", "https://elsewhere.example")
+		if tt.session {
+			token, err := am.CreateSession("admin")
+			if err != nil {
+				t.Fatal(err)
+			}
+			r.AddCookie(&http.Cookie{Name: "kula_session", Value: token})
+		}
+		rec := httptest.NewRecorder()
+		am.CSRFMiddleware(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {})).ServeHTTP(rec, r)
+		if rec.Code != tt.want {
+			t.Errorf("origin validation %t, session %t: %d, want %d", tt.validate, tt.session, rec.Code, tt.want)
+		}
 	}
 }
 

@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"sync"
 	"testing"
@@ -304,6 +305,46 @@ func TestReadOnlyStoreFollowsWrappingRing(t *testing.T) {
 	}
 	if !owner.tiers[0].wrapped && owner.tiers[0].writeCycle == 0 {
 		t.Fatal("test ring never wrapped; shrink the tier or write more rounds")
+	}
+}
+
+// TestReadOnlyStoreReadsAgainWhatTheOwnerOverwrote: a view whose snapshot the
+// owner has overwritten answers a query from a new one, not with an error.
+func TestReadOnlyStoreReadsAgainWhatTheOwnerOverwrote(t *testing.T) {
+	cfg := readOnlyTestConfig(t.TempDir(), 32*1024)
+	owner, err := NewStore(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = owner.Close() }()
+	start := time.Date(2026, 9, 1, 12, 0, 0, 0, time.UTC)
+	writeCPUSamples(t, owner, start, 300, 10)
+	view, err := OpenReadOnly(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = view.Close() }()
+	writeCPUSamples(t, owner, start.Add(300*time.Second), 300, 20) // more than a lap of the ring
+
+	from, to := start, start.Add(time.Hour)
+	if _, err := view.tiers[0].ReadRange(from, to); !errors.Is(err, errHistorySnapshotExpired) {
+		t.Fatalf("precondition: the snapshot still reads: %v", err)
+	}
+	if view, err = OpenReadOnly(cfg); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = view.Close() }()
+	writeCPUSamples(t, owner, start.Add(600*time.Second), 300, 30)
+	got, err := view.QueryRangeWithMeta(from, to, 7200)
+	if err != nil {
+		t.Fatalf("the query of an overwritten snapshot: %v", err)
+	}
+	want, err := owner.QueryRangeWithMeta(from, to, 7200)
+	if err != nil || len(want.Samples) == 0 {
+		t.Fatalf("the owner reads %d samples: %v", len(want.Samples), err)
+	}
+	if !reflect.DeepEqual(got.Samples, want.Samples) {
+		t.Errorf("the view read %d samples, the owner %d", len(got.Samples), len(want.Samples))
 	}
 }
 

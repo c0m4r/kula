@@ -249,6 +249,22 @@ Total kBytes: 200
 	}
 }
 
+// TestNginxFiguresBetweenTwoPolls pins every stub_status figure, each with a
+// value of its own.
+func TestNginxFiguresBetweenTwoPolls(t *testing.T) {
+	c := &Collector{}
+	poll := func(active, counters, states string) *NginxStats {
+		return c.parseNginxStatus("Active connections: "+active+" \nserver accepts handled requests\n "+counters+" \n"+states+" \n", 2)
+	}
+	poll("7", "1000 900 5000", "Reading: 1 Writing: 2 Waiting: 4")
+	got := poll("9", "1020 910 5300", "Reading: 2 Writing: 3 Waiting: 4")
+	want := NginxStats{ActiveConnections: 9, Accepts: 1020, Handled: 910, Requests: 5300,
+		AcceptsPS: 10, HandledPS: 5, RequestsPS: 150, Reading: 2, Writing: 3, Waiting: 4}
+	if got == nil || *got != want {
+		t.Errorf("nginx %+v, want %+v", got, want)
+	}
+}
+
 func TestNginxCollectorCounterReset(t *testing.T) {
 	stubOutput := `Active connections: 1 
 server accepts handled requests

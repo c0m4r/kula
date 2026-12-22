@@ -3,6 +3,7 @@ package web
 import (
 	"bufio"
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -659,6 +660,7 @@ func TestRuntimeErrorsAreJSON(t *testing.T) {
 		t.Fatalf("GET /api/current: %v", err)
 	}
 	check("no session", resp, http.StatusUnauthorized)
+	check("no sample yet", do(http.MethodGet, "/api/current", "", ""), http.StatusServiceUnavailable)
 	check("unknown API path", do(http.MethodGet, "/api/no-such-route", "", ""), http.StatusNotFound)
 	check("foreign origin", do(http.MethodPost, "/api/logout", "https://evil.example", res.csrf), http.StatusForbidden)
 	check("missing CSRF token", do(http.MethodPost, "/api/logout", ts.URL, ""), http.StatusForbidden)
@@ -677,6 +679,87 @@ func TestRuntimeErrorsAreJSON(t *testing.T) {
 	dial("WebSocket over the connection limit", hdr, http.StatusTooManyRequests)
 }
 
+// TestRuntimeCookiesForAllowedOrigins: a dashboard on an origin of
+// web.security.allowed_origins gets a session cookie its browser sends across
+// sites, SameSite=None, which browsers take only with Secure. Without
+// allowed_origins the cookie stays SameSite=Strict. The logout that clears the
+// cookie has to name it alike, or the browser keeps it.
+func TestRuntimeCookiesForAllowedOrigins(t *testing.T) {
+	const dashboard = "https://dash.example.org"
+	for _, tt := range []struct {
+		name     string
+		allowed  []string
+		origin   string // "" for the server's own
+		sameSite http.SameSite
+		secure   bool
+	}{
+		{"no allowed origins", nil, "", http.SameSiteStrictMode, false},
+		{"an allowed origin", []string{dashboard}, dashboard, http.SameSiteNoneMode, true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			s, ts := newSecuredTestServer(t, nil)
+			s.cfg.Security.AllowedOrigins = tt.allowed
+			s.auth.security.AllowedOrigins = tt.allowed
+			origin := cmp.Or(tt.origin, ts.URL)
+
+			post := func(path, body, session, csrf string) *http.Response {
+				t.Helper()
+				req, err := http.NewRequest(http.MethodPost, ts.URL+path, strings.NewReader(body))
+				if err != nil {
+					t.Fatal(err)
+				}
+				req.Header.Set("Origin", origin)
+				if session != "" {
+					req.Header.Set("Cookie", "kula_session="+session)
+					req.Header.Set("X-CSRF-Token", csrf)
+				}
+				resp, err := ts.Client().Do(req)
+				if err != nil {
+					t.Fatal(err)
+				}
+				t.Cleanup(func() { _ = resp.Body.Close() })
+				if resp.StatusCode != http.StatusOK {
+					t.Fatalf("POST %s from %s answered %d", path, origin, resp.StatusCode)
+				}
+				// Without both, the browser keeps the answer from the page.
+				for header, want := range map[string]string{"Access-Control-Allow-Origin": origin, "Access-Control-Allow-Credentials": "true"} {
+					if tt.origin == "" {
+						want = ""
+					}
+					if got := resp.Header.Get(header); got != want {
+						t.Errorf("POST %s: %s %q, want %q", path, header, got, want)
+					}
+				}
+				return resp
+			}
+			check := func(what string, resp *http.Response) *http.Cookie {
+				t.Helper()
+				cookies := resp.Cookies()
+				if len(cookies) != 1 || cookies[0].Name != "kula_session" {
+					t.Fatalf("%s: cookies %v, want the session's alone", what, cookies)
+				}
+				c := cookies[0]
+				if c.SameSite != tt.sameSite || c.Secure != tt.secure || !c.HttpOnly || c.Path != "/" {
+					t.Errorf("%s: cookie %q, want SameSite mode %d, Secure %t, HttpOnly, Path=/", what, c.Raw, tt.sameSite, tt.secure)
+				}
+				return c
+			}
+
+			resp := post("/api/login", `{"username":"`+secUser+`","password":"`+secPass+`"}`, "", "")
+			session := check("login", resp)
+			var body struct {
+				CSRFToken string `json:"csrf_token"`
+			}
+			if err := json.NewDecoder(resp.Body).Decode(&body); err != nil {
+				t.Fatal(err)
+			}
+			if cleared := check("logout", post("/api/logout", "", session.Value, body.CSRFToken)); cleared.Value != "" || cleared.MaxAge >= 0 {
+				t.Errorf("logout sent the cookie %q, which does not clear it", cleared.Raw)
+			}
+		})
+	}
+}
+
 // TestRuntimeWebSocketClosesAtSessionDeadline proves the absolute session lifetime
 // reaches connections that are already established. Auth is checked once, at the
 // upgrade; a socket opened just before the deadline would otherwise keep streaming
@@ -687,6 +770,7 @@ func TestRuntimeWebSocketClosesAtSessionDeadline(t *testing.T) {
 	t.Cleanup(func() { wsSessionRecheckInterval = prev })
 
 	s, ts := newSecuredTestServer(t, nil)
+	go s.hub.run()
 	res := login(t, ts, secUser, secPass)
 	if res.session == "" {
 		t.Fatal("setup login failed")
@@ -700,6 +784,15 @@ func TestRuntimeWebSocketClosesAtSessionDeadline(t *testing.T) {
 		t.Fatalf("authenticated WebSocket upgrade failed: %v (%s)", err, statusOf(resp))
 	}
 	defer func() { _ = conn.Close() }()
+
+	// While the session is valid, the re-checks leave the socket open.
+	_ = conn.SetReadDeadline(time.Now().Add(5 * time.Second))
+	waitForHub(t, s.hub, "the client", func() bool { return len(s.hub.clients) > 0 })
+	time.Sleep(5 * wsSessionRecheckInterval)
+	s.BroadcastSample(&collector.Sample{})
+	if _, _, err := conn.ReadMessage(); err != nil {
+		t.Fatalf("the socket of a valid session ended: %v", err)
+	}
 
 	// Age the login past the ceiling. The upgrade slid expiresAt forward, so the
 	// session is not idle-expired: only the absolute lifetime can end this socket.

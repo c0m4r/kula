@@ -231,6 +231,69 @@ func waitForHub(t *testing.T, h *wsHub, what string, cond func() bool) {
 	t.Fatalf("timed out waiting for %s", what)
 }
 
+// TestWebSocketSendsTheLatestSampleAndObeysPause drives the live stream as the
+// dashboard does, through the whole handler chain with the access log on, whose
+// response writer must let the upgrade through. The newest sample comes at once,
+// not with the next collection, then every broadcast but those of a paused
+// stream.
+func TestWebSocketSendsTheLatestSampleAndObeysPause(t *testing.T) {
+	c := collector.New(config.GlobalConfig{}, config.CollectionConfig{}, config.ApplicationsConfig{}, "")
+	latest := c.Collect()
+	s := NewServer(config.WebConfig{
+		UI:                     true,
+		EnableCompression:      true,
+		MaxWebsocketConns:      1,
+		MaxWebsocketConnsPerIP: 1,
+		Logging:                config.LogConfig{Enabled: true, Level: "access"},
+	}, config.GlobalConfig{}, c, nil, t.TempDir(), config.OllamaConfig{})
+	go s.hub.run()
+	ts := httptest.NewServer(s.buildHandler())
+	defer ts.Close()
+
+	conn, _, err := websocket.DefaultDialer.Dial("ws"+strings.TrimPrefix(ts.URL, "http")+"/ws", nil)
+	if err != nil {
+		t.Fatalf("connecting to the live stream: %v", err)
+	}
+	defer func() { _ = conn.Close() }()
+
+	receive := func(what string, want time.Time) {
+		t.Helper()
+		_ = conn.SetReadDeadline(time.Now().Add(5 * time.Second))
+		var got collector.Sample
+		if err := conn.ReadJSON(&got); err != nil {
+			t.Fatalf("waiting for %s: %v", what, err)
+		}
+		if !got.Timestamp.Equal(want) {
+			t.Fatalf("received the sample of %s, want %s (%s)", got.Timestamp, what, want)
+		}
+	}
+	command := func(action string, paused bool) {
+		t.Helper()
+		if err := conn.WriteJSON(map[string]string{"action": action}); err != nil {
+			t.Fatalf("sending %q: %v", action, err)
+		}
+		waitForHub(t, s.hub, "the client to "+action, func() bool {
+			for client := range s.hub.clients {
+				client.mu.Lock()
+				defer client.mu.Unlock()
+				return client.paused == paused
+			}
+			return false
+		})
+	}
+	at := func(tick int) time.Time { return time.Unix(int64(1_800_000_000+tick), 0) }
+
+	receive("the latest sample", latest.Timestamp)
+	waitForHub(t, s.hub, "the client's registration", func() bool { return len(s.hub.clients) == 1 })
+	s.BroadcastSample(&collector.Sample{Timestamp: at(1)})
+	receive("the first broadcast", at(1))
+	command("pause", true)
+	s.BroadcastSample(&collector.Sample{Timestamp: at(2)})
+	command("resume", false)
+	s.BroadcastSample(&collector.Sample{Timestamp: at(3)})
+	receive("the first broadcast after resuming", at(3))
+}
+
 // TestHubUnregisterDoesNotRaceBroadcast is a regression test for a panic where
 // a disconnecting client closed its own sendCh while a broadcast was still
 // iterating the clients map. unregCh is buffered and drained asynchronously, so
