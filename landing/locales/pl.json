@@ -5,6 +5,7 @@
   "nav_preview": "Podgląd",
   "nav_metrics": "Metryki",
   "nav_install": "Instalacja",
+  "nav_docs": "Dokumentacja",
   "nav_github": "GitHub",
   "hero_tagline": "Lekki monitoring serwerów Linux® w czasie rzeczywistym.",
   "hero_sub": "Zero zależności. Bez zewnętrznych baz danych. Wszystko w jednym pliku. Wrzucasz i odpalasz.",

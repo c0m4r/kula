@@ -5,6 +5,7 @@
   "nav_preview": "미리보기",
   "nav_metrics": "메트릭",
   "nav_install": "설치",
+  "nav_docs": "문서",
   "nav_github": "GitHub",
   "hero_tagline": "가볍고 독립적인 Linux® 서버 모니터링.",
   "hero_sub": "의존성 제로. 외부 데이터베이스 불필요. 단일 바이너리. 배포 후 바로 시작하세요.",

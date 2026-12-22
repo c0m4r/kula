@@ -5,6 +5,7 @@
   "nav_preview": "プレビュー",
   "nav_metrics": "メトリクス",
   "nav_install": "インストール",
+  "nav_docs": "ドキュメント",
   "nav_github": "GitHub",
   "hero_tagline": "軽量で自己完結型の Linux® サーバー監視。",
   "hero_sub": "依存関係ゼロ。外部データベース不要。シングルバイナリ。デプロイするだけですぐに使えます。",

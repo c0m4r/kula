@@ -5,6 +5,7 @@
   "nav_preview": "Vista previa",
   "nav_metrics": "Métricas",
   "nav_install": "Instalar",
+  "nav_docs": "Documentación",
   "nav_github": "GitHub",
   "hero_tagline": "Monitorización de servidores Linux® ligera y autónoma.",
   "hero_sub": "Cero dependencias. Sin bases de datos externas. Un solo binario. Desplegar y listo.",

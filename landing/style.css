@@ -198,6 +198,13 @@ body.light-mode .nav {
     transition: all 0.2s;
 }
 
+/* The header has no room for it in every language; the footer has it too. */
+@media (max-width: 1100px) {
+    .nav-links a.nav-docs {
+        display: none;
+    }
+}
+
 .nav-links a:not(.btn-primary):not(.github-link):hover {
     color: var(--accent-cyan);
     background: rgba(6, 182, 212, 0.08);

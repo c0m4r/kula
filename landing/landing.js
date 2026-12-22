@@ -47,7 +47,7 @@ document.addEventListener('DOMContentLoaded', () => {
     // ---- Fetch GitHub Stars ----
     async function fetchStars() {
         const badges = document.querySelectorAll('.github-stars-count');
-        const DEFAULT_STARS = 1324;
+        const DEFAULT_STARS = 1358;
         const CACHE_KEY = 'kula-stars';
         const TIMESTAMP_KEY = 'kula-stars-time';
         const SIX_HOURS = 6 * 60 * 60 * 1000;
@@ -165,14 +165,30 @@ document.addEventListener('DOMContentLoaded', () => {
     const installCommand = document.getElementById('install-command');
     const toolTabs = document.querySelectorAll('.tool-tab');
     const verifyCheckbox = document.getElementById('verify-checksum');
+    const verifyToggle = verifyCheckbox.closest('.checksum-toggle');
+
+    const dockerCommand = [
+        'docker run -d --name kula --restart unless-stopped \\',
+        '  --pid host --network host --cgroupns host \\',
+        '  --read-only --cap-drop ALL \\',
+        '  --security-opt no-new-privileges:true \\',
+        '  -v /proc:/proc:ro -v kula_data:/app/data \\',
+        '  c0m4r/kula:latest'
+    ].join('\n');
 
     let selectedTool = 'curl';
 
     const updateInstallCommand = () => {
         const isVerified = verifyCheckbox.checked;
+        const isDocker = selectedTool === 'docker';
         let command = '';
 
-        if (isVerified) {
+        // The checksum is the install script's; Docker runs no script.
+        verifyToggle.classList.toggle('hidden', isDocker);
+
+        if (isDocker) {
+            command = dockerCommand;
+        } else if (isVerified) {
             if (selectedTool === 'curl') {
                 command = `KULA_INSTALL=$(mktemp) ; curl -o "\${KULA_INSTALL}" -fsSL https://raw.githubusercontent.com/c0m4r/kula/refs/heads/main/addons/install_v3.sh ; echo "1f90556010a7e427525b2c919f9bcedc406a7de1a81a78bcd6baeefb5852494e  \${KULA_INSTALL}" | sha256sum -c && bash "\${KULA_INSTALL}" ; rm -f "\${KULA_INSTALL}"`;
             } else {

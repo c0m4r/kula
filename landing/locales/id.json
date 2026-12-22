@@ -5,6 +5,7 @@
   "nav_preview": "Pratinjau",
   "nav_metrics": "Metrik",
   "nav_install": "Instalasi",
+  "nav_docs": "Dokumentasi",
   "nav_github": "GitHub",
   "hero_tagline": "Pemantauan server Linux® yang ringan dan mandiri.",
   "hero_sub": "Nol dependensi. Tidak ada database eksternal. Binary tunggal. Cukup deploy dan jalankan.",
