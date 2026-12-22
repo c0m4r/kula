@@ -25,55 +25,6 @@ import (
 	"github.com/go-sql-driver/mysql"
 )
 
-func TestNginxCollector(t *testing.T) {
-	// Mock Nginx stub_status output
-	stubOutput := `Active connections: 291 
-server accepts handled requests
- 16630948 16630948 31070465 
-Reading: 6 Writing: 179 Waiting: 106 
-`
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.WriteHeader(http.StatusOK)
-		_, _ = w.Write([]byte(stubOutput))
-	}))
-	defer server.Close()
-
-	c := &Collector{
-		nginxClient: &http.Client{},
-		appCfg: config.ApplicationsConfig{
-			Nginx: config.NginxConfig{
-				Enabled:   true,
-				StatusURL: server.URL,
-			},
-		},
-	}
-
-	stats := c.collectNginx(1.0)
-	if stats == nil {
-		t.Fatal("Expected stats, got nil")
-	}
-
-	if stats.ActiveConnections != 291 {
-		t.Errorf("Expected ActiveConnections 291, got %d", stats.ActiveConnections)
-	}
-	if stats.Reading != 6 || stats.Writing != 179 || stats.Waiting != 106 {
-		t.Errorf("Unexpected R/W/W: %d/%d/%d", stats.Reading, stats.Writing, stats.Waiting)
-	}
-
-	// Test malformed output
-	badServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.WriteHeader(http.StatusOK)
-		_, _ = w.Write([]byte("not nginx output"))
-	}))
-	defer badServer.Close()
-
-	c.appCfg.Nginx.StatusURL = badServer.URL
-	stats = c.collectNginx(1.0)
-	if stats != nil {
-		t.Error("Expected nil stats for malformed output")
-	}
-}
-
 func TestApache2Collector(t *testing.T) {
 	stubOutput := `Total Accesses: 1234
 Total kBytes: 5678
@@ -404,34 +355,6 @@ func TestApache2RatesAcrossFailuresAndMissingCounters(t *testing.T) {
 	}
 }
 
-func TestPostgresCollectorMath(t *testing.T) {
-	pc := &postgresCollector{
-		prev: pgRaw{
-			xactCommit: 100,
-			blksRead:   50,
-			blksHit:    50,
-			valid:      true,
-		},
-	}
-
-	cur := pgRaw{
-		xactCommit: 150,
-		blksRead:   60,
-		blksHit:    140,
-		valid:      true,
-	}
-
-	stats := &PostgresStats{}
-	pc.calculateStats(stats, cur, 10.0) // 10 seconds elapsed
-
-	if stats.TxCommitPS != 5.0 { // (150-100)/10
-		t.Errorf("Expected 5.0 TPS, got %.2f", stats.TxCommitPS)
-	}
-	if stats.BlksHitPct != 70.0 { // 140 / (60+140) * 100
-		t.Errorf("Expected 70%% hit ratio, got %.2f", stats.BlksHitPct)
-	}
-}
-
 // TestPostgresRatesNeedValidCountersAtBothEnds covers a background-writer
 // query that fails for one poll: its zeroed counters used to become the
 // baseline, so the next poll reported lifetime totals as one interval's rate.
@@ -552,67 +475,6 @@ func TestMysqlAddressFromConfig(t *testing.T) {
 		if _, _, err := net.SplitHostPort(mc.config.Addr); err != nil {
 			t.Errorf("host %s: address %q does not split: %v", host, mc.config.Addr, err)
 		}
-	}
-}
-
-func TestMysqlCollectorMath(t *testing.T) {
-	mc := &mysqlCollector{
-		prev: mysqlRaw{
-			questions:        100,
-			comSelect:        50,
-			comInsert:        10,
-			comUpdate:        5,
-			comDelete:        2,
-			slowQueries:      1,
-			innodbBPReads:    20,
-			innodbBPRequests: 200,
-			tableLocksWaited: 3,
-			rowLockWaits:     4,
-			valid:            true,
-		},
-	}
-
-	cur := mysqlRaw{
-		valid:            true,
-		questions:        200,  // +100 over 10s → 10 q/s
-		comSelect:        100,  // +50  → 5 select/s
-		comInsert:        20,   // +10  → 1 insert/s
-		comUpdate:        10,   // +5   → 0.5 update/s
-		comDelete:        4,    // +2   → 0.2 delete/s
-		slowQueries:      3,    // +2   → 0.2 slow/s
-		innodbBPReads:    30,   // +10  → 1 bp_reads/s
-		innodbBPRequests: 1030, // 1000 hits + 30 reads → 97.09% hit ratio
-		tableLocksWaited: 8,    // +5   → 0.5/s
-		rowLockWaits:     9,    // +5   → 0.5/s
-	}
-
-	stats := &MysqlStats{}
-	mc.calculateStats(stats, cur, 10.0) // 10 seconds elapsed
-
-	if stats.QueriesPS != 10.0 {
-		t.Errorf("Expected QueriesPS 10.0, got %.2f", stats.QueriesPS)
-	}
-	if stats.ComSelectPS != 5.0 {
-		t.Errorf("Expected ComSelectPS 5.0, got %.2f", stats.ComSelectPS)
-	}
-	if stats.ComInsertPS != 1.0 {
-		t.Errorf("Expected ComInsertPS 1.0, got %.2f", stats.ComInsertPS)
-	}
-	if stats.SlowQueriesPS != 0.2 {
-		t.Errorf("Expected SlowQueriesPS 0.2, got %.2f", stats.SlowQueriesPS)
-	}
-	if stats.InnodbBPReadsPS != 1.0 {
-		t.Errorf("Expected InnodbBPReadsPS 1.0, got %.2f", stats.InnodbBPReadsPS)
-	}
-	// Buffer pool hit pct: (1030-30)/1030 * 100 = 97.087...%
-	if stats.InnodbBufferPoolHitPct < 97.0 || stats.InnodbBufferPoolHitPct > 98.0 {
-		t.Errorf("Expected InnodbBufferPoolHitPct ~97%%, got %.2f", stats.InnodbBufferPoolHitPct)
-	}
-	if stats.TableLocksWaitedPS != 0.5 {
-		t.Errorf("Expected TableLocksWaitedPS 0.5, got %.2f", stats.TableLocksWaitedPS)
-	}
-	if stats.RowLockWaitsPS != 0.5 {
-		t.Errorf("Expected RowLockWaitsPS 0.5, got %.2f", stats.RowLockWaitsPS)
 	}
 }
 

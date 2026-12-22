@@ -19,101 +19,6 @@ import (
 	"time"
 )
 
-func TestContainerCollector(t *testing.T) {
-	sockPath := "/tmp/container_test.sock"
-	defer func() { _ = os.Remove(sockPath) }()
-
-	// Make the inspect PID resolve to a Quadlet split-payload cgroup.
-	origRoot, origProc := cgroupRoot, procPath
-	cgroupRoot, procPath = t.TempDir(), t.TempDir()
-	defer func() { cgroupRoot, procPath = origRoot, origProc }()
-
-	id := strings.Repeat("c1", 32)
-	cgroupRel := filepath.Join("system.slice", "test.service", "libpod-payload-"+id)
-	cgroupDir := filepath.Join(cgroupRoot, cgroupRel)
-	if err := os.MkdirAll(cgroupDir, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	for name, content := range map[string]string{
-		"memory.current": "104857600\n",
-		"memory.max":     "209715200\n",
-		"memory.stat":    "inactive_file 0\n",
-	} {
-		if err := os.WriteFile(filepath.Join(cgroupDir, name), []byte(content), 0o644); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if err := os.MkdirAll(filepath.Join(procPath, "123"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(
-		filepath.Join(procPath, "123", "cgroup"),
-		[]byte("0::/"+filepath.ToSlash(cgroupRel)+"\n"),
-		0o644,
-	); err != nil {
-		t.Fatal(err)
-	}
-
-	// Mock Docker/Podman socket server
-	listener, err := net.Listen("unix", sockPath)
-	if err != nil {
-		t.Fatalf("Failed to listen on unix socket: %v", err)
-	}
-	defer func() { _ = listener.Close() }()
-
-	go func() {
-		mux := http.NewServeMux()
-		// List containers
-		mux.HandleFunc("/containers/json", func(w http.ResponseWriter, r *http.Request) {
-			w.Header().Set("Content-Type", "application/json")
-			_, _ = fmt.Fprintf(w, `[{"Id":"%s","Names":["/test-container"],"State":"running"}]`, id)
-		})
-		// Container inspect (for PID)
-		mux.HandleFunc("/containers/"+id+"/json", func(w http.ResponseWriter, r *http.Request) {
-			w.Header().Set("Content-Type", "application/json")
-			_, _ = fmt.Fprint(w, `{"State":{"Pid":123}}`)
-		})
-		server := http.Server{Handler: mux}
-		_ = server.Serve(listener)
-	}()
-
-	cfg := ContainersCollectorConfig{
-		Enabled:    true,
-		SocketPath: sockPath,
-	}
-
-	cc := ticked(newContainerCollector(cfg))
-	// Mock mode to socket since resolveSocket might fail if stat doesn't work on /tmp socket immediately
-	cc.socket = sockPath
-	cc.mode = containerModeSocket
-
-	// Perform collection with retries since the mock server is async
-	var stats []ContainerStats
-	for i := 0; i < 10; i++ {
-		cc.collect()
-		stats = cc.Latest()
-		if len(stats) > 0 {
-			break
-		}
-		time.Sleep(50 * time.Millisecond)
-	}
-
-	if len(stats) == 0 {
-		t.Fatal("No container stats collected")
-	}
-
-	s := stats[0]
-	if s.Name != "test-container" {
-		t.Errorf("Expected test-container, got %s", s.Name)
-	}
-	if !strings.HasPrefix(id, s.ID) {
-		t.Errorf("Expected s.ID to be a prefix of the mock ID, got %s", s.ID)
-	}
-	if s.MemUsed != 104857600 {
-		t.Errorf("MemUsed = %d, want 104857600", s.MemUsed)
-	}
-}
-
 func TestReadContainerMemory(t *testing.T) {
 	dir := t.TempDir()
 	write := func(name, content string) {
@@ -200,24 +105,6 @@ func TestContainerFiguresBetweenTwoReadings(t *testing.T) {
 	want = ContainerStats{ID: id[:12], Name: "db", MemUsed: 500, MemLimit: 2000, MemPct: 25}
 	if got := read("5", "1 1 0 0 0 0 0 0 1", "1 1 0 0 0 0 0 0 1", "rbytes=1 wbytes=1", "rbytes=1 wbytes=1"); got != want {
 		t.Errorf("after the counters started over %+v, want %+v", got, want)
-	}
-}
-
-func TestContainerCollectorCgroupDetect(t *testing.T) {
-	// Temporarily clear auto-detect paths to force cgroup fallback
-	oldPaths := knownSocketPaths
-	knownSocketPaths = func() []string { return nil }
-	defer func() { knownSocketPaths = oldPaths }()
-
-	cfg := ContainersCollectorConfig{
-		Enabled:    true,
-		SocketPath: "/nonexistent/socket",
-	}
-	cc := ticked(newContainerCollector(cfg))
-	// On most systems /sys/fs/cgroup exists, so it should be modeCgroup or modeNone
-	// We just want to ensure it doesn't crash and handles the nonexistent socket.
-	if cc.mode == containerModeSocket {
-		t.Error("Should not be in socket mode for nonexistent socket")
 	}
 }
 

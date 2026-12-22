@@ -145,8 +145,9 @@ func newTestServer(t *testing.T, store *storage.Store) *Server {
 	return NewServer(cfg, global, c, store, t.TempDir(), config.OllamaConfig{})
 }
 
-// TestHandleMetricsOK verifies that /metrics responds 200 with the correct
-// Content-Type and includes expected metric names.
+// TestHandleMetrics: /metrics answers 200 as text, with plain, rounded numbers,
+// and calls the deprecated Apache averages so. TestEveryMetricReportsItsField
+// has the names, labels and values.
 func TestHandleMetrics(t *testing.T) {
 	store := newTestStoreWithSample(t)
 	defer func() { _ = store.Close() }()
@@ -168,45 +169,6 @@ func TestHandleMetrics(t *testing.T) {
 
 	body := w.Body.String()
 
-	// Check that key metric families are present.
-	mustContain := []string{
-		"kula_cpu_usage_percent",
-		"kula_cpu_cores",
-		"kula_memory_total_bytes",
-		"kula_memory_used_bytes",
-		"kula_swap_total_bytes",
-		"kula_network_rx_mbps",
-		"kula_tcp_established",
-		"kula_disk_reads_per_second",
-		"kula_filesystem_size_bytes",
-		"kula_system_uptime_seconds",
-		"kula_system_clock_synced",
-		"kula_processes_total",
-		"kula_self_cpu_percent",
-		"kula_self_memory_rss_bytes",
-		"kula_psu_capacity_percent",
-		"kula_nginx_active_connections",
-		"kula_nginx_requests_total",
-		"kula_apache2_busy_workers",
-		"kula_apache2_scoreboard",
-		"kula_container_cpu_percent",
-		"kula_container_memory_used_bytes",
-		"kula_postgres_connections_active",
-		"kula_postgres_buffer_cache_hit_percent",
-		"kula_mysql_threads_connected",
-		"kula_mysql_queries_per_second",
-		"kula_custom_metric",
-	}
-	for _, name := range mustContain {
-		if !strings.Contains(body, name) {
-			t.Errorf("metric %q not found in /metrics output", name)
-		}
-	}
-
-	// host label should be the hostname.
-	if !strings.Contains(body, `host="testhost"`) {
-		t.Errorf("host label not found in /metrics output")
-	}
 	for line := range strings.SplitSeq(body, "\n") {
 		if !strings.HasPrefix(line, "kula_") {
 			continue
@@ -219,18 +181,8 @@ func TestHandleMetrics(t *testing.T) {
 	for _, want := range []string{
 		`kula_cpu_usage_percent{host="testhost"} 1.42`,
 		`kula_memory_total_bytes{host="testhost"} 8589934592`,
-		// Apache2's current rates, beside the deprecated since-start averages.
-		`kula_apache2_accesses_per_second{host="testhost"} 12`,
-		`kula_apache2_served_bytes_per_second{host="testhost"} 49152`,
-		`kula_apache2_requests_per_second{host="testhost"} 2.5`,
 		"# HELP kula_apache2_requests_per_second Deprecated:",
 		"# HELP kula_apache2_bytes_per_second Deprecated:",
-		// The TCP rates, retransmissions beside errors and resets.
-		`kula_tcp_errors_per_second{host="testhost"} 0.5`,
-		`kula_tcp_resets_per_second{host="testhost"} 1.25`,
-		"# HELP kula_tcp_retransmissions_per_second TCP segments retransmitted per second.\n" +
-			"# TYPE kula_tcp_retransmissions_per_second gauge\n" +
-			`kula_tcp_retransmissions_per_second{host="testhost"} 3.5` + "\n",
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("rounded metric %q not found in /metrics output", want)

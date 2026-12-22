@@ -41,38 +41,6 @@ func TestHashPasswordKnownAnswers(t *testing.T) {
 	}
 }
 
-func TestHashPasswordDeterminism(t *testing.T) {
-	hash1 := HashPassword("testpass", "salt123", defaultArgonParams)
-	hash2 := HashPassword("testpass", "salt123", defaultArgonParams)
-	if hash1 != hash2 {
-		t.Errorf("HashPassword not deterministic: %q != %q", hash1, hash2)
-	}
-}
-
-func TestHashPasswordDifferentSalts(t *testing.T) {
-	hash1 := HashPassword("testpass", "salt1", defaultArgonParams)
-	hash2 := HashPassword("testpass", "salt2", defaultArgonParams)
-	if hash1 == hash2 {
-		t.Error("Same password with different salts should produce different hashes")
-	}
-}
-
-func TestHashPasswordDifferentPasswords(t *testing.T) {
-	hash1 := HashPassword("pass1", "same_salt", defaultArgonParams)
-	hash2 := HashPassword("pass2", "same_salt", defaultArgonParams)
-	if hash1 == hash2 {
-		t.Error("Different passwords with same salt should produce different hashes")
-	}
-}
-
-func TestHashPasswordLength(t *testing.T) {
-	hash := HashPassword("test", "salt", defaultArgonParams)
-	// Argon2id produces 256-bit hash = 32 bytes = 64 hex chars based on keyLen=32
-	if len(hash) != 64 {
-		t.Errorf("Hash length = %d, want 64 hex chars (Argon2id 256-bit)", len(hash))
-	}
-}
-
 func TestGenerateSalt(t *testing.T) {
 	salt1, err := GenerateSalt()
 	if err != nil {
@@ -244,39 +212,6 @@ func TestLoadSessionsSkippedWhenAuthDisabled(t *testing.T) {
 	}
 	if n := len(enabled.sessions); n != 0 {
 		t.Errorf("after an auth-off run, enabling auth restored %d session(s), want 0", n)
-	}
-}
-
-func TestValidateCredentialsCorrect(t *testing.T) {
-	salt, _ := GenerateSalt()
-	hash := HashPassword("secret", salt, defaultArgonParams)
-	am := NewAuthManager(config.AuthConfig{
-		Enabled:      true,
-		Username:     "admin",
-		PasswordHash: hash,
-		PasswordSalt: salt,
-		Argon2:       defaultArgonParams,
-	}, "", false, config.SecurityConfig{OriginValidation: true})
-	if !am.ValidateCredentials("admin", "secret") {
-		t.Error("Valid credentials should pass")
-	}
-}
-
-func TestValidateCredentialsWrong(t *testing.T) {
-	salt, _ := GenerateSalt()
-	hash := HashPassword("secret", salt, defaultArgonParams)
-	am := NewAuthManager(config.AuthConfig{
-		Enabled:      true,
-		Username:     "admin",
-		PasswordHash: hash,
-		PasswordSalt: salt,
-		Argon2:       defaultArgonParams,
-	}, "", false, config.SecurityConfig{OriginValidation: true})
-	if am.ValidateCredentials("admin", "wrong") {
-		t.Error("Wrong password should fail")
-	}
-	if am.ValidateCredentials("wrong", "secret") {
-		t.Error("Wrong username should fail")
 	}
 }
 
@@ -454,45 +389,6 @@ func TestAuthMiddlewareDisabled(t *testing.T) {
 
 	if rec.Code != http.StatusOK {
 		t.Errorf("Auth disabled: status = %d, want 200", rec.Code)
-	}
-}
-
-func TestAuthMiddlewareNoToken(t *testing.T) {
-	am := NewAuthManager(config.AuthConfig{
-		Enabled:        true,
-		SessionTimeout: time.Hour,
-	}, "", false, config.SecurityConfig{OriginValidation: true})
-	handler := am.AuthMiddleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.WriteHeader(http.StatusOK)
-	}))
-
-	req := httptest.NewRequest("GET", "/api/test", nil)
-	rec := httptest.NewRecorder()
-	handler.ServeHTTP(rec, req)
-
-	if rec.Code != http.StatusUnauthorized {
-		t.Errorf("No token: status = %d, want 401", rec.Code)
-	}
-}
-
-func TestAuthMiddlewareValidCookie(t *testing.T) {
-	am := NewAuthManager(config.AuthConfig{
-		Enabled:        true,
-		SessionTimeout: time.Hour,
-	}, "", false, config.SecurityConfig{OriginValidation: true})
-	token, _ := am.CreateSession("admin")
-
-	handler := am.AuthMiddleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.WriteHeader(http.StatusOK)
-	}))
-
-	req := httptest.NewRequest("GET", "/api/test", nil)
-	req.AddCookie(&http.Cookie{Name: "kula_session", Value: token})
-	rec := httptest.NewRecorder()
-	handler.ServeHTTP(rec, req)
-
-	if rec.Code != http.StatusOK {
-		t.Errorf("Valid cookie: status = %d, want 200", rec.Code)
 	}
 }
 

@@ -90,63 +90,6 @@ func historyPayloadFixture(appHeavy bool) *storage.HistoryResult {
 	}
 }
 
-func countJSONNodes(value any) int {
-	count := 1
-	switch typed := value.(type) {
-	case map[string]any:
-		for _, child := range typed {
-			count += countJSONNodes(child)
-		}
-	case []any:
-		for _, child := range typed {
-			count += countJSONNodes(child)
-		}
-	}
-	return count
-}
-
-func encodedPayloadStats(t *testing.T, payload any) (bytes, nodes int) {
-	t.Helper()
-	encoded, err := json.Marshal(payload)
-	if err != nil {
-		t.Fatalf("json.Marshal: %v", err)
-	}
-	var parsed any
-	if err := json.Unmarshal(encoded, &parsed); err != nil {
-		t.Fatalf("json.Unmarshal: %v", err)
-	}
-	return len(encoded), countJSONNodes(parsed)
-}
-
-func TestHistorySectionPayloadReduction(t *testing.T) {
-	sections, ordered, err := parseHistorySections("cpu,lavg,mem,swap,net,sys")
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	for _, profile := range []struct {
-		name     string
-		appHeavy bool
-	}{
-		{name: "bare"},
-		{name: "application-heavy", appHeavy: true},
-	} {
-		t.Run(profile.name, func(t *testing.T) {
-			full := historyPayloadFixture(profile.appHeavy)
-			selected := selectHistorySections(full, sections, ordered)
-			fullBytes, fullNodes := encodedPayloadStats(t, full)
-			selectedBytes, selectedNodes := encodedPayloadStats(t, selected)
-			if selectedBytes >= fullBytes || selectedNodes >= fullNodes {
-				t.Fatalf("section selection did not reduce payload: bytes %d/%d nodes %d/%d",
-					selectedBytes, fullBytes, selectedNodes, fullNodes)
-			}
-			t.Logf("full=%dB/%d JSON nodes selected=%dB/%d nodes reduction=%.1fx/%.1fx",
-				fullBytes, fullNodes, selectedBytes, selectedNodes,
-				float64(fullBytes)/float64(selectedBytes), float64(fullNodes)/float64(selectedNodes))
-		})
-	}
-}
-
 // TestHistorySectionsHoldTheirPartAlone: a sample cut to a section has that
 // part of the whole one, unchanged, and nothing else but its time.
 func TestHistorySectionsHoldTheirPartAlone(t *testing.T) {

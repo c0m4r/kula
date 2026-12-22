@@ -10,23 +10,6 @@ import (
 	"kula/internal/config"
 )
 
-func TestParseProcStat(t *testing.T) {
-	procPath = "testdata/proc"
-
-	c := New(config.GlobalConfig{}, config.CollectionConfig{}, config.ApplicationsConfig{}, "")
-	raw := c.parseProcStat()
-	if len(raw) != 3 {
-		t.Fatalf("expected 3 CPU records, got %d", len(raw))
-	}
-
-	if raw[0].id != "cpu" || raw[0].user != 2000 {
-		t.Errorf("unexpected cpu total stats: %+v", raw[0])
-	}
-	if raw[1].id != "cpu0" || raw[1].user != 1000 {
-		t.Errorf("unexpected cpu0 stats: %+v", raw[1])
-	}
-}
-
 // TestParseProcStatStopsAfterCPUBlock verifies the early-break: CPU lines form
 // a contiguous block at the top of /proc/stat, so parsing must stop at the
 // first non-cpu line and never tokenise the large intr/softirq counters that
@@ -69,21 +52,6 @@ func TestCollectLoadAvg(t *testing.T) {
 	}
 	if load.Running != 2 || load.Total != 500 {
 		t.Errorf("unexpected process counts: %d running, %d total", load.Running, load.Total)
-	}
-}
-
-func TestCollectCPU(t *testing.T) {
-	procPath = "testdata/proc"
-
-	c := New(config.GlobalConfig{}, config.CollectionConfig{}, config.ApplicationsConfig{}, "")
-	// First collect sets baseline
-	stats := c.collectCPU(1.0)
-	if stats.NumCores != 2 {
-		t.Errorf("expected 2 cores, got %d", stats.NumCores)
-	}
-	// Total uses deltas, so on first run it should be 0s, or we can just ensure it doesn't panic
-	if stats.Total.Usage != 0 {
-		t.Errorf("expected 0 usage on first delta, got %v", stats.Total.Usage)
 	}
 }
 

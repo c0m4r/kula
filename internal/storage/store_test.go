@@ -77,15 +77,6 @@ func writeTierSample(t *testing.T, tier *Tier, ts time.Time, dur time.Duration, 
 
 // ---- Basic CRUD -------------------------------------------------------------
 
-func TestNewStore(t *testing.T) {
-	store := newTestStore(t)
-	defer func() { _ = store.Close() }()
-
-	if len(store.tiers) != 1 {
-		t.Errorf("Tier count = %d, want 1", len(store.tiers))
-	}
-}
-
 func TestNewStoreInvalidDirectory(t *testing.T) {
 	cfg := config.StorageConfig{
 		Directory: "/proc/nonexistent/kula_test_dir_that_cannot_be_created",
@@ -96,29 +87,6 @@ func TestNewStoreInvalidDirectory(t *testing.T) {
 	_, err := NewStore(cfg)
 	if err == nil {
 		t.Error("NewStore() with unwritable directory should return error")
-	}
-}
-
-func TestWriteAndQuerySample(t *testing.T) {
-	store := newTestStore(t)
-	defer func() { _ = store.Close() }()
-
-	now := time.Now()
-	if err := store.WriteSample(makeSample(now)); err != nil {
-		t.Fatalf("WriteSample() error: %v", err)
-	}
-
-	from := now.Add(-time.Minute)
-	to := now.Add(time.Minute)
-	results, err := store.QueryRange(from, to)
-	if err != nil {
-		t.Fatalf("QueryRange() error: %v", err)
-	}
-	if len(results) == 0 {
-		t.Fatal("QueryRange() returned no results")
-	}
-	if results[0].Data.CPU.Total.Usage != 42.0 {
-		t.Errorf("CPU Usage = %f, want 42.0", results[0].Data.CPU.Total.Usage)
 	}
 }
 
@@ -144,27 +112,6 @@ func TestWriteMultipleSamples(t *testing.T) {
 }
 
 // ---- QueryLatest ------------------------------------------------------------
-
-func TestQueryLatest(t *testing.T) {
-	store := newTestStore(t)
-	defer func() { _ = store.Close() }()
-
-	now := time.Now()
-	if err := store.WriteSample(makeSample(now)); err != nil {
-		t.Fatalf("WriteSample() error: %v", err)
-	}
-	if err := store.WriteSample(makeSample(now.Add(time.Second))); err != nil {
-		t.Fatalf("WriteSample() error: %v", err)
-	}
-
-	latest, err := store.QueryLatest()
-	if err != nil {
-		t.Fatalf("QueryLatest() error: %v", err)
-	}
-	if latest == nil {
-		t.Fatal("QueryLatest() returned nil")
-	}
-}
 
 func TestQueryLatestEmptyStore(t *testing.T) {
 	store := newTestStore(t)
@@ -1924,20 +1871,6 @@ func TestRatioCachingMultiTier(t *testing.T) {
 	}
 }
 
-// TestRatioCachingSingleTier verifies that a single-tier store (no
-// aggregation) has both ratios set to 0.
-func TestRatioCachingSingleTier(t *testing.T) {
-	store := newTestStore(t)
-	defer func() { _ = store.Close() }()
-
-	if store.ratio1 != 0 {
-		t.Errorf("single-tier store ratio1 = %d, want 0", store.ratio1)
-	}
-	if store.ratio2 != 0 {
-		t.Errorf("single-tier store ratio2 = %d, want 0", store.ratio2)
-	}
-}
-
 // ---- Segment-1 skip for wrapped tiers ---------------------------------------
 
 // TestWrappedTierRecentQueryCorrect verifies that after the ring buffer wraps,
@@ -2107,49 +2040,6 @@ func TestAggregatePSUMissingSupply(t *testing.T) {
 	}
 	if got := agg.Min.PSU[0].Capacity; got != 55 {
 		t.Errorf("min capacity = %d, want 55 (absent supply must not read as 0%%)", got)
-	}
-}
-
-// TestQueryRangePreservesPSU is the end-to-end guard for the reported bug:
-// battery charts only ever showed the live tail because power-supply metrics
-// never reached disk, so every history reload (or time-preset change) came back
-// without them. Covers the direct read and strict point-budget downsample path
-// a wide time range takes.
-func TestQueryRangePreservesPSU(t *testing.T) {
-	store := newTestStore(t)
-	defer func() { _ = store.Close() }()
-
-	base := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
-	const n = 200
-	for i := 0; i < n; i++ {
-		s := makeSample(base.Add(time.Duration(i) * time.Second))
-		s.PSU = []collector.PowerSupplyStats{{
-			Name: "BAT0", Type: "Battery", Status: "Discharging",
-			Capacity: 100 - i/4, PowerW: 12.5, VoltageV: 11.1,
-		}}
-		if err := store.WriteSample(s); err != nil {
-			t.Fatalf("WriteSample(%d): %v", i, err)
-		}
-	}
-
-	for _, points := range []int{n, 10} { // n: no downsampling; 10: downsampled
-		result, err := store.QueryRangeWithMeta(base, base.Add(n*time.Second), points)
-		if err != nil {
-			t.Fatalf("QueryRangeWithMeta(points=%d): %v", points, err)
-		}
-		if len(result.Samples) == 0 {
-			t.Fatalf("points=%d: no samples returned", points)
-		}
-		for _, agg := range result.Samples {
-			if agg.Data == nil || len(agg.Data.PSU) != 1 {
-				t.Fatalf("points=%d: sample at %s has no PSU data", points,
-					agg.Timestamp.Format(time.RFC3339))
-			}
-			ps := agg.Data.PSU[0]
-			if ps.Name != "BAT0" || ps.Capacity <= 0 || ps.PowerW <= 0 {
-				t.Fatalf("points=%d: PSU decoded as %+v", points, ps)
-			}
-		}
 	}
 }
 

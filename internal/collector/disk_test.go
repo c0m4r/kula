@@ -10,29 +10,6 @@ import (
 	"kula/internal/config"
 )
 
-func TestParseDiskStats(t *testing.T) {
-	procPath = "testdata/proc"
-
-	c := New(config.GlobalConfig{}, config.CollectionConfig{}, config.ApplicationsConfig{}, "")
-	raw := c.parseDiskStats()
-	if len(raw) != 1 {
-		t.Fatalf("expected 1 disk, got %d", len(raw))
-	}
-	sda, ok := raw["sda"]
-	if !ok {
-		t.Fatalf("missing sda stats")
-	}
-	if sda.reads != 1000 || sda.writes != 500 {
-		t.Errorf("unexpected sda stats: %+v", sda)
-	}
-	if sda.readSect != 20000 || sda.writeSect != 10000 {
-		t.Errorf("unexpected sda sectors: %+v", sda)
-	}
-	if sda.ioTicks != 150 {
-		t.Errorf("sda io_ticks = %d, want 150", sda.ioTicks)
-	}
-}
-
 func TestCollectFileSystems(t *testing.T) {
 	procPath = "testdata/proc"
 

@@ -39,11 +39,11 @@ package storage
 //       - collector/types.go (explicit `agg` policy for every numeric field)
 //       - aggregation.go     (identity rules when adding a dynamic collection)
 //       - addons/inspect_tier.py (Python decoder, with version branches)
-//       - codec_test.go      (add a test that decodes the OLD format)
+//       - section_version_test.go (add a test that decodes the OLD format)
 //
 //  6. Always write a regression test that constructs a binary payload in the
 //     OLD format and verifies decodeSample handles it. See
-//     TestDecodePostgresV1Block and TestDecodeOldAggregatedRecord.
+//     TestOldApplicationBlocksStillDecode and TestDecodeOldAggregatedRecord.
 // ----------------------------------------------------------------------------
 
 import (

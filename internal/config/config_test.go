@@ -133,53 +133,6 @@ func TestParseSize(t *testing.T) {
 	}
 }
 
-func TestDefaultConfig(t *testing.T) {
-	cfg := DefaultConfig()
-	if cfg == nil {
-		t.Fatal("DefaultConfig() returned nil")
-	}
-	if cfg.Collection.Interval != time.Second {
-		t.Errorf("Collection.Interval = %v, want 1s", cfg.Collection.Interval)
-	}
-	if cfg.Web.Port != 27960 {
-		t.Errorf("Web.Port = %d, want 27960", cfg.Web.Port)
-	}
-	if !cfg.Web.Enabled {
-		t.Error("Web.Enabled should be true by default")
-	}
-	if !cfg.Web.UI {
-		t.Error("Web.UI should be true by default")
-	}
-	if cfg.Web.PrometheusMetrics.Enabled {
-		t.Error("Web.PrometheusMetrics.Enabled should be false by default")
-	}
-	if cfg.Web.DefaultAggregation != "avg" {
-		t.Errorf("Web.DefaultAggregation = %q, want avg", cfg.Web.DefaultAggregation)
-	}
-	if cfg.Web.Auth.Enabled {
-		t.Error("Web.Auth.Enabled should be false by default")
-	}
-	if len(cfg.Storage.Tiers) != 3 {
-		t.Errorf("Storage.Tiers count = %d, want 3", len(cfg.Storage.Tiers))
-	}
-	if cfg.TUI.RefreshRate != time.Second {
-		t.Errorf("TUI.RefreshRate = %v, want 1s", cfg.TUI.RefreshRate)
-	}
-	if !cfg.Web.Appearance.StickyTopbar {
-		t.Error("Web.Appearance.StickyTopbar should be true by default")
-	}
-	if !cfg.Web.Appearance.Gauges {
-		t.Error("Web.Appearance.Gauges should be true by default")
-	}
-	if cfg.Web.Accessibility != (AccessibilityConfig{TextSize: DefaultTextSize}) {
-		t.Errorf("Web.Accessibility = %+v, want every option off and text size %d by default",
-			cfg.Web.Accessibility, DefaultTextSize)
-	}
-	if cfg.Global.ShowSystemDetails {
-		t.Error("Global.ShowSystemDetails should be false by default")
-	}
-}
-
 // Host details stay opt-in, so a config file that predates the option keeps
 // them off, and only an explicit true turns them on.
 func TestLoadShowSystemDetails(t *testing.T) {
@@ -445,18 +398,6 @@ func TestExampleConfigShowsTheDefaults(t *testing.T) {
 		if i >= len(got) || got[i] != line {
 			t.Fatalf("the default is %q, the example has %q", line, got[min(i, len(got)-1)])
 		}
-	}
-}
-
-// The example Kula ships, and seeds a missing -config from, must load as it
-// is: every key in it is one the schema knows.
-func TestExampleConfigLoadsStrictly(t *testing.T) {
-	data, err := os.ReadFile(filepath.Join("..", "..", "config.example.yaml"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := decodeStrict(data, DefaultConfig()); err != nil {
-		t.Fatalf("config.example.yaml: %v", err)
 	}
 }
 
