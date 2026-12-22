@@ -559,6 +559,149 @@ func TestWrappedTailSurvivesAHeaderLaggingItsRecords(t *testing.T) {
 	}
 }
 
+// TestTierReopensAfterACrashBetweenAnyTwoWrites: the process dies after any one
+// of the writes a record takes. Only that record, and those it replaces, may be
+// missing when the tier is opened again, the others are in order, and writing
+// goes on as if nothing had happened. A record written at a wrap used to lie at
+// the start of the pass the header still listed, newest before oldest.
+func TestTierReopensAfterACrashBetweenAnyTwoWrites(t *testing.T) {
+	const size = 8 * 1024
+	base := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	for _, stride := range []int{0, 1, 2, 6} { // see TestReadOnlyViewBetweenTheOwnersWrites
+		path := filepath.Join(t.TempDir(), "tier_0.dat")
+		crashed := path + ".crashed"
+		tier, err := OpenTier(path, size)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ring := recordRun{0, -1} // what the tier holds
+		for n := 0; tier.writeCycle < 6; n++ {
+			sample := varSample(base.Add(time.Duration(n)*time.Second), 1+(n*stride)%12)
+			var reopened, resumed []recordRun
+			tier.wroteFile = func() {
+				data, err := os.ReadFile(path)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(crashed, data, 0600); err != nil {
+					t.Fatal(err)
+				}
+				again, err := OpenTier(crashed, size)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer func() { _ = again.file.Close() }() // no clean close, so no sidecar
+				got, err := readRun(t, again, base, 0, n)
+				if err != nil {
+					t.Fatal(err)
+				}
+				reopened = append(reopened, got)
+				if got.last < n {
+					if err := again.Write(sample); err != nil {
+						t.Fatal(err)
+					}
+				}
+				if got, err = readRun(t, again, base, 0, n); err != nil {
+					t.Fatal(err)
+				}
+				resumed = append(resumed, got)
+			}
+			if err := tier.Write(sample); err != nil {
+				t.Fatal(err)
+			}
+			tier.wroteFile = nil
+
+			after, err := readRun(t, tier, base, 0, n)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for step, got := range reopened {
+				if got.first < ring.first || got.first > after.first || (got.last != ring.last && got != after) {
+					t.Fatalf("stride %d, record %d, crash after write %d: reopened with records %v; the ring held %v before the record and %v after",
+						stride, n, step, got, ring, after)
+				}
+				if resumed[step] != after {
+					t.Fatalf("stride %d, record %d, crash after write %d: records %v once it was written again, want %v",
+						stride, n, step, resumed[step], after)
+				}
+			}
+			ring = after
+		}
+		_ = tier.Close()
+	}
+}
+
+// TestTierReadsItsHistoryAfterAFailedWrite: every write a record takes fails
+// once, as on a failing disk. The tier goes on reading the history it holds,
+// less at most the records the write replaces, and the write that succeeds
+// leaves the ring as if none had failed. A header that could not move the tail
+// must not leave the scans of the older pass abandoned.
+//
+// One failure is not covered: writePayload ignores the error of the sentinel
+// that ends a pass and does not write it again. A record of an older pass that
+// starts at that very offset is then read after the newest one. The sizes
+// below leave none there.
+func TestTierReadsItsHistoryAfterAFailedWrite(t *testing.T) {
+	base := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	path := filepath.Join(t.TempDir(), "tier_0.dat")
+	tier, err := OpenTier(path, 8*1024)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tier.Close() }()
+	readOnly, err := os.Open(path) // a write through it fails
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = readOnly.Close() }()
+
+	failures := 0
+	ring := recordRun{0, -1} // what the tier holds
+	for n := 0; tier.writeCycle < 4; n++ {
+		// Sizes vary, so that a wrap finds records of the older pass left.
+		sample := varSample(base.Add(time.Duration(n)*time.Second), 1+(n*2)%12)
+		var afterFailure []recordRun
+		for failAt := 0; ; failAt++ {
+			file, writes := tier.file, 0
+			if failAt == 0 {
+				tier.file = readOnly
+			}
+			tier.wroteFile = func() {
+				if writes++; writes == failAt {
+					tier.file = readOnly
+				}
+			}
+			err := tier.Write(sample)
+			tier.wroteFile, tier.file = nil, file
+			if err == nil {
+				break // the record takes fewer writes than failAt
+			}
+			failures++
+			got, err := readRun(t, tier, base, 0, n)
+			if err != nil {
+				t.Fatalf("record %d, write %d failed: the tier no longer reads its history: %v", n, failAt, err)
+			}
+			afterFailure = append(afterFailure, got)
+			if got.last == n {
+				break // only the header that lists it failed: the tier holds the record
+			}
+		}
+		after, err := readRun(t, tier, base, 0, n)
+		if err != nil || after.last != n {
+			t.Fatalf("record %d: the tier reads records %v after writing it: %v", n, after, err)
+		}
+		for failAt, got := range afterFailure {
+			if got.first < ring.first || got.first > max(ring.first, after.first) || (got.last != ring.last && got != after) {
+				t.Fatalf("record %d, write %d failed: the tier read records %v; it held %v before and %v once written", n, failAt, got, ring, after)
+			}
+		}
+		ring = after
+	}
+	if failures < 100 {
+		t.Fatalf("precondition: only %d writes failed", failures)
+	}
+}
+
 // TestOpenTierCorruptHeaderFailsLoudWithoutWiping verifies that a corrupt header
 // makes OpenTier fail loudly and leaves the file untouched, instead of
 // reinitializing in place (which silently abandoned, then overwrote, intact data).

@@ -166,10 +166,26 @@ payload's first byte selects its format:
 | `{` | JSON | codec v1, migrated to binary on open |
 | anything else | encoded sample, no kind byte | early binary builds |
 
+**A record the header lists never changes.** The owner writes in an order that keeps this true
+between any two of its writes (`writePayload`), for a view that reads the file from another
+process and for an owner that is killed:
+
+1. The header stops listing the oldest records the new one will overwrite (`moveTail`).
+2. The new record is written: its length, then its payload.
+3. The header lists it.
+
+A record that no longer fits before the end of the ring takes up to two more writes first: the
+header drops what is left of the older pass there, and a zero length (the sentinel) ends the
+pass just finished. The header of step 1 then has the write offset at 0, a pass begun with no
+record in it yet. Tests read and reopen the file between every two writes
+(`TestReadOnlyViewBetweenTheOwnersWrites`, `TestTierReopensAfterACrashBetweenAnyTwoWrites`), and
+fail each write in turn (`TestTierReadsItsHistoryAfterAFailedWrite`): a header or a record that
+could not be written leaves the tier reading what it holds. The sentinel's error is ignored.
+
 Kula does not fsync every write. After a power loss or a kernel crash the header can reach the
 disk while records it counts do not, or reach it only in part: a page of a record then reads
 back as zeros, or as what an older ring pass left there. A process crash cannot do this, because
-the header that makes a record visible is written after it. Readers handle the damage two ways:
+of the order above. Readers handle the damage two ways:
 
 - **Holes.** In the active segment, a length prefix that cannot start a record makes the scan
   resync to the next plausible record instead of stopping there. A record of a v2 tier starts
@@ -281,7 +297,9 @@ resized or rewritten file, drops it for a rebuild: the view has not walked what 
 appended to the finished pass since the last refresh, which may step back in time. The owner writes in ring
 order and so overwrites the newest point before anything indexed after it; when that point no
 longer holds its record, the owner lapped the ring unseen between two refreshes and the index
-is rebuilt. Scans the owner overtakes are still caught by `readOnlyScan`.
+is rebuilt. An index with no point in the current pass, built when a refresh found the owner
+beginning one, could not show such a lap and is rebuilt too. A walk the owner overtakes leaves
+no index: `readOnlyScan` catches it, as it does a scan.
 
 On 36 hours of mock history at the default tier sizes (223 MB tier 0), a clean restart reads
 0.4 MB instead of 460 MB, a restart without sidecars 240 MB, and a history query reads
@@ -383,24 +401,24 @@ History view uses it to chart what a separately running `kula serve` writes.
   a tier is an error, not followed or waited on (`openRegular`). Nothing is created, migrated,
   resized or rewritten, and a missing directory or tier reads as empty. `WriteSample`,
   `Tier.Write` and `Tier.Flush` return `ErrReadOnly`, and `Close` only releases descriptors.
-- The owner rewrites each tier header after every record. `Refresh()` re-reads those headers,
+- The owner rewrites each tier header with every record. `Refresh()` re-reads those headers,
   clears the query cache, and reopens a tier whose file was replaced, for example moved aside
   before a restart. It is a no-op on an owning store.
 - Refresh mirrors `Write`'s pass bookkeeping (`writeCycle`, `writeEnd`), so the batched scanner's
   snapshot check still notices if a refresh between batches shows the writer overtaking unread
   bytes.
-- Tier locks do not cross processes. A checksummed record the owner overwrites while it is read
-  fails its checksum, but a record written before 0.22.0 could decode into wrong values, and a
-  torn length prefix misplaces every record after it. Each scan therefore checks itself
-  (`readOnlyScan`). The owner writes from the snapshot's `writeOff` in ring order over the oldest
-  records, and its header `count` only grows, so re-reading the header shows exactly which bytes
-  it has changed since the snapshot. Every 256 records, before a batch is reduced and at the end,
-  the scan re-reads the header. If the owner reached a record read since the previous check, that
-  record may be torn, and so may every record after it, because each length prefix positions the
-  next. The scan then fails with `errHistorySnapshotExpired`. `QueryRangeWithMeta` re-adopts the
-  header and retries up to three times. Records that passed a check stand, and when the owner did
-  write, samples next to its following write are dropped. The owner writes once per collection
-  interval, far slower than a scan, so retries are rare. Treat results as a view, not an archive.
+- Tier locks do not cross processes. The [order](#record-frame-and-unclean-shutdowns) the owner
+  writes in does: a record its header lists never changes, so one still listed after it was read
+  was read whole. Each scan therefore checks itself (`readOnlyScan`). Every 256 records, before a
+  batch is reduced and at the end, it re-reads the header. The owner drops the oldest records
+  first, so if the first record read since the previous check is still listed, all of them are,
+  and they stand. If it is not, it may be torn, and so may every record after it, because each
+  length prefix positions the next. The scan then fails with `errHistorySnapshotExpired`.
+  `QueryRangeWithMeta` re-adopts the header and retries up to three times. The owner writes once
+  per collection interval, far slower than a scan, so retries are rare. Treat results as a view,
+  not an archive.
+- An owner older than 0.23.0 updates its header only after the record. A newer view of its files
+  can still, in the microseconds between the two, read the new record in the place of the oldest.
 - A length prefix above `maxRecordBytes` (64 MiB), or one reaching past the end of the file, is
   corruption: a torn or corrupt prefix never allocates up to the ring size.
 - There is no latest-sample cache, so `QueryLatest` returns `nil`.
@@ -409,9 +427,10 @@ History view uses it to chart what a separately running `kula serve` writes.
   size and the number of tier files, and the TUI shows the difference.
 
 `readonly_test.go` covers following a writer across wraps, reading while the owner writes from
-another store (every returned value must be one the owner wrote, in order), missing and replaced
-files, permission errors, and the guarantee that a read-only store leaves the file byte-for-byte
-unchanged, including a legacy JSON tier and a config naming a different tier size.
+another store (every returned value must be one the owner wrote, in order) and between any two of
+its writes to the file, missing and replaced files, permission errors, and the guarantee that a
+read-only store leaves the file byte-for-byte unchanged, including a legacy JSON tier and a config
+naming a different tier size.
 
 ## Backup snapshots
 

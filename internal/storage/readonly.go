@@ -22,7 +22,7 @@ var ErrReadOnly = errors.New("storage is opened read-only")
 // openRegular), a missing directory or tier file reads as empty until it
 // appears, and Close only releases descriptors.
 //
-// The owning process rewrites each tier header after every record, so Refresh
+// The owning process rewrites each tier header with every record, so Refresh
 // adopts its current ring geometry before a query. Its tier locks do not reach
 // across processes, so every scan checks itself against the header as it goes
 // (see readOnlyScan): a scan the owner overtook while overwriting the oldest
@@ -136,8 +136,8 @@ func (t *Tier) reloadReadOnly() error {
 		return nil
 	}
 
-	next := Tier{file: t.file, path: t.path}
-	if err := next.readHeader(); err != nil {
+	next, err := readOwnerHeader(t.file, t.path)
+	if err != nil {
 		t.clearReadOnlyStateLocked()
 		return fmt.Errorf("tier %s: unreadable header: %w", t.path, err)
 	}
@@ -171,6 +171,28 @@ func (t *Tier) reloadReadOnly() error {
 	return nil
 }
 
+// readOwnerHeader reads the header of a tier another process may be writing.
+// readHeader goes on to read the record the header lists as the oldest, which
+// the owner may have overwritten by then, so it is checked as a scan checks the
+// records it read. When it does not stand, an owner is at work that keeps its
+// tail right: the header is read again and taken at its word.
+func readOwnerHeader(file *os.File, path string) (*Tier, error) {
+	next := &Tier{file: file, path: path, readOnly: true}
+	if err := next.readHeader(); err != nil {
+		return nil, err
+	}
+	if next.count > 0 {
+		guard := next.newReadOnlyScan()
+		guard.reached(next.oldestOff)
+		if guard.check() != nil {
+			if err := next.loadHeader(); err != nil {
+				return nil, err
+			}
+		}
+	}
+	return next, nil
+}
+
 // resetReadOnlyLocked releases the file and empties the tier. file == nil
 // always implies count == 0, so no reader touches a missing file.
 func (t *Tier) resetReadOnlyLocked() {
@@ -197,22 +219,22 @@ func (t *Tier) clearReadOnlyStateLocked() {
 const readOnlyCheckEvery = 256
 
 // readOnlyScan guards one scan of a read-only tier. The owner writes the file
-// from another process, so t.mu does not hold it off.
+// from another process, so t.mu does not hold it off. The order it writes in
+// does: a record its header lists never changes (see writePayload). So a scan
+// that finds the records it read still listed read them whole, and followed
+// their length prefixes to where the next ones really were.
 //
 // The scan reads the ring the last refresh adopted. The owner writes on from
 // that snapshot's writeOff in ring order, over the oldest records, so every
-// position below is a ring distance counted from writeOff: the bytes the
-// owner has changed since the snapshot are the first `written` of them, and
-// the record it may be writing at this moment comes right after.
+// position below is a ring distance counted from writeOff, and the owner's
+// header lists what lies at or past the distance of its oldest record.
 //
 // Every readOnlyCheckEvery records, before a batch is handed on and at the
-// end, check re-reads the header. A record traversed since the previous check
-// that lies in written bytes may be torn, and so may everything after it,
-// since each length prefix positions the next record: the scan is abandoned
-// with errHistorySnapshotExpired and the store retries it on a fresh
-// snapshot. Records that passed a check were read before the owner reached
-// them and stand. When the owner did write, samples near its next write are
-// left out as well, since that write may be under way. The owner writes once
+// end, check re-reads the header. When it no longer lists the first record
+// traversed since the previous check, that record may be torn, and so may
+// everything after it, since each length prefix positions the next record: the
+// scan is abandoned with errHistorySnapshotExpired and the store retries it on
+// a fresh snapshot. Records that passed a check stand. The owner writes once
 // per collection interval and a scan runs far faster, so the owner stays
 // behind the scan and retries are rare.
 type readOnlyScan struct {
@@ -226,17 +248,15 @@ type readOnlyScan struct {
 	// last check begin, or -1 when none has been.
 	uncheckedFrom int64
 	traversed     int
-	// pending holds the span of each sample kept since the last check, in
-	// the order the scan appended them.
-	pending []recordSpan
-	longest int64
 }
 
-type recordSpan struct{ distance, length int64 }
-
 // newReadOnlyScan snapshots the ring geometry a scan is about to read. The
+// tier's owner needs no guard: it gets nil, which every method accepts. The
 // caller holds t.mu.
 func (t *Tier) newReadOnlyScan() *readOnlyScan {
+	if !t.readOnly {
+		return nil
+	}
 	return &readOnlyScan{
 		tier:          t,
 		writeOff:      t.writeOff,
@@ -247,68 +267,60 @@ func (t *Tier) newReadOnlyScan() *readOnlyScan {
 	}
 }
 
-func (g *readOnlyScan) distance(offset int64) int64 {
-	return ((offset-g.writeOff)%g.maxData + g.maxData) % g.maxData
-}
-
-// due counts a record the scan is about to traverse and reports whether a
-// check is due before it.
-func (g *readOnlyScan) due() bool {
+// step notes that the scan traverses the record at offset, after checking the
+// ones before it when a check is due.
+func (g *readOnlyScan) step(offset int64) error {
+	if g == nil {
+		return nil
+	}
 	g.traversed++
-	return g.traversed%readOnlyCheckEvery == 0
+	if g.traversed%readOnlyCheckEvery == 0 {
+		if err := g.check(); err != nil {
+			return err
+		}
+	}
+	g.reached(offset)
+	return nil
 }
 
-// reached notes that the scan traverses the record at offset.
 func (g *readOnlyScan) reached(offset int64) {
 	if g.uncheckedFrom < 0 {
-		g.uncheckedFrom = g.distance(offset)
+		g.uncheckedFrom = ((offset-g.writeOff)%g.maxData + g.maxData) % g.maxData
 	}
 }
 
-// kept records the span of a sample the scan appended.
-func (g *readOnlyScan) kept(offset, length int64) {
-	g.pending = append(g.pending, recordSpan{distance: g.distance(offset), length: length})
-	g.longest = max(g.longest, length)
-}
-
-// check validates the samples kept since the last check, which are the last
-// len(g.pending) of samples, and returns samples without those that may be
-// torn.
-func (g *readOnlyScan) check(samples []*AggregatedSample) ([]*AggregatedSample, error) {
+// check fails unless the owner still lists every record traversed since the
+// last check. A header caught half written does no harm: neither the old nor
+// the new one lists a record overwritten so far, and no other is overwritten
+// until the new one is whole. At a wrap a mix of the two can still list the
+// last records of the older pass, which the owner is dropping: a scan that
+// missed those has lost nothing else.
+func (g *readOnlyScan) check() error {
+	if g == nil || g.uncheckedFrom < 0 {
+		return nil
+	}
 	now := Tier{file: g.tier.file, path: g.tier.path}
-	if err := now.readHeader(); err != nil || now.maxData != g.maxData || now.count < g.count {
+	if err := now.loadHeader(); err != nil || now.maxData != g.maxData || now.count < g.count {
 		// Unreadable, resized or rewritten: the snapshot describes another ring.
-		return nil, errHistorySnapshotExpired
+		return errHistorySnapshotExpired
 	}
-	var written int64
-	if now.count > g.count {
-		written = g.distance(now.writeOff)
-		// Back at the same offset, or every record of the snapshot gone: the
-		// owner came all the way round the ring during the scan.
-		if written == 0 || (!g.newest.IsZero() && now.oldestTS.After(g.newest)) {
-			return nil, errHistorySnapshotExpired
-		}
-		if g.uncheckedFrom >= 0 && g.uncheckedFrom < written {
-			return nil, errHistorySnapshotExpired
-		}
+	// Back at the same offset, or every record of the snapshot gone: the
+	// owner came all the way round the ring during the scan.
+	if now.count > g.count && (now.writeOff == g.writeOff || (!g.newest.IsZero() && now.oldestTS.After(g.newest))) {
+		return errHistorySnapshotExpired
 	}
-
-	// An active owner's next record starts at `written`; allow for it being
-	// longer than any seen here, and for the end-of-segment sentinel on a wrap.
-	var reach int64
-	if written > 0 {
-		reach = written + 2*g.longest + 4
+	listedFrom := now.oldestOff - g.writeOff
+	if !now.wrapped {
+		listedFrom = g.maxData - g.writeOff // only the owner's own pass, from offset 0
 	}
-	first := len(samples) - len(g.pending)
-	out := samples[:first]
-	for i, span := range g.pending {
-		if span.distance >= reach {
-			out = append(out, samples[first+i])
-		}
+	if now.writeOff < g.writeOff {
+		listedFrom += g.maxData // the owner has begun another pass
 	}
-	g.pending = g.pending[:0]
+	if g.uncheckedFrom < listedFrom {
+		return errHistorySnapshotExpired
+	}
 	g.uncheckedFrom = -1
-	return out, nil
+	return nil
 }
 
 // LayoutMismatch describes how the tier files on disk differ from the tiers

@@ -57,6 +57,16 @@ identified by its byte offset in a fixed sequence, so **section order is the con
 Full walkthrough: [Adding a Metric Type](docs/dev/14-adding-metrics.md),
 [Binary Codec](docs/dev/06-storage-codec.md).
 
+### Tier write order
+
+A record the header of a tier lists never changes. Views in another process (the TUI) rely on it
+to tell what they read whole (`readOnlyScan`), and so does an owner that is killed. So
+`writePayload` has the header drop the oldest records (`moveTail`) before their bytes or the
+sentinel overwrite them, and list the new one only once it is written. Write to an open tier file
+through `Tier.writeAt` only: its `wroteFile` hook lets `TestReadOnlyViewBetweenTheOwnersWrites` and
+`TestTierReopensAfterACrashBetweenAnyTwoWrites` check the file between any two writes, and
+`TestTierReadsItsHistoryAfterAFailedWrite` fail each of them.
+
 ### Tier seek index
 
 `internal/storage/tier_index.go` keeps a sparse record index per tier and saves it at clean
@@ -66,7 +76,8 @@ older writers) must go through `writePayload`, which calls `seekAppend` like `Wr
 seeking scans skip those records.
 `TestSeekIndexScansMatchFullScans` requires seeking scans to equal full scans; read-only
 tiers (the TUI) build and extend their own index, checked by
-`TestReadOnlySeekIndexMatchesFullScans` and `TestReadOnlySeekIndexSurvivesAnUnseenLap`.
+`TestReadOnlySeekIndexMatchesFullScans`, `TestReadOnlySeekIndexSurvivesAnUnseenLap` and
+`TestReadOnlySeekIndexBuiltAsAPassBegins`.
 The index also tracks each pass's newest backstep (a record written below an earlier
 timestamp, after the clock stepped back) and greatest timestamp: a scan stops at the first
 record past its window only beyond the backstep, and skips the previous pass only when its

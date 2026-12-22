@@ -46,12 +46,12 @@ import (
 // A read-only tier (the terminal UI reading what `kula serve` writes) builds
 // its index with one walk on its first scan and, before each later scan,
 // extends it over what the owner appended since. A refresh that shows the
-// owner wrapped trims it as Write does; a replaced, resized or rewritten file
-// drops it. The owner writes in ring order, so it overwrites the newest point
-// before anything indexed after it: while that point still holds its record,
-// the index is current, and when it does not the index is rebuilt. Points are
-// confirmed against the file as always, and a scan the owner overtakes is
-// caught by readOnlyScan.
+// owner wrapped, or a replaced, resized or rewritten file, drops it. The owner
+// writes in ring order, so it overwrites the newest point before anything
+// indexed after it: while that point still holds its record, the index is
+// current, and when it does not, or the current pass has no point, the index
+// is rebuilt. Points are confirmed against the file as always, and a scan or a
+// walk the owner overtakes is caught by readOnlyScan.
 // ----------------------------------------------------------------------------
 
 // seekIndexSpacing is the byte distance between seek points in a pass, and so
@@ -98,27 +98,33 @@ func (t *Tier) ringSegments() []ringSegment {
 // handling holes and the sentinel as scanRange does. visit receives each
 // record's data-region offset and payload length, and its timestamp when the
 // payload has a binary timestamp header (ok false otherwise, e.g. legacy JSON);
-// it returns false to stop. Caller holds t.mu.
-func (t *Tier) walkSegment(seg ringSegment, start int64, visit func(offset int64, dataLen uint32, ts int64, ok bool) bool) {
+// it returns false to stop. walkSegment returns false when the owner of a
+// read-only tier overtook the walk, which may then have gone astray. Caller
+// holds t.mu.
+func (t *Tier) walkSegment(seg ringSegment, start int64, visit func(offset int64, dataLen uint32, ts int64, ok bool) bool) bool {
 	bytesRead := start - seg.start
 	if bytesRead < 0 || bytesRead > seg.size {
-		return
+		return true
 	}
+	guard := t.newReadOnlyScan()
 	br := scanReader(io.NewSectionReader(t.file, headerSize+start, seg.size-bytesRead))
 	defer releaseScanReader(br)
 	budget := newResyncBudget()
 	for bytesRead < seg.size {
+		if guard != nil && guard.step(seg.start+bytesRead) != nil {
+			return false
+		}
 		if seg.size-bytesRead < 4 {
-			return
+			break
 		}
 		hdr, _ := br.Peek(int(min(13, seg.size-bytesRead)))
 		if len(hdr) < 4 {
-			return
+			break
 		}
 		dataLen := binary.LittleEndian.Uint32(hdr[0:4])
 		if !t.validRecordLen(dataLen) || bytesRead+4+int64(dataLen) > seg.size {
 			if !seg.resync || !t.resyncToNextRecord(br, &bytesRead, seg.size, budget) {
-				return
+				break
 			}
 			continue
 		}
@@ -130,18 +136,20 @@ func (t *Tier) walkSegment(seg ringSegment, start int64, visit func(offset int64
 			}
 		}
 		if !visit(seg.start+bytesRead, dataLen, ts, ok) {
-			return
+			break
 		}
 		recordLen := int64(4 + dataLen)
 		if _, err := br.Discard(int(recordLen)); err != nil {
-			return
+			break
 		}
 		bytesRead += recordLen
 	}
+	return guard.check() == nil
 }
 
 // buildSeekIndex indexes the ring with one walk. A record without a readable
-// timestamp makes every later point of its pass unusable rather than wrong.
+// timestamp makes every later point of its pass unusable rather than wrong. A
+// read-only tier is left without an index when its owner overtakes the walk.
 // Caller holds t.mu exclusively.
 func (t *Tier) buildSeekIndex() {
 	t.seek = nil
@@ -152,7 +160,7 @@ func (t *Tier) buildSeekIndex() {
 		passMax := int64(math.MinInt64)
 		backstep := int64(-1)
 		last := int64(-1)
-		t.walkSegment(seg, seg.start, func(offset int64, dataLen uint32, ts int64, ok bool) bool {
+		stands := t.walkSegment(seg, seg.start, func(offset int64, dataLen uint32, ts int64, ok bool) bool {
 			if seg.cycle == t.writeCycle {
 				t.seekWalked = offset + 4 + int64(dataLen)
 			}
@@ -172,6 +180,10 @@ func (t *Tier) buildSeekIndex() {
 			passMax = max(passMax, ts)
 			return true
 		})
+		if !stands {
+			t.dropSeekIndex()
+			return
+		}
 		if seg.cycle == t.writeCycle {
 			t.passMax, t.backstep = passMax, backstep
 		} else {
@@ -228,7 +240,9 @@ func (t *Tier) prepareReadOnlySeek() {
 		case newest >= 0 && !t.seekPointConfirmed(t.seek[newest]):
 			// The owner lapped the ring past it unseen between refreshes.
 			t.seekReady = false
-		case newest < 0 && t.seekWalked > 0:
+		case newest < 0:
+			// No record of this pass is indexed, as when the last refresh
+			// found the owner beginning it: nothing would tell of a lap.
 			t.seekReady = false
 		}
 	}
@@ -242,7 +256,7 @@ func (t *Tier) prepareReadOnlySeek() {
 	if n := len(t.seek); n > 0 && t.seek[n-1].cycle == t.writeCycle {
 		last = t.seek[n-1].offset
 	}
-	t.walkSegment(current, t.seekWalked, func(offset int64, dataLen uint32, ts int64, ok bool) bool {
+	stands := t.walkSegment(current, t.seekWalked, func(offset int64, dataLen uint32, ts int64, ok bool) bool {
 		t.seekWalked = offset + 4 + int64(dataLen)
 		if !ok {
 			t.passMax = math.MaxInt64
@@ -259,6 +273,9 @@ func (t *Tier) prepareReadOnlySeek() {
 		t.passMax = max(t.passMax, ts)
 		return true
 	})
+	if !stands {
+		t.dropSeekIndex()
+	}
 }
 
 // seekTrim drops the points whose records a wrap or the write about to happen
@@ -373,7 +390,9 @@ func (t *Tier) latestRecords(n int) []recordLoc {
 }
 
 // collectLatest walks segments[first] from start and every later segment, and
-// returns the last n records seen and how many it saw.
+// returns the last n records seen and how many it saw. It does not ask whether
+// a walk stood: nothing reads the newest records of a read-only tier, and one
+// that did would have to (see walkSegment).
 func (t *Tier) collectLatest(segments []ringSegment, first int, start int64, n int) ([]recordLoc, int) {
 	locs := make([]recordLoc, 0, n)
 	walked := 0

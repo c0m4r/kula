@@ -95,6 +95,9 @@ type Tier struct {
 	// snapshotCopied, set only by tests, runs after SnapshotTo's unlocked
 	// copy and before it copies what changed meanwhile.
 	snapshotCopied func()
+	// wroteFile, set only by tests, runs after every write to the file, where
+	// a read-only view in another process may find it.
+	wroteFile func()
 }
 
 // maxTierData bounds a ring's data region. Far beyond any tier a filesystem
@@ -178,7 +181,9 @@ func OpenTier(path string, maxSize int64) (*Tier, error) {
 	return t, nil
 }
 
-func (t *Tier) readHeader() error {
+// loadHeader reads the header's fields as they are on disk. wrapped and
+// oldestOff are what it claims; readHeader checks them against the ring.
+func (t *Tier) loadHeader() error {
 	buf := make([]byte, headerSize)
 	if _, err := t.file.ReadAt(buf, 0); err != nil {
 		return err
@@ -218,28 +223,36 @@ func (t *Tier) readHeader() error {
 		t.newestTS = time.Unix(0, newestNano)
 	}
 
-	// Locate the previous pass, the old segment [oldestOff, its end) of a
-	// wrapped ring. Files written by tail-tracking code carry oldestOff;
-	// older ones kept the whole ring, the oldest record assumed at writeOff.
-	// Either way the record found there must prove itself (see oldRecordFrom),
-	// not merely be older than newestTS: after the clock steps back the whole
-	// previous pass is later than the newest record, and it was dropped. An
-	// offset that fails (a corrupt header from an earlier build, or one a
-	// crash left behind the data) is resynced forward to the next real record
-	// instead of being assumed at writeOff, which is no record boundary since
-	// the ring tracks its tail.
+	// Files written by tail-tracking code carry oldestOff; older ones kept the
+	// whole ring, the oldest record assumed at writeOff.
 	headerFlags := binary.LittleEndian.Uint32(buf[4:8])
-	candidate := t.writeOff
-	t.wrapped = false
-	t.oldestOff = 0
+	t.wrapped, t.oldestOff = true, t.writeOff
 	if headerFlags&flagHeaderHasTail != 0 {
 		if headerFlags&flagHeaderWrapped == 0 {
-			candidate = -1 // a legitimate non-wrapped ring
+			t.wrapped, t.oldestOff = false, 0 // a legitimate non-wrapped ring
 		} else if persisted := int64(binary.LittleEndian.Uint64(buf[56:64])); persisted >= t.writeOff && persisted < t.maxData {
-			candidate = persisted
+			t.oldestOff = persisted
 		}
 	}
-	if candidate >= 0 && t.count > 0 {
+	return nil
+}
+
+func (t *Tier) readHeader() error {
+	if err := t.loadHeader(); err != nil {
+		return err
+	}
+
+	// Locate the previous pass, the old segment [oldestOff, its end) of a
+	// wrapped ring. The record the header points to must prove itself (see
+	// oldRecordFrom), not merely be older than newestTS: after the clock steps
+	// back the whole previous pass is later than the newest record, and it was
+	// dropped. An offset that fails (a corrupt header from an earlier build, or
+	// one a crash left behind the data) is resynced forward to the next real
+	// record instead of being assumed at writeOff, which is no record boundary
+	// since the ring tracks its tail.
+	wrapped, candidate := t.wrapped, t.oldestOff
+	t.wrapped, t.oldestOff = false, 0
+	if wrapped && t.count > 0 {
 		if fileInfo, _ := t.file.Stat(); fileInfo != nil && fileInfo.Size() > headerSize+t.writeOff {
 			// Records written before kind bytes (and legacy JSON) cannot
 			// prove themselves; keep the offset there, as the builds that
@@ -358,7 +371,15 @@ func (t *Tier) writeHeader() error {
 		binary.LittleEndian.PutUint64(buf[48:56], uint64(t.newestTS.UnixNano()))
 	}
 
-	_, err := t.file.WriteAt(buf, 0)
+	return t.writeAt(buf, 0)
+}
+
+// writeAt writes b at offset off of the file.
+func (t *Tier) writeAt(b []byte, off int64) error {
+	_, err := t.file.WriteAt(b, off)
+	if t.wroteFile != nil {
+		t.wroteFile()
+	}
 	return err
 }
 
@@ -394,24 +415,37 @@ func (t *Tier) writePayload(data []byte, ts time.Time) error {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 
+	// t.mu does not hold off a read-only view, which reads the file from
+	// another process (OpenReadOnly). The order of the writes below does: a
+	// record the header lists never changes. The header drops the oldest
+	// records (moveTail) before their bytes are overwritten, and lists the new
+	// one after it is written. A view that finds a record still listed once it
+	// has read it knows it read it whole.
+
 	// Check if we need to wrap. readHeader keeps writeOff within the ring, so
 	// the room left cannot overflow, as writeOff+recordLen could.
 	if room := t.maxData - t.writeOff; int64(recordLen) > room {
+		// A pass that ends with larger records than the one before it wraps
+		// while a few of the older pass's records still lie past the writer.
+		// Those are older than anything else and are dropped here, before the
+		// sentinel lands on them. Keeping oldestOff on them would instead make
+		// every scan read them, stop at their sentinel and skip the whole pass
+		// just finished.
+		if t.wrapped {
+			if err := t.moveTail(false, 0); err != nil {
+				return err
+			}
+		}
 		// Write a zero sentinel to mark end-of-segment so ReadRange
 		// knows there are no more records in this tail region.
 		if room >= 4 {
 			var sentinel [4]byte // zero-value sentinel (dataLen == 0)
-			_, _ = t.file.WriteAt(sentinel[:], headerSize+t.writeOff)
+			_ = t.writeAt(sentinel[:], headerSize+t.writeOff)
 		}
 		t.writeOff = 0
 		// Every record of the just-finished pass becomes the "old" segment,
-		// and the oldest one sits at offset 0. That holds even when the ring
-		// was still wrapped: a pass that ends with larger records than the one
-		// before it wraps while a few of the older pass's records still lie
-		// past the writer. Those are older than anything else and are dropped
-		// here (the sentinel above now ends the old segment before them).
-		// Keeping oldestOff on them would instead make every scan read them,
-		// stop at their sentinel and skip the whole pass just finished.
+		// and the oldest one sits at offset 0. The header says so once the
+		// tail has moved past the records this one overwrites.
 		t.wrapped = true
 		t.oldestOff = 0
 		t.writeCycle++
@@ -419,54 +453,28 @@ func (t *Tier) writePayload(data []byte, ts time.Time) error {
 		t.prevPassMax, t.prevBackstep = t.passMax, t.backstep
 		t.passMax, t.backstep = math.MinInt64, -1
 	}
-	t.writeEnd = t.writeOff + int64(recordLen)
-
 	// While wrapped, the record about to be written at [writeOff,
 	// writeOff+recordLen) may overlap one or more surviving old records.
-	// Advance the tail (oldestOff) past every old record we are about to
-	// clobber, reading each old length BEFORE it is overwritten. This keeps
-	// oldestOff on a real record boundary no matter how record sizes vary
-	// across the wrap — the root cause of the bogus "oldest timestamp" and the
-	// dropped history was assuming that boundary was always at writeOff.
+	writeEnd := t.writeOff + int64(recordLen)
 	if t.wrapped {
-		newHead := t.writeOff + int64(recordLen)
-		for t.oldestOff < newHead {
-			oldLen, ok := t.recordLenAt(t.oldestOff)
-			if !ok {
-				// Sentinel or end of the old region: the tail has caught the
-				// head, so the ring is contiguous [0, newHead) again.
-				t.wrapped = false
-				t.oldestOff = 0
-				break
-			}
-			t.oldestOff += 4 + oldLen
-			if t.oldestOff >= t.maxData {
-				t.wrapped = false
-				t.oldestOff = 0
-				break
-			}
-		}
-		// The advance can land exactly on the sentinel that marks the end of
-		// the old region (the last old record was just consumed). That isn't a
-		// real record, so the old segment is now empty: the ring is contiguous
-		// [0, newHead) and the oldest record is at offset 0.
-		if t.wrapped {
-			if _, ok := t.recordLenAt(t.oldestOff); !ok {
-				t.wrapped = false
-				t.oldestOff = 0
-			}
+		if err := t.moveTail(t.tailPast(writeEnd)); err != nil {
+			return err
 		}
 	}
+	// From here on a failed write may leave bytes up to writeEnd. Not before:
+	// the tail that could not move still lists records there, and a scan
+	// gives up on records the writer has reached (see scanRange).
+	t.writeEnd = writeEnd
 	t.seekTrim()
 
 	var lenBuf [4]byte
 	binary.LittleEndian.PutUint32(lenBuf[:], uint32(len(data)))
 
 	fileOff := headerSize + t.writeOff
-	if _, err := t.file.WriteAt(lenBuf[:], fileOff); err != nil {
+	if err := t.writeAt(lenBuf[:], fileOff); err != nil {
 		return err
 	}
-	if _, err := t.file.WriteAt(data, fileOff+4); err != nil {
+	if err := t.writeAt(data, fileOff+4); err != nil {
 		return err
 	}
 	t.seekAppend(t.writeOff, ts.UnixNano())
@@ -495,6 +503,53 @@ func (t *Tier) writePayload(data []byte, ts time.Time) error {
 	}
 
 	return t.writeHeader()
+}
+
+// tailPast returns the tail of a wrapped ring whose writer is about to reach
+// newHead: past every old record that clobbers, reading each old length BEFORE
+// it is overwritten. This keeps oldestOff on a real record boundary no matter
+// how record sizes vary across the wrap — the root cause of the bogus "oldest
+// timestamp" and the dropped history was assuming that boundary was always at
+// writeOff. wrapped is false when no old record is left. Caller holds t.mu.
+func (t *Tier) tailPast(newHead int64) (wrapped bool, oldestOff int64) {
+	oldestOff = t.oldestOff
+	for {
+		// A sentinel, or the end of the old region: the tail has caught the
+		// head, so the ring is contiguous [0, newHead) again and its oldest
+		// record is at offset 0.
+		oldLen, ok := t.recordLenAt(oldestOff)
+		if !ok {
+			return false, 0
+		}
+		if oldestOff >= newHead {
+			return true, oldestOff
+		}
+		oldestOff += 4 + oldLen
+		if oldestOff >= t.maxData {
+			return false, 0
+		}
+	}
+}
+
+// moveTail makes the record at oldestOff the oldest one, or with wrapped false
+// the one at offset 0, and has the header say so before it returns: only then
+// may the records it passes be overwritten (see writePayload). On an error the
+// tail has not moved, and the next write moves it again. Caller holds t.mu
+// exclusively.
+func (t *Tier) moveTail(wrapped bool, oldestOff int64) error {
+	if wrapped == t.wrapped && oldestOff == t.oldestOff {
+		return nil
+	}
+	oldWrapped, oldOff, oldTS := t.wrapped, t.oldestOff, t.oldestTS
+	t.wrapped, t.oldestOff = wrapped, oldestOff
+	if oldest, err := t.readTimestampAt(oldestOff); err == nil {
+		t.oldestTS = oldest
+	}
+	if err := t.writeHeader(); err != nil {
+		t.wrapped, t.oldestOff, t.oldestTS = oldWrapped, oldOff, oldTS
+		return err
+	}
+	return nil
 }
 
 // maxRecordBytes bounds one record's payload. Encoded samples are kilobytes,
@@ -556,28 +611,11 @@ func (t *Tier) scanRange(from, to time.Time, batchSize int, consume func([]*Aggr
 
 	// A read-only tier's owner writes it from another process while it is
 	// read; the guard checks the scan against it (see readOnlyScan).
-	var guard *readOnlyScan
-	if t.readOnly {
-		guard = t.newReadOnlyScan()
-	}
+	guard := t.newReadOnlyScan()
 
 	var samples []*AggregatedSample
-	keep := func(sample *AggregatedSample, offset, length int64) {
-		samples = append(samples, sample)
-		if guard != nil {
-			guard.kept(offset, length)
-		}
-	}
-	check := func() error {
-		if guard == nil {
-			return nil
-		}
-		var err error
-		samples, err = guard.check(samples)
-		return err
-	}
 	flush := func() error {
-		if err := check(); err != nil {
+		if err := guard.check(); err != nil {
 			return err
 		}
 		if consume == nil {
@@ -628,13 +666,10 @@ func (t *Tier) scanRange(from, to time.Time, batchSize int, consume func([]*Aggr
 				scanned = 0
 			}
 			scanned++
-			if guard != nil {
-				if guard.due() {
-					if err := check(); err != nil {
-						return nil, err
-					}
+			if guard != nil { // only a read-only tier has one
+				if err := guard.step(seg.start + bytesRead); err != nil {
+					return nil, err
 				}
-				guard.reached(seg.start + bytesRead)
 			}
 			// The source extent is fixed at scan start. Appends are harmless;
 			// overwrites of unread bytes invalidate this snapshot.
@@ -704,7 +739,7 @@ func (t *Tier) scanRange(from, to time.Time, batchSize int, consume func([]*Aggr
 						break
 					}
 					if !sample.Timestamp.Before(from) && !sample.Timestamp.After(to) {
-						keep(sample, seg.start+bytesRead, recordLen)
+						samples = append(samples, sample)
 					}
 				}
 				bytesRead += recordLen
@@ -728,7 +763,7 @@ func (t *Tier) scanRange(from, to time.Time, batchSize int, consume func([]*Aggr
 				continue
 			}
 
-			keep(sample, seg.start+bytesRead, recordLen)
+			samples = append(samples, sample)
 			bytesRead += recordLen
 		}
 	}
@@ -1502,11 +1537,14 @@ func InspectLatestTierSample(path string) (*AggregatedSample, error) {
 		return nil, nil
 	}
 
-	// The newest record is always in the active [0, writeOff) segment, even
-	// after the ring has wrapped. Avoid scanning the older tail segment merely
-	// to display one diagnostic record.
-	t.wrapped = false
-	t.oldestOff = 0
+	// The newest record is in the active [0, writeOff) segment, even after the
+	// ring has wrapped. Avoid scanning the older tail segment merely to display
+	// one diagnostic record. Only while the owner writes the first record of a
+	// pass is the active segment empty, and the newest one ends the older.
+	if t.writeOff > 0 {
+		t.wrapped = false
+		t.oldestOff = 0
+	}
 	samples, err := t.ReadLatest(1)
 	if err != nil {
 		return nil, err

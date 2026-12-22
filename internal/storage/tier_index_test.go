@@ -502,6 +502,61 @@ func TestReadOnlySeekIndexMatchesFullScans(t *testing.T) {
 	}
 }
 
+// TestReadOnlySeekIndexBuiltAsAPassBegins: a view refreshes and builds its
+// index once the owner's header has begun a pass and before the first record of
+// that pass is written. No writeOff is lower than the 0 it finds, and it holds
+// no record of the pass, so neither shows it that the owner lapped the ring
+// before the next refresh. Taken for current, the index has the previous pass
+// end before any window that begins in it.
+func TestReadOnlySeekIndexBuiltAsAPassBegins(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "tier_0.dat")
+	owner, err := OpenTier(path, 32*1024)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = owner.Close() }()
+	reader := &Tier{path: path, readOnly: true}
+	defer func() { _ = reader.Close() }()
+
+	clock := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	read := func(tier *Tier, from time.Time) []int64 {
+		t.Helper()
+		samples, err := tier.ReadRange(from, clock)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return timestamps(samples)
+	}
+	owner.wroteFile = func() {
+		if owner.writeCycle == 0 || owner.writeOff > 0 || reader.count > 0 {
+			return
+		}
+		if err := reader.reloadReadOnly(); err != nil {
+			t.Fatal(err)
+		}
+		if reader.writeOff != 0 || len(read(reader, reader.OldestTimestamp())) == 0 {
+			t.Fatal("precondition: the view did not find a pass that begins")
+		}
+	}
+	for owner.writeCycle < 2 || owner.writeOff < owner.maxData/2 {
+		clock = clock.Add(time.Second)
+		if err := owner.Write(varSample(clock, 2)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	readerCycle := reader.writeCycle
+	if err := reader.reloadReadOnly(); err != nil {
+		t.Fatal(err)
+	}
+	if reader.writeCycle != readerCycle {
+		t.Fatal("precondition: the refresh saw the lap")
+	}
+	from := owner.OldestTimestamp()
+	if got, want := read(reader, from), read(owner, from); !reflect.DeepEqual(got, want) {
+		t.Fatalf("the view reads %d records after an unseen lap, the owner %d", len(got), len(want))
+	}
+}
+
 // TestReadOnlySeekIndexSurvivesAnUnseenLap covers the case a refresh cannot
 // see: between two refreshes the owner laps the ring and stops past where it
 // was, so the header shows no wrap. Extending the old index from where it

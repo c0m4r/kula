@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -342,6 +343,11 @@ func TestReadOnlyStoreReadsWhileOwnerWrites(t *testing.T) {
 	// let scans complete, even under the race detector.
 	stop := make(chan struct{})
 	done := make(chan struct{})
+	stopWriting := sync.OnceFunc(func() {
+		close(stop)
+		<-done
+	})
+	defer stopWriting() // before the stores close, also when a check fails
 	go func() {
 		defer close(done)
 		for {
@@ -374,6 +380,9 @@ func TestReadOnlyStoreReadsWhileOwnerWrites(t *testing.T) {
 		if err := reader.Refresh(); err != nil {
 			t.Fatalf("Refresh: %v", err)
 		}
+		if oldest, newest := reader.tiers[0].OldestTimestamp(), reader.tiers[0].NewestTimestamp(); oldest.After(newest) {
+			t.Fatalf("a refresh adopted a ring from %s to %s", oldest, newest)
+		}
 		// The raw tier scan, unretried: abandoning it is fine, tearing is not.
 		raw, err := reader.tiers[0].ReadRange(start, start.Add(24*time.Hour))
 		switch {
@@ -402,11 +411,231 @@ func TestReadOnlyStoreReadsWhileOwnerWrites(t *testing.T) {
 			completed++
 		}
 	}
-	close(stop)
-	<-done
+	stopWriting()
 	t.Logf("%d reads completed, %d abandoned while the owner wrote", completed, abandoned)
 	if completed == 0 {
 		t.Fatal("no read completed while the owner wrote")
+	}
+}
+
+// recordRun is the first and the last of consecutive records, numbered from 0.
+// {0, -1} is none.
+type recordRun struct{ first, last int }
+
+// readRun reads records of a tier whose record n lies n seconds after base.
+// What it returns must be consecutive.
+func readRun(t *testing.T, tier *Tier, base time.Time, from, to int) (recordRun, error) {
+	t.Helper()
+	samples, err := tier.ReadRange(base.Add(time.Duration(from)*time.Second), base.Add(time.Duration(to)*time.Second))
+	run := recordRun{0, -1}
+	for i, sample := range samples {
+		n := int(sample.Timestamp.Sub(base) / time.Second)
+		if i == 0 {
+			run.first = n
+		} else if n != run.last+1 {
+			t.Fatalf("record %d follows record %d", n, run.last)
+		}
+		run.last = n
+	}
+	return run, err
+}
+
+// The owner stops after every write it makes to the file, as it does when it
+// is not scheduled for a while. A view that opens the file there reads the
+// records the ring holds, whole and in order. One that adopted the ring earlier
+// reads what it held then or learns that the owner overtook it, and what it
+// indexed meanwhile does not mislead its later scans.
+func TestReadOnlyViewBetweenTheOwnersWrites(t *testing.T) {
+	base := time.Date(2026, 9, 1, 12, 0, 0, 0, time.UTC)
+	// Stride 0 writes records of one size, which line up from pass to pass.
+	// The others vary it: the oldest record rarely starts where the owner
+	// writes, and a pass can end with the last records of the older one still
+	// past the writer, at the sentinel (stride 6), half under it (2) or
+	// beyond it (1).
+	for _, stride := range []int{0, 1, 2, 6} {
+		t.Run(fmt.Sprintf("size stride %d", stride), func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "tier_0.dat")
+			owner, err := OpenTier(path, 8*1024)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = owner.Close() }()
+			adopt := func() *Tier {
+				t.Helper()
+				view := &Tier{path: path, readOnly: true}
+				if err := view.reloadReadOnly(); err != nil {
+					t.Fatal(err)
+				}
+				return view
+			}
+
+			// The writes one record can take: the header drops what is left of
+			// the older pass, the sentinel, the header drops the records about
+			// to be overwritten, length, payload, and the header lists it.
+			const mostWrites = 6
+			most, overtaken := 0, 0
+			ring := recordRun{0, -1} // what the tier holds
+			lapped := adopt()        // reads only as a pass begins, so a lap apart
+			defer func() { _ = lapped.Close() }()
+			for n := 0; owner.writeCycle < 3 || (stride > 0 && most < mostWrites); n++ {
+				if owner.writeCycle > 50 {
+					t.Fatal("precondition: no pass ended with records of the older one left")
+				}
+				// The views that adopt the ring before the write, one to read
+				// first after each step of it, then those that adopt it there.
+				var views []*Tier
+				var adopted []recordRun
+				for range mostWrites {
+					views, adopted = append(views, adopt()), append(adopted, ring)
+				}
+				step := 0
+				owner.wroteFile = func() {
+					now := adopt()
+					got, err := readRun(t, now, base, 0, n)
+					if err != nil {
+						t.Fatalf("record %d, write %d: %v", n, step, err)
+					}
+					if got.last >= 0 && (!now.OldestTimestamp().Equal(base.Add(time.Duration(got.first)*time.Second)) ||
+						!now.NewestTimestamp().Equal(base.Add(time.Duration(got.last)*time.Second))) {
+						t.Fatalf("record %d, write %d: a view of records %v says it holds %s to %s",
+							n, step, got, now.OldestTimestamp(), now.NewestTimestamp())
+					}
+					latest, err := InspectLatestTierSample(path)
+					if err != nil || (got.last >= 0 && !latest.Timestamp.Equal(base.Add(time.Duration(got.last)*time.Second))) {
+						t.Fatalf("record %d, write %d: latest record %+v (%v), want record %d", n, step, latest, err, got.last)
+					}
+
+					views, adopted = append(views, now), append(adopted, got)
+					for i, view := range views {
+						if i != step && i < mostWrites {
+							continue
+						}
+						switch got, err := readRun(t, view, base, 0, n); {
+						case errors.Is(err, errHistorySnapshotExpired):
+							overtaken++
+						case err != nil:
+							t.Fatalf("record %d, write %d: %v", n, step, err)
+						case got != adopted[i]:
+							t.Fatalf("record %d, write %d: a view of records %v read %v", n, step, adopted[i], got)
+						}
+					}
+
+					if owner.writeOff == 0 && n > 1 {
+						if err := lapped.reloadReadOnly(); err != nil {
+							t.Fatal(err)
+						}
+						want := recordRun{n - 2, n - 1}
+						if got, err := readRun(t, lapped, base, want.first, want.last); err != nil || got != want {
+							t.Fatalf("record %d, write %d: a view a lap apart finds records %v (%v), want %v", n, step, got, err, want)
+						}
+					}
+					step++
+				}
+				if err := owner.Write(varSample(base.Add(time.Duration(n)*time.Second), 1+(n*stride)%12)); err != nil {
+					t.Fatal(err)
+				}
+				owner.wroteFile = nil
+				most = max(most, step)
+
+				// No view adopted a ring other than the one before the write or
+				// the one after it, less the records it overwrites.
+				after, err := readRun(t, owner, base, 0, n)
+				if err != nil || after.last != n {
+					t.Fatalf("the owner reads records %v after writing %d: %v", after, n, err)
+				}
+				for step, got := range adopted[mostWrites:] {
+					if got.first < ring.first || got.first > after.first || (got.last != ring.last && got != after) {
+						t.Fatalf("record %d, write %d: a view read records %v; the ring held %v before and %v after", n, step, got, ring, after)
+					}
+				}
+				ring = after
+
+				for i, view := range views {
+					if err := view.reloadReadOnly(); err != nil {
+						t.Fatal(err)
+					}
+					for _, want := range []recordRun{ring, {ring.first, min(ring.first+2, n)}, {(ring.first + n) / 2, n}, {n, n}} {
+						if got, err := readRun(t, view, base, want.first, want.last); err != nil || got != want {
+							t.Fatalf("record %d: view %d finds records %v (%v) after it, want %v", n, i, got, err, want)
+						}
+					}
+					_ = view.Close()
+				}
+			}
+			if overtaken == 0 {
+				t.Fatal("precondition: the owner overtook no view")
+			}
+		})
+	}
+}
+
+// Between two batches of a scan the owner overwrites the oldest records. The
+// scan has handed those on already, so it goes on and returns every record it
+// set out to; only when the owner reaches the first one still to be checked, or
+// comes round the ring past it, is it abandoned.
+func TestReadOnlyScanIsAbandonedOnlyWhenOvertaken(t *testing.T) {
+	base := time.Date(2026, 9, 1, 12, 0, 0, 0, time.UTC)
+	const batch = 4
+	for _, tc := range []struct {
+		laps, writes int
+		overtaken    bool
+	}{{0, 1, false}, {0, batch, false}, {0, batch + 1, true}, {1, batch, true}} {
+		t.Run(fmt.Sprintf("%d laps and %d records after a batch of %d", tc.laps, tc.writes, batch), func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "tier_0.dat")
+			owner, err := OpenTier(path, 16*1024)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = owner.Close() }()
+			n := 0
+			write := func() {
+				t.Helper()
+				if err := owner.Write(varSample(base.Add(time.Duration(n)*time.Second), 2)); err != nil {
+					t.Fatal(err)
+				}
+				n++
+			}
+			for owner.writeCycle == 0 || owner.writeOff < owner.maxData/2 {
+				write()
+			}
+			ring, err := readRun(t, owner, base, 0, n)
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			view := &Tier{path: path, readOnly: true}
+			defer func() { _ = view.Close() }()
+			if err := view.reloadReadOnly(); err != nil {
+				t.Fatal(err)
+			}
+			var got []*AggregatedSample
+			_, err = view.scanRange(base, base.Add(time.Hour), batch, func(samples []*AggregatedSample) error {
+				if len(got) == 0 {
+					for range tc.laps*(ring.last-ring.first+1) + tc.writes {
+						write()
+					}
+				}
+				got = append(got, samples...)
+				return nil
+			})
+			if tc.overtaken {
+				if !errors.Is(err, errHistorySnapshotExpired) || len(got) != batch {
+					t.Fatalf("an overtaken scan handed on %d records and returned %v", len(got), err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(got) != ring.last-ring.first+1 {
+				t.Fatalf("the scan returned %d records, want records %v", len(got), ring)
+			}
+			for i, sample := range got {
+				if want := base.Add(time.Duration(ring.first+i) * time.Second); !sample.Timestamp.Equal(want) {
+					t.Fatalf("record %d of the scan is at %s, want %s", i, sample.Timestamp, want)
+				}
+			}
+		})
 	}
 }
 
