@@ -204,6 +204,7 @@ func holdOpen(w http.ResponseWriter) {
 // it; nor can it judge anything when the control under the scanner's own
 // name gets no answer.
 func TestHostCheckTellsSilenceFromRefusal(t *testing.T) {
+	t.Parallel()
 	kula := withHostCheck(authOff(), authOffGuard)
 	var configs atomic.Int64
 	for _, c := range []struct {

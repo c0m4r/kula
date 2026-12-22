@@ -226,6 +226,7 @@ func TestFuzzLivenessBlamesOnlyTheFuzzing(t *testing.T) {
 // TestFuzzProbesAskHealthOnce: the registry's fuzz probes are each preceded
 // by the baseline, which only the first of them takes.
 func TestFuzzProbesAskHealthOnce(t *testing.T) {
+	t.Parallel()
 	var health atomic.Int64
 	mock := secureMock()
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

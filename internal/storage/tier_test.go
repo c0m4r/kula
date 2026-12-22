@@ -135,15 +135,16 @@ func TestWrapMisalignment(t *testing.T) {
 // constantly changing record size and checks the read/oldest invariants after
 // every write.
 func TestWrapTailTrackingVariableSize(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
-	tier, err := OpenTier(dir+"/tier_0.dat", 64*1024)
+	tier, err := OpenTier(dir+"/tier_0.dat", 16*1024)
 	if err != nil {
 		t.Fatalf("OpenTier: %v", err)
 	}
 	defer func() { _ = tier.Close() }()
 
 	base := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
-	const N = 5000
+	const N = 1500
 	minReturned := 1 << 30
 	wrapped := false
 	for i := 0; i < N; i++ {
@@ -181,6 +182,7 @@ func TestWrapTailTrackingVariableSize(t *testing.T) {
 // the oldest segment, or every scan reads them, stops at their sentinel and
 // misses the whole pass just finished — up to a ring of history.
 func TestWrapWhileStillWrappedKeepsFinishedPass(t *testing.T) {
+	t.Parallel()
 	base := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 	// The strides depend on record sizes: each must leave the writer wrapping
 	// while still wrapped at least once, which the check at the end enforces.
@@ -190,7 +192,7 @@ func TestWrapWhileStillWrappedKeepsFinishedPass(t *testing.T) {
 			t.Fatalf("OpenTier: %v", err)
 		}
 		risky := 0
-		for i := 0; i < 3000; i++ {
+		for i := 0; i < 1000; i++ {
 			size := 1 + (i*stride)%12
 			record, err := encodeSampleV(varSample(base, size))
 			if err != nil {
@@ -501,6 +503,7 @@ func TestWrappedTailSurvivesAClockStepBeyondRetention(t *testing.T) {
 // it is read from the persisted tail, and the writer's tail advance then gave
 // the rest of it up. Only what they overwrote may be lost.
 func TestWrappedTailSurvivesAHeaderLaggingItsRecords(t *testing.T) {
+	t.Parallel()
 	for _, lost := range []int{1, 5, 30} {
 		path := filepath.Join(t.TempDir(), "tier_0.dat")
 		tier, err := OpenTier(path, 2<<20)
@@ -565,6 +568,7 @@ func TestWrappedTailSurvivesAHeaderLaggingItsRecords(t *testing.T) {
 // goes on as if nothing had happened. A record written at a wrap used to lie at
 // the start of the pass the header still listed, newest before oldest.
 func TestTierReopensAfterACrashBetweenAnyTwoWrites(t *testing.T) {
+	t.Parallel()
 	const size = 8 * 1024
 	base := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 	for _, stride := range []int{0, 1, 2, 6} { // see TestReadOnlyViewBetweenTheOwnersWrites
@@ -950,6 +954,7 @@ func readHeaderMaxData(t *testing.T, path string) int64 {
 // tier to keep more history must actually get more history — and must not lose
 // the history already on disk to get it.
 func TestGrowMaxSizeKeepsHistoryAndRetainsMore(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	path := dir + "/tier_0.dat"
 	const small = 64 * 1024

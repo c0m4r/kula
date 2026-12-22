@@ -61,6 +61,7 @@ func TestInterruptLogsOutAndExits130(t *testing.T) {
 // TestInterruptAbortsAWaitingProbe: a probe waiting out -dos-wait returns as
 // soon as the run is interrupted.
 func TestInterruptAbortsAWaitingProbe(t *testing.T) {
+	t.Parallel()
 	ts := httptest.NewServer(secureMock()) // no ReadTimeout: slow requests hang
 	defer ts.Close()
 	ctx, cancel := context.WithCancel(context.Background())

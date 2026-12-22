@@ -36,6 +36,7 @@ func inspectorPython(t *testing.T) string {
 // wrong. Both must visit the same records, or the inspector reports a
 // different "latest" record than `kula inspect`.
 func TestInspectorWalksTheRingLikeTheReader(t *testing.T) {
+	t.Parallel()
 	python := inspectorPython(t)
 	base := time.Date(2026, 11, 8, 12, 0, 0, 0, time.UTC)
 	// write fills a ring of size bytes with n records (rollups of nIfaces
@@ -233,6 +234,7 @@ print(json.dumps(module.tier_records(sys.argv[1])))`, path)
 // TestInspectorCommandLine: inspect_tier.py answers -h/--help with its usage
 // instead of trying to open a file of that name, and reads a tier file.
 func TestInspectorCommandLine(t *testing.T) {
+	t.Parallel()
 	python := inspectorPython(t)
 	run := func(args ...string) (string, error) {
 		out, err := exec.Command(python, append([]string{"-I", "../../addons/inspect_tier.py"}, args...)...).CombinedOutput()

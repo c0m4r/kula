@@ -125,6 +125,7 @@ func readPumpWSTarget(t *testing.T, readLimit int64) *httptest.Server {
 // which fails; with the limit it closes. A server that neither closes nor
 // answers is a WARN.
 func TestWSMessageBombJudgesTheReadLimitAlone(t *testing.T) {
+	t.Parallel()
 	var cmd struct {
 		Action string `json:"action"`
 	}
@@ -188,6 +189,7 @@ func TestWSMessageBombWithoutAConnectionIsAnError(t *testing.T) {
 // TestConnFloodWaitsOnceForAll: a target that never reaps idle connections
 // costs one -dos-wait, not one per connection.
 func TestConnFloodWaitsOnceForAll(t *testing.T) {
+	t.Parallel()
 	ts := healthTarget(t, nil)
 	start := time.Now()
 	f, _ := byID(runConnFloodCheck(dosScanner(t, ts.URL, 5*time.Second, 300*time.Millisecond)), "DOS-CONNFLOOD")
@@ -231,6 +233,7 @@ func (l *cappedListener) Accept() (net.Conn, error) {
 // scanner's pooled connection but takes no new one is starved, however
 // promptly it reaps the flood afterwards.
 func TestFloodsProbeHealthOnANewConnection(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		id    string
 		conns int64 // the connections the probe opens
@@ -270,6 +273,7 @@ func TestFloodsProbeHealthOnANewConnection(t *testing.T) {
 // TestSlowConnectionProbesEndWithTheRun: an interrupt ends the wait for
 // reaping at once, whatever -dos-wait is.
 func TestSlowConnectionProbesEndWithTheRun(t *testing.T) {
+	t.Parallel()
 	ts := healthTarget(t, nil)
 	for name, run := range map[string]func(*Scanner) []Finding{
 		"DOS-CONNFLOOD": runConnFloodCheck,
@@ -294,6 +298,7 @@ func TestSlowConnectionProbesEndWithTheRun(t *testing.T) {
 // WARN; DOS-SLOWLORIS, a FAIL without the proxy, is a WARN while -dos-wait
 // is shorter than the 60s nginx and Caddy hold a half-open request.
 func TestSlowConnectionProbesSuggestAProxy(t *testing.T) {
+	t.Parallel()
 	ts := healthTarget(t, http.Header{"Server": {"nginx/1.27.0"}, "Via": {"1.1 edge"}})
 	s := dosScanner(t, ts.URL, 5*time.Second, 300*time.Millisecond)
 
@@ -363,6 +368,7 @@ func drainListener(t *testing.T) string {
 }
 
 func TestHeaderBombTellsATimeoutFromARefusal(t *testing.T) {
+	t.Parallel()
 	f, _ := byID(runHeaderBombCheck(dosScanner(t, drainListener(t), time.Second, time.Second)), "DOS-HEADERBOMB")
 	if f.Status != StatusWarn || !strings.Contains(f.Detail, "took a whole 2 MiB header block") {
 		t.Errorf("DOS-HEADERBOMB against a server that reads it all and never answers = %s %q, want WARN", f.Status, f.Detail)
@@ -385,6 +391,7 @@ func TestHeaderBombTellsATimeoutFromARefusal(t *testing.T) {
 // headers; only the statuses that refuse them pass, and a refusal for
 // another reason judges nothing.
 func TestHeaderBombIsJudgedByTheStatus(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		status int
 		want   Status
@@ -669,6 +676,7 @@ func TestWSUpgradeRefusedWith429IsTriedOnceMore(t *testing.T) {
 // does after it frees the connection's place under its limit; a target that
 // never answers holds it no longer than -timeout.
 func TestCloseWSWaitsForTheTargetToEndTheConnection(t *testing.T) {
+	t.Parallel()
 	var released atomic.Bool
 	closeCode := make(chan int, 1)
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

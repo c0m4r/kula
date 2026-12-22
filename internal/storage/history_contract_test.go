@@ -134,6 +134,7 @@ func contractProfiles(result *HistoryResult) []string {
 }
 
 func TestHistoryResponsesMatchDashboardContract(t *testing.T) {
+	t.Parallel()
 	base := time.Date(2026, 9, 6, 12, 0, 0, 0, time.UTC)
 	at := func(seconds float64) time.Time {
 		return base.Add(time.Duration(seconds * float64(time.Second)))

@@ -64,6 +64,7 @@ func TestRollupsCoverWallClockWindows(t *testing.T) {
 // covered process-aligned minutes and past windows re-bucketed them onto epoch
 // minutes. Both views now return the same buckets.
 func TestRollingAndPastCoarseViewsAgree(t *testing.T) {
+	t.Parallel()
 	store := newMultiTierStore(t)
 	defer func() { _ = store.Close() }()
 	base := time.Date(2026, 3, 1, 0, 0, 0, 0, time.UTC)
@@ -327,6 +328,7 @@ func TestRollupsKeepWholeWindowsWhenCollectionStalls(t *testing.T) {
 // passes that cut before the restart, so a pending tier-1 record holds tier
 // 2's newest end without being the record it ended on.
 func TestRestartAfterAClockStepBackRollsUpEachSampleOnce(t *testing.T) {
+	t.Parallel()
 	base := time.Date(2026, 3, 1, 10, 0, 0, 0, time.UTC)
 	for _, tc := range []struct {
 		until, back  time.Duration
@@ -465,6 +467,7 @@ func restartedAfterADowntime(t *testing.T) (*Store, time.Time) {
 // since has closed with nothing to roll up, so a view longer than the raw
 // tier's source budget is still answered from tier 1, not from 5 m rollups.
 func TestRestartAfterADowntimeKeepsTierOneAtTheLiveEdge(t *testing.T) {
+	t.Parallel()
 	store, edge := restartedAfterADowntime(t)
 	if newest := store.tiers[1].NewestTimestamp(); newest.After(edge.Add(-5 * time.Minute)) {
 		t.Fatalf("precondition: tier 1's newest rollup ends %s, not before the downtime", newest.Format(time.RFC3339Nano))

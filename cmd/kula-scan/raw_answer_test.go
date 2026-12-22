@@ -60,6 +60,7 @@ const styleAnswer = "HTTP/1.1 200 OK\r\nContent-Type: text/css\r\nContent-Length
 // protocol layer that passes them. A close without a response stays a
 // refusal.
 func TestRawSilenceIsNoAnswer(t *testing.T) {
+	t.Parallel()
 	s := dosScanner(t, drainListener(t), 300*time.Millisecond, time.Second)
 	if status, _, err := s.rawExchange("GET / HTTP/1.1\r\nHost: x\r\n\r\n"); !errors.Is(err, errNoAnswer) || status != 0 {
 		t.Errorf("rawExchange to a target that never answers: status %d, error %v; want errNoAnswer", status, err)

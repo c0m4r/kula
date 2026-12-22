@@ -12,6 +12,7 @@ import (
 )
 
 func TestQuerySourceBudget(t *testing.T) {
+	t.Parallel()
 	for _, interval := range []time.Duration{time.Second, time.Millisecond} {
 		t.Run(interval.String(), func(t *testing.T) {
 			store := newTestStore(t)
@@ -77,6 +78,7 @@ func TestTierSourceBudgetAcrossWrap(t *testing.T) {
 }
 
 func TestHistoryThirtyDays(t *testing.T) {
+	t.Parallel()
 	store, err := NewStore(config.StorageConfig{Directory: t.TempDir(), Tiers: []config.TierConfig{
 		{Resolution: time.Second, MaxBytes: 1024 * 1024},
 		{Resolution: time.Minute, MaxBytes: 1024 * 1024},
@@ -165,6 +167,7 @@ func TestBatchedScanDetectsOverwrittenSnapshot(t *testing.T) {
 }
 
 func TestStreamingMatchesWholeRange(t *testing.T) {
+	t.Parallel()
 	store := newTestStore(t)
 	defer func() { _ = store.Close() }()
 	base := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
@@ -296,6 +299,7 @@ func budgetQuery(t *testing.T, store *Store, from, to time.Time, hint int) *Hist
 // budget. The tail of a view does; `?tier=0` on a long window used to read
 // every raw record the tier retained of it.
 func TestTierHintStaysWithinTheSourceBudget(t *testing.T) {
+	t.Parallel()
 	store, edge := budgetFixture(t, time.Date(2026, 3, 1, 9, 0, 0, 0, time.UTC))
 
 	view := edge.Add(-3 * time.Hour)
@@ -320,6 +324,7 @@ func TestTierHintStaysWithinTheSourceBudget(t *testing.T) {
 // and with every tier partial the raw tier used to win on overlap and be read
 // for all it retained of the window.
 func TestFutureWindowIsPlannedAsEndingNow(t *testing.T) {
+	t.Parallel()
 	// These records are ahead of any test machine's clock, which makes the
 	// newest of them the present whatever that clock reads (planningEnd).
 	store, edge := budgetFixture(t, time.Date(2100, 3, 1, 9, 0, 0, 0, time.UTC))
@@ -352,6 +357,7 @@ func TestFutureWindowIsPlannedAsEndingNow(t *testing.T) {
 // used to be read whole. A coarser tier covering as much now answers; raw
 // records are still read past the budget when no other tier holds them.
 func TestPartialTiersStayWithinTheSourceBudget(t *testing.T) {
+	t.Parallel()
 	store, edge := budgetFixture(t, time.Date(2026, 3, 1, 9, 0, 0, 0, time.UTC))
 	week := edge.Add(-7 * 24 * time.Hour)
 	for _, hint := range []int{-1, 0} {

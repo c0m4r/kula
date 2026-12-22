@@ -1033,6 +1033,7 @@ func TestDownsampleRawJitterUsesObservedDurations(t *testing.T) {
 }
 
 func TestQueryPlannerKeepsSourceTierIndependentOfPointBudget(t *testing.T) {
+	t.Parallel()
 	store := newMultiTierStore(t)
 	defer func() { _ = store.Close() }()
 
@@ -1924,6 +1925,7 @@ func TestWrappedTierRecentQueryCorrect(t *testing.T) {
 // keep failing, the in-memory aggregation buffer stays bounded (a stuck disk
 // must not OOM the process). Raw samples remain safe in tier 0.
 func TestAggBufferBoundedOnTierWriteFailure(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	cfg := config.StorageConfig{
 		Directory: dir,

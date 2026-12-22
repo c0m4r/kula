@@ -414,6 +414,7 @@ func refuseCredentials(next http.Handler) http.Handler {
 // proves nothing: with no failing answer among the others, TLS-007 is an
 // ERROR that names it; a failing answer stands and names it too.
 func TestPlainHTTPProbesThatGetNoAnswerAreErrors(t *testing.T) {
+	t.Parallel()
 	held := make(chan struct{})
 	t.Cleanup(func() { close(held) })
 	hold := func(c net.Conn) {

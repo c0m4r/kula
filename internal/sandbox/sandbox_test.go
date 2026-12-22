@@ -21,6 +21,10 @@ import (
 	llsyscall "github.com/landlock-lsm/go-landlock/landlock/syscall"
 )
 
+// A copy of this test binary that a test starts exits at once: under -race it
+// would wait a second first.
+func init() { _ = os.Setenv("GORACE", "atexit_sleep_ms=0 "+os.Getenv("GORACE")) }
+
 // helperSkipCode is the exit status the sandboxed helper uses to tell the parent
 // that Landlock can't be meaningfully exercised in this environment, so the
 // parent should t.Skip instead of failing.

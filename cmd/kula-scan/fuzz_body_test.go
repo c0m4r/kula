@@ -57,6 +57,7 @@ func TestFuzzBodiesAreTheCasesThatMatter(t *testing.T) {
 // of them on a fresh address, two on an address with two attempts left (a
 // WARN), none on a spent one (a SKIP saying when to retry).
 func TestFuzzBodyStaysInTheLoginBudget(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		left     int
 		want     Status
@@ -89,6 +90,7 @@ func TestFuzzBodyStaysInTheLoginBudget(t *testing.T) {
 // limiter allows; behind auth it learns the assistant is on from
 // /api/config with its session.
 func TestFuzzBodyNeverStartsAChat(t *testing.T) {
+	t.Parallel()
 	for _, auth := range []bool{true, false} {
 		m := newKulaMock(auth, true)
 		s, _ := m.serve(t, Options{Username: kmUser, Password: kmPass})

@@ -74,6 +74,7 @@ func settingsFrame(settings ...uint32) string {
 }
 
 func TestHTTP2ConcurrentStreamsAreBounded(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name     string
 		target   string

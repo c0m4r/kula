@@ -1375,12 +1375,14 @@ func readTimeoutServer(t *testing.T) *httptest.Server {
 }
 
 func TestDoSSlowlorisReapedWithReadTimeout(t *testing.T) {
+	t.Parallel()
 	ts := readTimeoutServer(t)
 	s := scannerForDos(t, ts, mockUser, mockPass, 4*time.Second)
 	wantStatus(t, runSlowlorisCheck(s), "DOS-SLOWLORIS", StatusPass)
 }
 
 func TestDoSSlowlorisNotReapedWithoutTimeout(t *testing.T) {
+	t.Parallel()
 	ts := httptest.NewServer(secureMock()) // no ReadTimeout
 	defer ts.Close()
 	s := scannerForDos(t, ts, mockUser, mockPass, 1500*time.Millisecond)
@@ -1391,6 +1393,7 @@ func TestDoSSlowlorisNotReapedWithoutTimeout(t *testing.T) {
 }
 
 func TestDoSHeaderBombRejected(t *testing.T) {
+	t.Parallel()
 	ts := httptest.NewServer(secureMock()) // default MaxHeaderBytes = 1 MiB
 	defer ts.Close()
 	s := scannerForDos(t, ts, "", "", 3*time.Second)
@@ -1398,6 +1401,7 @@ func TestDoSHeaderBombRejected(t *testing.T) {
 }
 
 func TestDoSConnFloodResilient(t *testing.T) {
+	t.Parallel()
 	ts := readTimeoutServer(t)
 	s := scannerForDos(t, ts, mockUser, mockPass, 4*time.Second)
 	wantStatus(t, runConnFloodCheck(s), "DOS-CONNFLOOD", StatusPass)
@@ -1457,6 +1461,7 @@ func (e errString) Error() string { return string(e) }
 // TestFuzzRobustAgainstSecureMock confirms the well-behaved mock produces no
 // fuzz anomalies and survives the barrage.
 func TestFuzzRobustAgainstSecureMock(t *testing.T) {
+	t.Parallel()
 	ts := httptest.NewServer(secureMock())
 	defer ts.Close()
 	s := scannerForFuzz(t, ts, mockUser, mockPass)

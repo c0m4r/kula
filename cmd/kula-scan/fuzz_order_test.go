@@ -48,6 +48,7 @@ func TestLoginBudgetOrder(t *testing.T) {
 // CSRF-002 and one of FUZZ-SMUGGLE's requests spend three more, and every
 // judgement holds.
 func TestAggressiveFuzzRunKeepsTheLoginBudget(t *testing.T) {
+	t.Parallel()
 	sel, err := newSelection("auth,csrf,INPUT-AGG,fuzz,RATE-LOGIN,BYPASS-XFF", "")
 	if err != nil {
 		t.Fatal(err)

@@ -487,6 +487,7 @@ func readRun(t *testing.T, tier *Tier, base time.Time, from, to int) (recordRun,
 // reads what it held then or learns that the owner overtook it, and what it
 // indexed meanwhile does not mislead its later scans.
 func TestReadOnlyViewBetweenTheOwnersWrites(t *testing.T) {
+	t.Parallel()
 	base := time.Date(2026, 9, 1, 12, 0, 0, 0, time.UTC)
 	// Stride 0 writes records of one size, which line up from pass to pass.
 	// The others vary it: the oldest record rarely starts where the owner

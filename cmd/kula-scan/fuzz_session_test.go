@@ -9,6 +9,7 @@ import (
 // and has none asks for credentials only when none were supplied; when the
 // supplied ones were refused, it says so.
 func TestFuzzProbesSayWhyThereIsNoSession(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		user, pass, want, not string
 	}{

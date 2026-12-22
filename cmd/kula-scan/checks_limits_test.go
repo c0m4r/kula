@@ -195,6 +195,7 @@ func withLogging(next http.Handler) http.Handler {
 }
 
 func TestChatBodyCap(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		name    string
 		chat    *chatKula

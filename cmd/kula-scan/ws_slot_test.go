@@ -123,6 +123,7 @@ func lateTeardownProxy(t *testing.T, target string, linger time.Duration) string
 // 429 once; so the same-origin control (WS-000), the message-size probe
 // (WS-MSGBOMB) and the six connections of FUZZ-WS all get their upgrade.
 func TestWebSocketChecksFitInOneSlot(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("builds kula and scans a kula serve instance")
 	}

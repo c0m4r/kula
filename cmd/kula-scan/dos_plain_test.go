@@ -32,6 +32,7 @@ func kulaLikePort(wait time.Duration) dualPort {
 }
 
 func TestSilentConnectionsToTheTLSPortAreDropped(t *testing.T) {
+	t.Parallel()
 	const wait = 300 * time.Millisecond
 	cases := []struct {
 		name     string
@@ -71,6 +72,7 @@ func TestSilentConnectionsToTheTLSPortAreDropped(t *testing.T) {
 }
 
 func TestSlowPlainHTTPOnTheTLSPortIsDropped(t *testing.T) {
+	t.Parallel()
 	const wait = 300 * time.Millisecond
 	cases := []struct {
 		name     string

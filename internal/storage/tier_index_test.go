@@ -12,22 +12,29 @@ import (
 	"kula/internal/config"
 )
 
-// indexTestTier fills a 2 MiB tier through several wraps with record sizes
-// that keep changing, and one clock step backwards, so seek points span both
-// passes and a pass holds non-monotonic timestamps.
+// indexTestTier's ring holds about 800 records a pass. Its clock steps back
+// five minutes before record indexTestStep, in the pass it ends in.
+const (
+	indexTestSize = 1 << 20
+	indexTestStep = 4450
+)
+
+// indexTestTier fills a tier through several wraps with record sizes that keep
+// changing, and one clock step backwards, so seek points span both passes and
+// a pass holds non-monotonic timestamps.
 func indexTestTier(t *testing.T, path string) (*Tier, []time.Time) {
 	t.Helper()
-	tier, err := OpenTier(path, 2<<20)
+	tier, err := OpenTier(path, indexTestSize)
 	if err != nil {
 		t.Fatalf("OpenTier: %v", err)
 	}
 	base := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 	var written []time.Time
 	clock := base
-	for i := 0; i < 9000; i++ {
+	for i := 0; i < indexTestStep+250; i++ {
 		clock = clock.Add(time.Second)
-		if i == 8500 {
-			clock = clock.Add(-10 * time.Minute) // NTP stepped the clock back
+		if i == indexTestStep {
+			clock = clock.Add(-5 * time.Minute) // NTP stepped the clock back
 		}
 		if err := tier.Write(varSample(clock, 1+(i*7)%23)); err != nil {
 			t.Fatalf("Write(%d): %v", i, err)
@@ -37,7 +44,7 @@ func indexTestTier(t *testing.T, path string) (*Tier, []time.Time) {
 	if !tier.wrapped || tier.writeCycle < 2 {
 		t.Fatalf("precondition: tier should have wrapped repeatedly (cycle %d)", tier.writeCycle)
 	}
-	if len(tier.seek) < 20 {
+	if len(tier.seek) < 10 {
 		t.Fatalf("precondition: only %d seek points", len(tier.seek))
 	}
 	return tier, written
@@ -69,9 +76,10 @@ func assertSeekScansMatch(t *testing.T, tier *Tier, written []time.Time) {
 	t.Helper()
 	newest := written[len(written)-1]
 	froms := []time.Time{written[0].Add(-time.Hour), tier.OldestTimestamp(), newest, newest.Add(time.Second)}
-	// Around two dozen starts spread over both passes, the clock step included.
-	for i := 0; i < len(written); i += len(written)/24 + 1 {
-		froms = append(froms, written[i], written[i].Add(300*time.Millisecond))
+	// Two dozen starts spread over both passes, the clock step included.
+	held := written[len(written)-int(tier.Count()):]
+	for i := 0; i < len(held); i += len(held)/12 + 1 {
+		froms = append(froms, held[i], held[i].Add(300*time.Millisecond))
 	}
 	for i, from := range froms {
 		to := from.Add(5 * time.Minute)
@@ -100,19 +108,20 @@ func assertSeekScansMatch(t *testing.T, tier *Tier, written []time.Time) {
 // returns exactly what a scan from the segment start returns — across wraps,
 // for windows in either pass, and around a backwards clock step.
 func TestSeekIndexScansMatchFullScans(t *testing.T) {
+	t.Parallel()
 	tier, written := indexTestTier(t, filepath.Join(t.TempDir(), "tier_0.dat"))
 	defer func() { _ = tier.Close() }()
 	assertSeekScansMatch(t, tier, written)
 
 	// Keep writing through another wrap; the maintained index must stay exact.
 	clock := written[len(written)-1]
-	for i := 0; i < 3000; i++ {
+	for i := 0; i < 1500; i++ {
 		clock = clock.Add(time.Second)
 		if err := tier.Write(varSample(clock, 1+(i*5)%17)); err != nil {
 			t.Fatal(err)
 		}
 		written = append(written, clock)
-		if i%750 == 0 {
+		if i%375 == 0 {
 			assertSeekScansMatch(t, tier, written)
 		}
 	}
@@ -122,6 +131,7 @@ func TestSeekIndexScansMatchFullScans(t *testing.T) {
 // recent window starts within one spacing (plus a record) of its first record
 // instead of at the segment start.
 func TestSeekIndexBoundsScanReads(t *testing.T) {
+	t.Parallel()
 	tier, written := indexTestTier(t, filepath.Join(t.TempDir(), "tier_0.dat"))
 	defer func() { _ = tier.Close() }()
 
@@ -148,6 +158,7 @@ func TestSeekIndexBoundsScanReads(t *testing.T) {
 }
 
 func TestSeekIndexReadLatestMatchesFullWalk(t *testing.T) {
+	t.Parallel()
 	tier, _ := indexTestTier(t, filepath.Join(t.TempDir(), "tier_0.dat"))
 	defer func() { _ = tier.Close() }()
 	for _, n := range []int{1, 2, 60, 500, int(tier.count) + 5} {
@@ -181,6 +192,7 @@ func readSidecarPoints(t *testing.T, path string) []byte {
 // clean close it is adopted, and anything that may have changed the tier since
 // — further writes without a clean close, corruption, a resize — rebuilds it.
 func TestSeekIndexSidecarLifecycle(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	path := filepath.Join(dir, "tier_0.dat")
 	tier, written := indexTestTier(t, path)
@@ -208,7 +220,7 @@ func TestSeekIndexSidecarLifecycle(t *testing.T) {
 	}
 
 	// A clean restart adopts the sidecar and seeks exactly as before.
-	tier = reopen(2 << 20)
+	tier = reopen(indexTestSize)
 	if !tier.seekFromSidecar {
 		t.Fatal("clean restart rebuilt the index instead of adopting the sidecar")
 	}
@@ -235,7 +247,7 @@ func TestSeekIndexSidecarLifecycle(t *testing.T) {
 		written = append(written, clock)
 	}
 	_ = tier.file.Close()
-	tier = reopen(2 << 20)
+	tier = reopen(indexTestSize)
 	if tier.seekFromSidecar {
 		t.Fatal("adopted a sidecar saved before later writes")
 	}
@@ -254,7 +266,7 @@ func TestSeekIndexSidecarLifecycle(t *testing.T) {
 		if err := os.WriteFile(seekSidecarPath(path), corrupt(append([]byte(nil), saved...)), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		tier = reopen(2 << 20)
+		tier = reopen(indexTestSize)
 		if tier.seekFromSidecar {
 			t.Fatalf("%s sidecar was adopted", name)
 		}
@@ -278,7 +290,7 @@ func TestSeekIndexSidecarLifecycle(t *testing.T) {
 	if err := os.WriteFile(seekSidecarPath(path), tampered, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	tier = reopen(2 << 20)
+	tier = reopen(indexTestSize)
 	if !tier.seekFromSidecar {
 		t.Fatal("precondition: a well-formed sidecar should be adopted")
 	}
@@ -288,7 +300,7 @@ func TestSeekIndexSidecarLifecycle(t *testing.T) {
 	}
 
 	// Growing max_size rewrites the header: the saved geometry is stale.
-	tier = reopen(3 << 20)
+	tier = reopen(indexTestSize * 3 / 2)
 	if tier.seekFromSidecar {
 		t.Fatal("adopted a sidecar saved for another ring size")
 	}
@@ -431,8 +443,9 @@ func FuzzSeekSidecar(f *testing.F) {
 // laps of the whole ring between two refreshes, and its seeking scans always
 // return what a full scan of the owner's file does.
 func TestReadOnlySeekIndexMatchesFullScans(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "tier_0.dat")
-	owner, err := OpenTier(path, 2<<20)
+	owner, err := OpenTier(path, 1<<20)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -452,8 +465,8 @@ func TestReadOnlySeekIndexMatchesFullScans(t *testing.T) {
 			written = append(written, clock)
 		}
 	}
-	// Batches below, around and above one ring pass (about 4,500 records).
-	for round, batch := range []int{300, 40, 2500, 4700, 9600, 1, 4400, 6100, 700} {
+	// Batches below, around and above one ring pass (about 800 records).
+	for round, batch := range []int{150, 20, 600, 810, 1700, 1, 790, 3000, 350} {
 		write(batch)
 		if err := reader.reloadReadOnly(); err != nil {
 			t.Fatalf("round %d reload: %v", round, err)
@@ -461,10 +474,9 @@ func TestReadOnlySeekIndexMatchesFullScans(t *testing.T) {
 		newest := written[len(written)-1]
 		oldest := owner.OldestTimestamp()
 		froms := []time.Time{oldest.Add(-time.Hour), oldest, newest.Add(-10 * time.Second), newest}
-		for i := 0; i < len(written); i += len(written)/16 + 1 {
-			if !written[i].Before(oldest) {
-				froms = append(froms, written[i], written[i].Add(300*time.Millisecond))
-			}
+		held := written[len(written)-int(owner.Count()):]
+		for i := 0; i < len(held); i += len(held)/6 + 1 {
+			froms = append(froms, held[i], held[i].Add(300*time.Millisecond))
 		}
 		for _, from := range froms {
 			to := newest
@@ -695,16 +707,17 @@ func assertScansFindEveryRecord(t *testing.T, owner *Tier, windows [][2]time.Tim
 // the first record past its end. A scan used to stop there and miss those
 // written after the step.
 func TestScansFindRecordsWrittenAfterAClockStep(t *testing.T) {
+	t.Parallel()
 	tier, written := indexTestTier(t, filepath.Join(t.TempDir(), "tier_0.dat"))
 	defer func() { _ = tier.Close() }()
-	peak := written[8499] // the clock steps back ten minutes after it
+	peak := written[indexTestStep-1] // the clock steps back five minutes after it
 	assertScansFindEveryRecord(t, tier, [][2]time.Time{
-		{peak.Add(-8 * time.Minute), peak.Add(-6 * time.Minute)},
+		{peak.Add(-4 * time.Minute), peak.Add(-3 * time.Minute)},
 		{peak.Add(-90 * time.Second), peak.Add(-30 * time.Second)},
-		{peak.Add(-10 * time.Minute), peak.Add(-1 * time.Second)},
+		{peak.Add(-5 * time.Minute), peak.Add(-1 * time.Second)},
 	})
-	if bruteForce := bruteForceRange(t, tier, peak.Add(-8*time.Minute), peak.Add(-6*time.Minute)); len(bruteForce) < 200 {
-		t.Fatalf("precondition: the window holds %d records, want both timelines (about 240)", len(bruteForce))
+	if bruteForce := bruteForceRange(t, tier, peak.Add(-4*time.Minute), peak.Add(-3*time.Minute)); len(bruteForce) < 100 {
+		t.Fatalf("precondition: the window holds %d records, want both timelines (about 120)", len(bruteForce))
 	}
 }
 

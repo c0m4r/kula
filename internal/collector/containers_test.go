@@ -19,6 +19,10 @@ import (
 	"time"
 )
 
+// A copy of this test binary that a test starts exits at once: under -race it
+// would wait a second first.
+func init() { _ = os.Setenv("GORACE", "atexit_sleep_ms=0 "+os.Getenv("GORACE")) }
+
 func TestReadContainerMemory(t *testing.T) {
 	dir := t.TempDir()
 	write := func(name, content string) {
