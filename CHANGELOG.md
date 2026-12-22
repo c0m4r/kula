@@ -33,6 +33,9 @@ Types of changes: Added, Changed, Deprecated, Removed, Fixed, Security
 - A web server that cannot start (port in use) stops Kula before it collects, with storage closed
 - A client that leaves mid-response no longer logs a `JSON encode error`
 - `web.listen` accepts an IPv6 address without brackets
+- Containers are listed when they change, not every second, for far less CPU in dockerd and containerd (#53)
+- Container rates no longer repeat or skip a sample
+- Containers stay in the samples while the runtime's API answers late
 - MySQL driver messages go to Kula's log
 - Charts in one view tick their time axis in the same unit, whatever the card's width
 - AI assistant: an answer cut at `ollama.timeout` says so

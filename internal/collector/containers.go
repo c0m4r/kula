@@ -3,20 +3,17 @@ package collector
 import (
 	"bufio"
 	"bytes"
-	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"log"
 	"net"
-	"net/http"
 	"os"
 	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
-	"sync"
 	"syscall"
 	"time"
 )
@@ -32,33 +29,30 @@ const (
 // exercised against temporary trees in tests.
 var cgroupRoot = "/sys/fs/cgroup"
 
-// containerCollector runs async container discovery and metric collection.
+// containerCollector reads the containers' counters at every sampling tick,
+// from files, and keeps the list of them in a goroutine of its own, which asks
+// the runtime only when the containers may have changed (container_discovery.go).
+// The runtime can therefore be slow, or fail, without a rate noticing.
+//
+// The fields down to disc belong to the goroutine that samples.
 type containerCollector struct {
-	mu        sync.RWMutex
-	cfg       ContainersCollectorConfig
-	latest    []ContainerStats
-	mode      string // one of containerMode* constants
-	prevCPU   map[string]containerCPURaw
-	prevNet   map[string]containerNetRaw
-	prevDisk  map[string]containerDiskRaw
-	pids      map[string]containerProc // container ID → what inspect said (see containerTarget)
-	hostNS    os.FileInfo              // the host's network namespace this cycle (see hostNetNS)
-	seen      map[string]bool          // container IDs collected this cycle
-	prevTime  time.Time
-	client    *http.Client
-	socket    string // resolved socket path
-	debugDone bool   // set after first collection cycle
-	lastCount int    // previous container count; log only on change
-	listErr   string // last container-list failure logged, "" when listing works
-	badIDs    int    // containers last skipped for an ID that is not one; logged on change
-	overCap   int    // containers last left out past maxContainers; logged on change
+	cfg      ContainersCollectorConfig
+	mode     string // one of containerMode* constants
+	socket   string // resolved socket path
+	prevCPU  map[string]containerCPURaw
+	prevNet  map[string]containerNetRaw
+	prevDisk map[string]containerDiskRaw
+	hostNS   os.FileInfo     // the host's network namespace this tick (see hostNetNS)
+	hostMem  uint64          // the host's memory, the limit of a container without one
+	seen     map[string]bool // container IDs read this tick
+	found    map[string]bool // container IDs whose cgroup was found since the last listing
+	listing  int             // which listing that is
 
-	// The containers of this cycle whose cgroup was not found, whether one of
-	// them has it outside Kula's cgroup namespace, and what reportCgroups
-	// last logged of it.
-	unresolved int
-	outsideNS  bool
-	cgroupErr  string
+	debugDone bool   // set after the first tick
+	overCap   int    // cgroups mode: containers last left out past maxContainers
+	cgroupErr string // what reportCgroups last logged
+
+	disc containerDiscovery
 }
 
 // cgroupNamespaceHint says why a Kula in a container reads no other
@@ -106,6 +100,16 @@ type ContainersCollectorConfig struct {
 type containerProc struct {
 	pid     int
 	hostNet bool
+}
+
+// listedContainer is a running container as the runtime listed it, under the
+// ID and name Kula collects it by, with what inspect said of it. settled is
+// whether that answer placed its process in its cgroup, so that the process
+// leaving it means that the container stopped or restarted.
+type listedContainer struct {
+	id, name string
+	containerProc
+	settled bool
 }
 
 type containerCPURaw struct {
@@ -181,13 +185,13 @@ func ContainerSocketPaths(configured string) []string {
 
 func newContainerCollector(cfg ContainersCollectorConfig) *containerCollector {
 	cc := &containerCollector{
-		cfg:       cfg,
-		prevCPU:   make(map[string]containerCPURaw),
-		prevNet:   make(map[string]containerNetRaw),
-		prevDisk:  make(map[string]containerDiskRaw),
-		lastCount: -1, // force first-cycle log
+		cfg:      cfg,
+		prevCPU:  make(map[string]containerCPURaw),
+		prevNet:  make(map[string]containerNetRaw),
+		prevDisk: make(map[string]containerDiskRaw),
 	}
 	cc.resolveSocket()
+	cc.disc.init(cfg, cc.socket)
 	return cc
 }
 
@@ -274,84 +278,123 @@ func (cc *containerCollector) debugf(format string, args ...any) {
 	}
 }
 
-// initHTTPClient creates an HTTP client that dials over the Unix socket.
-func (cc *containerCollector) initHTTPClient() {
-	if cc.client != nil || cc.socket == "" {
-		return
-	}
-	timeout := cc.cfg.Interval
-	if timeout <= 0 {
-		timeout = time.Second
-	}
-	cc.client = &http.Client{
-		Timeout: timeout,
-		Transport: &http.Transport{
-			DialContext: func(_ context.Context, _, _ string) (net.Conn, error) {
-				return net.DialTimeout("unix", cc.socket, timeout)
-			},
-		},
+// Prepare begins a tick: when the containers have to be listed, it asks for
+// that now, so that the runtime answers while the other collectors run.
+func (cc *containerCollector) Prepare(now time.Time) {
+	if cc.mode == containerModeSocket && cc.disc.due(now) {
+		cc.disc.request(now)
 	}
 }
 
-// Start begins the async collection goroutine.
-func (cc *containerCollector) Start(ctx context.Context, interval time.Duration) {
-	go func() {
-		ticker := time.NewTicker(tickInterval(interval))
-		defer ticker.Stop()
-
-		// Initial collection
-		cc.collect()
-
-		for {
-			select {
-			case <-ticker.C:
-				cc.collect()
-			case <-ctx.Done():
-				return
-			}
-		}
-	}()
-}
-
-// Latest returns the most recently collected container stats.
-func (cc *containerCollector) Latest() []ContainerStats {
-	cc.mu.RLock()
-	defer cc.mu.RUnlock()
-	return cc.latest
-}
-
-// collect performs a single collection cycle.
-func (cc *containerCollector) collect() {
-	now := time.Now()
-	var elapsed float64
-	if cc.prevTime.IsZero() {
-		elapsed = 1
-	} else {
-		elapsed = now.Sub(cc.prevTime).Seconds()
-		if elapsed <= 0 {
-			elapsed = 1
-		}
-	}
-	cc.prevTime = now
-
+// Collect reads every container's counters. elapsed is the time since the tick
+// before, so the samples add up to the counters' growth. The containers already
+// known are read first. Then a listing asked for is waited for briefly, as
+// statfs is: a responsive runtime's lands in the sample of the tick that asked.
+// The wait, or a later listing, changes only which containers a sample has.
+func (cc *containerCollector) Collect(now time.Time, elapsed float64) []ContainerStats {
 	var stats []ContainerStats
-
 	cc.seen = make(map[string]bool)
+	if cc.mode != containerModeNone {
+		cc.hostMem = parseMemInfo().memTotal
+	}
 	switch cc.mode {
 	case containerModeSocket:
 		cc.hostNS = hostNetNS()
-		stats = cc.collectViaSocket(elapsed)
+		sources, left := cc.locate()
+		read := cc.readKnown(sources, elapsed)
+		cc.disc.wait()
+		if cc.disc.listedSince(cc.listing) {
+			sources, left = cc.locate()
+		}
+		if left && cc.disc.request(now) {
+			cc.disc.wait()
+			sources, _ = cc.locate()
+		}
+		stats = cc.readSources(sources, read, elapsed)
 	case containerModeCgroup:
 		stats = cc.collectViaCgroups(elapsed)
-	default:
-		return
 	}
 	cc.forgetUnseen()
-
-	cc.mu.Lock()
-	cc.latest = stats
 	cc.debugDone = true
-	cc.mu.Unlock()
+	return stats
+}
+
+// containerSource is where a container's counters are read this tick: its
+// cgroup, "" when none was found, and its first process, 0 when it is not
+// known to be the container's.
+type containerSource struct {
+	listedContainer
+	dir     string
+	left    bool // it is not where the listing placed it
+	outside bool // the cgroup is outside Kula's cgroup namespace
+}
+
+// locate finds the counters of the containers listed. left reports whether one
+// is no longer where it was: it stopped or restarted, and a listing is due.
+func (cc *containerCollector) locate() (sources []containerSource, left bool) {
+	list, listing := cc.disc.containers()
+	if cc.found == nil || listing != cc.listing {
+		cc.found, cc.listing = make(map[string]bool), listing
+	}
+	for _, t := range list {
+		c := containerSource{listedContainer: t, dir: cgroupDirFromPid(t.pid, t.id)}
+		if c.dir == "" {
+			c.left = t.settled
+			c.outside = cgroupOutsideNamespace(t.pid)
+			c.dir, c.pid = cc.findCgroupDir(t.id), 0
+		}
+		if c.dir == "" && cc.found[t.id] {
+			c.left = true
+		}
+		left = left || c.left
+		sources = append(sources, c)
+	}
+	return sources, left
+}
+
+// readKnown reads, by ID, the containers that are where the last listing placed
+// them. It runs before the tick waits for a listing: read after it, their
+// counters would have grown for that much longer than elapsed, and for that
+// much less at the next tick.
+func (cc *containerCollector) readKnown(sources []containerSource, elapsed float64) map[string]ContainerStats {
+	read := make(map[string]ContainerStats, len(sources))
+	for _, c := range sources {
+		if c.dir != "" && !c.left {
+			read[c.id] = cc.readContainer(c, elapsed)
+		}
+	}
+	return read
+}
+
+// readSources returns the containers found, and reads those that readKnown has
+// not read at this tick. One whose cgroup was found since the
+// listing that named it, and is not now, has stopped: it is left out until a
+// listing names it again. One whose cgroup never was is reported at zero.
+func (cc *containerCollector) readSources(sources []containerSource, read map[string]ContainerStats, elapsed float64) []ContainerStats {
+	var stats []ContainerStats
+	unresolved, outside := 0, false
+	for _, c := range sources {
+		cc.debugf("[containers] id=%s name=%s pid=%d hostNetwork=%t cgroupDir=%q", c.id, c.name, c.pid, c.hostNet, c.dir)
+		if c.dir != "" {
+			cc.found[c.id] = true
+			cc.markSeen(c.id)
+			s, ok := read[c.id]
+			if !ok {
+				s = cc.readContainer(c, elapsed)
+			}
+			s.Name = c.name // a listing since may have renamed it
+			stats = append(stats, s)
+			continue
+		}
+		if cc.found[c.id] {
+			continue
+		}
+		unresolved++
+		outside = outside || c.outside
+		stats = append(stats, ContainerStats{ID: c.id[:12], Name: c.name})
+	}
+	cc.reportCgroups(len(stats), unresolved, outside)
+	return stats
 }
 
 // maxContainerListBytes bounds the /containers/json response. An entry is
@@ -402,99 +445,18 @@ func streamContainerList(dec *json.Decoder) ([]dockerContainer, error) {
 	return containers, nil
 }
 
-// reportList logs a failure to list containers when it changes, and the
-// recovery once, so a socket that stops answering is reported but not every
-// cycle. msg "" means the list was read.
-func (cc *containerCollector) reportList(msg string) {
-	if msg == cc.listErr {
-		return
-	}
-	if msg != "" {
-		log.Printf("[containers] %s", msg)
-	} else {
-		log.Printf("[containers] listing containers again")
-	}
-	cc.listErr = msg
-}
-
-// collectViaSocket discovers containers via the Docker/Podman API.
-func (cc *containerCollector) collectViaSocket(elapsed float64) []ContainerStats {
-	cc.initHTTPClient()
-	if cc.client == nil {
-		return nil
-	}
-
-	resp, err := cc.client.Get("http://localhost/containers/json")
-	if err != nil {
-		cc.reportList(fmt.Sprintf("listing containers: %v", err))
-		return nil
-	}
-	defer func() { _ = resp.Body.Close() }()
-
-	if resp.StatusCode != http.StatusOK {
-		cc.reportList(fmt.Sprintf("listing containers: HTTP %d", resp.StatusCode))
-		return nil
-	}
-
-	containers, err := decodeContainerList(resp.Body)
-	if err != nil {
-		cc.reportList(err.Error())
-		return nil
-	}
-	cc.reportList("")
-
-	// Log only on state transitions (count changes) to avoid per-cycle spam.
-	if len(containers) != cc.lastCount {
-		log.Printf("[containers] discovered %d containers via socket", len(containers))
-		cc.lastCount = len(containers)
-	}
-
-	type target struct{ id, name string }
-	var targets []target
-	badIDs := 0
-	for _, c := range containers {
-		if c.State != "running" {
-			continue
-		}
-		// The ID becomes part of the inspect URL and of cgroup paths, and the
-		// socket may be a proxy, a shim or another user's daemon.
-		if !isContainerID(c.ID) {
-			badIDs++
-			continue
-		}
-		name := c.ID[:12]
-		if len(c.Names) > 0 {
-			name = BoundString(strings.TrimPrefix(c.Names[0], "/"))
-		}
-		if !cc.matchFilter(c.ID, name) {
-			continue
-		}
-		targets = append(targets, target{id: c.ID, name: name})
-	}
-	cc.reportBadIDs(badIDs)
-	targets = capContainers(cc, targets, func(t target) string { return t.name })
-
-	var stats []ContainerStats
-	cc.unresolved, cc.outsideNS = 0, false
-	for _, t := range targets {
-		stats = append(stats, cc.collectContainerMetrics(t.id, t.name, elapsed))
-	}
-	cc.reportCgroups(len(targets))
-	return stats
-}
-
 // reportCgroups logs, when it changes, that none of the n containers
 // collected has a cgroup Kula found, so that each reports zero for
 // everything, and once when they are read again. A container or two without
 // one is a container starting or stopping, and is not reported.
-func (cc *containerCollector) reportCgroups(n int) {
+func (cc *containerCollector) reportCgroups(n, unresolved int, outsideNS bool) {
 	if n == 0 {
 		return
 	}
 	msg := ""
 	switch {
-	case cc.unresolved < n:
-	case cc.outsideNS:
+	case unresolved < n:
+	case outsideNS:
 		msg = "no container's cgroup can be read, so each reports zero CPU, memory and disk: " + cgroupNamespaceHint
 	default:
 		msg = fmt.Sprintf("no container's cgroup was found under %s, so each reports zero CPU, memory and disk (container metrics need cgroup v2)", cgroupRoot)
@@ -508,37 +470,6 @@ func (cc *containerCollector) reportCgroups(n int) {
 		log.Printf("[containers] reading container cgroups again")
 	}
 	cc.cgroupErr = msg
-}
-
-// reportBadIDs logs, when the number changes, how many running containers the
-// runtime listed with an ID Kula does not accept (see isContainerID).
-func (cc *containerCollector) reportBadIDs(n int) {
-	if n == cc.badIDs {
-		return
-	}
-	if n > 0 {
-		log.Printf("[containers] skipping %d running containers whose IDs are not 64 hex digits", n)
-	}
-	cc.badIDs = n
-}
-
-// capContainers returns at most maxContainers of found, those whose key sorts
-// first, and logs when the number left out changes.
-func capContainers[T any](cc *containerCollector, found []T, key func(T) string) []T {
-	over := max(len(found)-maxContainers, 0)
-	if over != cc.overCap {
-		if over > 0 {
-			log.Printf("[containers] %d containers found; monitoring %d, the first by name", len(found), maxContainers)
-		} else {
-			log.Printf("[containers] %d containers found; monitoring all of them again", len(found))
-		}
-		cc.overCap = over
-	}
-	if over == 0 {
-		return found
-	}
-	slices.SortFunc(found, func(a, b T) int { return strings.Compare(key(a), key(b)) })
-	return found[:maxContainers]
 }
 
 // quadletCgroupPatterns returns the common rootful, custom-slice, and rootless
@@ -639,13 +570,13 @@ func (cc *containerCollector) collectViaCgroups(elapsed float64) []ContainerStat
 			seen[id] = true
 			cc.debugf("[containers] found cgroup: %s (id: %s)", filepath.Base(dir), id)
 
-			if !cc.matchFilter(id, id[:12]) {
+			if !matchFilter(cc.cfg.Containers, id, id[:12]) {
 				continue
 			}
 			containers = append(containers, found{dir: dir, id: id})
 		}
 	}
-	containers = capContainers(cc, containers, func(f found) string { return f.id })
+	containers = capContainers(&cc.overCap, containers, func(f found) string { return f.id })
 
 	var stats []ContainerStats
 	for _, f := range containers {
@@ -655,114 +586,16 @@ func (cc *containerCollector) collectViaCgroups(elapsed float64) []ContainerStat
 }
 
 // matchFilter checks if a container matches the configured filter.
-func (cc *containerCollector) matchFilter(id, name string) bool {
-	if len(cc.cfg.Containers) == 0 {
+func matchFilter(filters []string, id, name string) bool {
+	if len(filters) == 0 {
 		return true // no filter = all containers
 	}
-	for _, filter := range cc.cfg.Containers {
+	for _, filter := range filters {
 		if filter == name || strings.HasPrefix(id, filter) {
 			return true
 		}
 	}
 	return false
-}
-
-// containerInspect is what Kula reads of the runtime's inspect answer.
-type containerInspect struct {
-	State struct {
-		Pid int `json:"Pid"`
-	} `json:"State"`
-	HostConfig struct {
-		NetworkMode string `json:"NetworkMode"`
-	} `json:"HostConfig"`
-}
-
-// errNoSuchContainer is the runtime's answer (404) for a container it does
-// not know.
-var errNoSuchContainer = errors.New("no such container")
-
-// inspectContainer asks the runtime's Docker-compatible inspect endpoint about
-// one container. id is a full container ID (isContainerID).
-func (cc *containerCollector) inspectContainer(id string) (containerInspect, error) {
-	var info containerInspect
-	resp, err := cc.client.Get(fmt.Sprintf("http://localhost/containers/%s/json", id))
-	if err != nil {
-		return info, err
-	}
-	defer func() { _ = resp.Body.Close() }()
-
-	switch resp.StatusCode {
-	case http.StatusOK:
-	case http.StatusNotFound:
-		return info, errNoSuchContainer
-	default:
-		return info, fmt.Errorf("inspect: HTTP %d", resp.StatusCode)
-	}
-	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&info); err != nil {
-		return info, err
-	}
-	return info, nil
-}
-
-// inspect queries the runtime for a container's host PID and whether it is on
-// the host's network. The PID is 0 when inspect is unavailable. final reports
-// whether the answer may be kept for as long as the process is the
-// container's (see containerTarget): not when the runtime failed to answer
-// about a container whose network namespace this one shares.
-func (cc *containerCollector) inspect(id string) (proc containerProc, final bool) {
-	if cc.client == nil {
-		return containerProc{}, false
-	}
-	info, err := cc.inspectContainer(id)
-	if err != nil {
-		return containerProc{}, false
-	}
-	hostNet, final := cc.onHostNetwork(id, info.HostConfig.NetworkMode)
-	return containerProc{pid: info.State.Pid, hostNet: hostNet}, final
-}
-
-// maxNetworkHops bounds how many containers onHostNetwork follows from one
-// started in another's network namespace. Docker lets the chain go on (C in
-// B's namespace, B in A's), and names in each the next by its full ID.
-const maxNetworkHops = 4
-
-// onHostNetwork reports whether a container whose network mode is mode is on
-// the host's network: mode is "host", or "container:<id>" of a container that
-// is. Docker reports a container started with --network container:<other> so,
-// and under rootless Docker only inspect can tell: its host network is
-// RootlessKit's namespace, not PID 1's, which readNetIO compares with. (Podman
-// reports "host" itself for a container in a host-network container's
-// namespace.)
-//
-// The references are followed through inspect, at most maxNetworkHops of
-// them; the containers named need not be ones Kula collects. The walk ends,
-// not on the host's network, as before Kula followed them, at a reference
-// that is not a full container ID, one to a container already met (a cycle),
-// one past the bound, and one to a container the runtime does not know (one
-// removed since: Docker lets it go). known is false when the runtime failed
-// to answer about one: the container then reports no network I/O, which may
-// be the host's, and is inspected again the next cycle instead of being kept
-// as not on the host's network.
-func (cc *containerCollector) onHostNetwork(id, mode string) (hostNet, known bool) {
-	met := map[string]bool{id: true}
-	for hops := 0; ; hops++ {
-		if mode == "host" {
-			return true, true
-		}
-		ref, ok := strings.CutPrefix(mode, "container:")
-		if !ok || !isContainerID(ref) || met[ref] || hops == maxNetworkHops {
-			return false, true
-		}
-		met[ref] = true
-		info, err := cc.inspectContainer(ref)
-		switch {
-		case errors.Is(err, errNoSuchContainer):
-			return false, true
-		case err != nil:
-			return true, false
-		}
-		mode = info.HostConfig.NetworkMode
-	}
 }
 
 // containerCgroupPath trims a process cgroup path back to the container root.
@@ -839,10 +672,9 @@ func cgroupOutsideNamespace(pid int) bool {
 	return false
 }
 
-// forgetUnseen drops the state of containers this cycle did not collect:
-// removed containers, and every container when listing failed, since rates
-// must span consecutive successful reads (a baseline kept across a failed
-// cycle would divide two intervals' growth by one).
+// forgetUnseen drops the baselines of containers this tick did not read, since
+// rates must span consecutive reads: one kept across a tick that did not read
+// it would divide two intervals' growth by one.
 func (cc *containerCollector) forgetUnseen() {
 	for id := range cc.prevCPU {
 		if !cc.seen[id] {
@@ -859,85 +691,25 @@ func (cc *containerCollector) forgetUnseen() {
 			delete(cc.prevDisk, id)
 		}
 	}
-	for id := range cc.pids {
-		if !cc.seen[id] {
-			delete(cc.pids, id)
-		}
-	}
 }
 
-// containerTarget returns what inspect says of a container, and its cgroup
-// directory. Inspect is an HTTP round trip to the runtime for each container,
-// so its answer is kept while /proc/<pid>/cgroup still places that process in
-// this container; a restart or a reused PID fails the check and inspects
-// again. The network mode is fixed when a container is created. An answer that
-// is not final is not kept.
-func (cc *containerCollector) containerTarget(id string) (containerProc, string) {
-	if proc := cc.pids[id]; proc.pid > 0 {
-		if dir := cgroupDirFromPid(proc.pid, id); dir != "" {
-			return proc, dir
-		}
-	}
-	proc, final := cc.inspect(id)
-	dir := cgroupDirFromPid(proc.pid, id)
-	if dir != "" && final {
-		if cc.pids == nil {
-			cc.pids = make(map[string]containerProc)
-		}
-		cc.pids[id] = proc
-	} else {
-		delete(cc.pids, id)
-	}
-	return proc, dir
-}
-
-// collectContainerMetrics gathers metrics for a container discovered via socket.
-// It resolves the cgroup via the container PID, then falls back to conventional
-// cgroup paths so an inspect failure does not disable CPU/memory/disk metrics.
-func (cc *containerCollector) collectContainerMetrics(id, name string, elapsed float64) ContainerStats {
-	s := ContainerStats{
-		ID:   id[:minInt(12, len(id))],
-		Name: name,
-	}
-	cc.markSeen(id)
-
-	proc, cgroupDir := cc.containerTarget(id)
-	if cgroupDir == "" {
-		cgroupDir = cc.findCgroupDir(id)
-	}
-	cc.debugf("[containers] id=%s name=%s pid=%d hostNetwork=%t cgroupDir=%q", id, name, proc.pid, proc.hostNet, cgroupDir)
-	if cgroupDir == "" {
-		cc.unresolved++
-		cc.outsideNS = cc.outsideNS || cgroupOutsideNamespace(proc.pid)
-		// Nothing was read this cycle, so the next counters must not be
-		// measured against older ones over a single interval.
-		delete(cc.prevCPU, id)
-		delete(cc.prevDisk, id)
-		delete(cc.prevNet, id)
-		return s
-	}
-
-	// CPU usage from cpu.stat
-	s.CPUPct = cc.readCPUUsage(cgroupDir, id, elapsed)
-
-	// Memory, matching `docker stats` (usage excludes file cache).
-	s.MemUsed, s.MemLimit = readContainerMemory(cgroupDir)
+// readContainer reads a container's counters from its cgroup directory, and
+// its network's through its first process.
+func (cc *containerCollector) readContainer(c containerSource, elapsed float64) ContainerStats {
+	s := ContainerStats{ID: c.id[:12], Name: c.name}
+	s.CPUPct = cc.readCPUUsage(c.dir, c.id, elapsed)
+	s.MemUsed, s.MemLimit = readContainerMemory(c.dir, cc.hostMem) // as docker stats: without the file cache
 	if s.MemLimit > 0 {
 		s.MemPct = round2(float64(s.MemUsed) / float64(s.MemLimit) * 100)
 	}
-
-	// Network I/O requires the runtime PID; the other metrics remain available
-	// through direct cgroup fallback when inspect is unavailable. A container
-	// on the host's network has no traffic of its own to read.
-	if proc.pid > 0 && !proc.hostNet {
-		s.NetRxBPS, s.NetTxBPS = cc.readNetIO(proc.pid, id, elapsed)
+	// Network I/O is read through the container's process, and a container on
+	// the host's network has none of its own.
+	if c.pid > 0 && !c.hostNet {
+		s.NetRxBPS, s.NetTxBPS = cc.readNetIO(c.pid, c.id, elapsed)
 	} else {
-		delete(cc.prevNet, id) // not read this cycle
+		delete(cc.prevNet, c.id) // not read this tick
 	}
-
-	// Disk I/O from io.stat
-	s.DiskRBPS, s.DiskWBPS = cc.readDiskIO(cgroupDir, id, elapsed)
-
+	s.DiskRBPS, s.DiskWBPS = cc.readDiskIO(c.dir, c.id, elapsed)
 	return s
 }
 
@@ -950,7 +722,7 @@ func (cc *containerCollector) collectContainerMetricsCgroup(cgroupDir, id, short
 	cc.markSeen(id)
 
 	s.CPUPct = cc.readCPUUsage(cgroupDir, id, elapsed)
-	s.MemUsed, s.MemLimit = readContainerMemory(cgroupDir)
+	s.MemUsed, s.MemLimit = readContainerMemory(cgroupDir, cc.hostMem)
 	if s.MemLimit > 0 {
 		s.MemPct = round2(float64(s.MemUsed) / float64(s.MemLimit) * 100)
 	}
@@ -1139,8 +911,8 @@ func (cc *containerCollector) readDiskIO(cgroupDir, id string, elapsed float64) 
 //   - usage is memory.current minus the inactive file cache (inactive_file),
 //     since the page cache is reclaimable and not counted as container usage.
 //   - when no limit is configured (memory.max is "max"), the host's total
-//     memory is reported as the limit, as Docker does.
-func readContainerMemory(cgroupDir string) (used, limit uint64) {
+//     memory, hostMem, is reported as the limit, as Docker does.
+func readContainerMemory(cgroupDir string, hostMem uint64) (used, limit uint64) {
 	current := readUint64File(filepath.Join(cgroupDir, "memory.current"))
 	inactiveFile := readMemStatField(filepath.Join(cgroupDir, "memory.stat"), "inactive_file")
 	if current > inactiveFile {
@@ -1152,7 +924,7 @@ func readContainerMemory(cgroupDir string) (used, limit uint64) {
 		limit = memMax
 	} else {
 		// No limit configured — report host total memory like `docker stats`.
-		limit = parseMemInfo().memTotal
+		limit = hostMem
 	}
 	return used, limit
 }
@@ -1218,11 +990,4 @@ func readBoundedFileInfo(path string) ([]byte, os.FileInfo, error) {
 	}
 	data, err := io.ReadAll(io.LimitReader(f, maxContainerFileBytes))
 	return data, info, err
-}
-
-func minInt(a, b int) int {
-	if a < b {
-		return a
-	}
-	return b
 }

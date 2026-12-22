@@ -106,7 +106,7 @@ func (c *Collector) StartApplications() {
 			Interval:   collCfg.Interval,
 		})
 		c.containerColl = cc
-		cc.Start(ctx, collCfg.Interval)
+		cc.Start(ctx)
 		log.Printf("[containers] monitoring enabled (mode: %s)", cc.mode)
 	}
 
@@ -204,6 +204,9 @@ func (c *Collector) Collect() *Sample {
 	s := &Sample{
 		Timestamp: now,
 	}
+	if c.containerColl != nil {
+		c.containerColl.Prepare(now)
+	}
 
 	s.CPU = c.collectCPU(elapsed)
 	s.CPU.Temperature, s.CPU.Sensors = c.collectCPUTemperature()
@@ -216,7 +219,7 @@ func (c *Collector) Collect() *Sample {
 	s.Self = c.collectSelf(elapsed)
 	s.GPU = c.collectGPUs(elapsed)
 	s.PSU = c.powerSupplies()
-	s.Apps = c.collectApps(elapsed)
+	s.Apps = c.collectApps(now, elapsed)
 	boundSampleStrings(s)
 
 	c.mu.Lock()
@@ -255,7 +258,7 @@ func (c *Collector) Stop() {
 }
 
 // collectApps gathers metrics from all enabled application monitors.
-func (c *Collector) collectApps(elapsed float64) ApplicationsStats {
+func (c *Collector) collectApps(now time.Time, elapsed float64) ApplicationsStats {
 	var apps ApplicationsStats
 
 	if c.appCfg.Nginx.Enabled {
@@ -267,7 +270,7 @@ func (c *Collector) collectApps(elapsed float64) ApplicationsStats {
 	}
 
 	if c.containerColl != nil {
-		apps.Containers = c.containerColl.Latest()
+		apps.Containers = c.containerColl.Collect(now, elapsed)
 	}
 
 	if c.pgCollector != nil {

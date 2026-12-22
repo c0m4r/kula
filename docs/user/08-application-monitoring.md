@@ -150,6 +150,19 @@ the Network section. Containers that share one namespace (`--network container:<
 Podman pod) each show that namespace's whole traffic; those that share the namespace of a
 container on the host's network show none, like it.
 
+Kula reads each container's counters itself, for every sample, and asks the runtime only which
+containers there are. In `socket` mode it keeps one request to the runtime's event stream
+(`GET /events`) open and lists the containers when one starts, stops, pauses or is renamed, and
+once a minute besides. A change shows in the next sample or the one after. Without the event
+stream Kula lists the containers for every sample and logs `cannot follow the runtime's
+events`: if a socket proxy stands between them, allow `GET /events` as well as
+`GET /containers/json` and `GET /containers/{id}/json`. With Docker's containerd image store,
+the default of new installations since Docker 29, a listing every second costs dockerd and
+containerd about half a percent of a CPU core for each container.
+
+While the runtime does not answer, Kula goes on reading the containers of the last list and logs
+the failure once. A container whose cgroup is gone meanwhile has stopped, and leaves the charts.
+
 ---
 
 ## PostgreSQL

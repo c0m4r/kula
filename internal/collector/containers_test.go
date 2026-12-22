@@ -82,7 +82,7 @@ func TestContainerCollector(t *testing.T) {
 		SocketPath: sockPath,
 	}
 
-	cc := newContainerCollector(cfg)
+	cc := ticked(newContainerCollector(cfg))
 	// Mock mode to socket since resolveSocket might fail if stat doesn't work on /tmp socket immediately
 	cc.socket = sockPath
 	cc.mode = containerModeSocket
@@ -140,7 +140,7 @@ func TestReadContainerMemory(t *testing.T) {
 		write("memory.stat", "anon 565674000\ninactive_file 5034110976\nactive_file 64589824\n")
 		write("memory.max", "max\n")
 
-		used, limit := readContainerMemory(dir)
+		used, limit := readContainerMemory(dir, parseMemInfo().memTotal)
 		if want := uint64(5599784960 - 5034110976); used != want {
 			t.Errorf("used = %d, want %d", used, want)
 		}
@@ -154,7 +154,7 @@ func TestReadContainerMemory(t *testing.T) {
 		write("memory.stat", "inactive_file 1048576\n")
 		write("memory.max", "104857600\n")
 
-		used, limit := readContainerMemory(dir)
+		used, limit := readContainerMemory(dir, parseMemInfo().memTotal)
 		if want := uint64(32145408 - 1048576); used != want {
 			t.Errorf("used = %d, want %d", used, want)
 		}
@@ -174,7 +174,7 @@ func TestContainerCollectorCgroupDetect(t *testing.T) {
 		Enabled:    true,
 		SocketPath: "/nonexistent/socket",
 	}
-	cc := newContainerCollector(cfg)
+	cc := ticked(newContainerCollector(cfg))
 	// On most systems /sys/fs/cgroup exists, so it should be modeCgroup or modeNone
 	// We just want to ensure it doesn't crash and handles the nonexistent socket.
 	if cc.mode == containerModeSocket {
@@ -274,7 +274,9 @@ func TestCollectContainerMetricsFallsBackWithoutInspect(t *testing.T) {
 		prevNet:  make(map[string]containerNetRaw),
 		prevDisk: make(map[string]containerDiskRaw),
 	}
-	got := cc.collectContainerMetrics(id, "fallback-test", 1)
+	cc.disc.list = []listedContainer{{id: id, name: "fallback-test"}}
+	sources, _ := cc.locate()
+	got := cc.readSources(sources, nil, 1)[0]
 	if got.MemUsed != 67108864 || got.MemLimit != 134217728 {
 		t.Errorf("fallback memory = %d/%d, want 67108864/134217728", got.MemUsed, got.MemLimit)
 	}
@@ -310,7 +312,16 @@ func TestContainerRatesSkipAnUnresolvedCycle(t *testing.T) {
 		if err := os.WriteFile(filepath.Join(where, "cpu.stat"), []byte(stat), 0o644); err != nil {
 			t.Fatal(err)
 		}
-		return cc.collectContainerMetrics(id, "web", 1).CPUPct
+		cc.disc.list = []listedContainer{{id: id, name: "web"}}
+		cc.seen = make(map[string]bool)
+		sources, _ := cc.locate()
+		read := cc.readSources(sources, nil, 1)
+		cc.forgetUnseen()
+		if len(read) == 0 {
+			return 0
+		}
+		s := read[0]
+		return s.CPUPct
 	}
 	cycle(1_000_000, true)
 	if got := cycle(2_000_000, true); got != 100 {
@@ -414,7 +425,7 @@ func TestCollectViaSocketSkipsInvalidContainerIDs(t *testing.T) {
 		_ = server.Serve(listener)
 	}()
 
-	cc := newContainerCollector(ContainersCollectorConfig{Enabled: true, SocketPath: sockPath})
+	cc := ticked(newContainerCollector(ContainersCollectorConfig{Enabled: true, SocketPath: sockPath}))
 	cc.socket = sockPath
 	cc.mode = containerModeSocket
 
@@ -434,8 +445,8 @@ func TestCollectViaSocketSkipsInvalidContainerIDs(t *testing.T) {
 	if stats[0].ID != valid[:12] || stats[0].Name != valid[:12] {
 		t.Errorf("collected %+v, want ID and name %q", stats[0], valid[:12])
 	}
-	if cc.badIDs != 4 {
-		t.Errorf("badIDs = %d, want the 4 invalid IDs counted", cc.badIDs)
+	if cc.disc.badIDs != 4 {
+		t.Errorf("badIDs = %d, want the 4 invalid IDs counted", cc.disc.badIDs)
 	}
 }
 
@@ -545,7 +556,7 @@ func TestContainerPIDsAreInspectedOncePerProcess(t *testing.T) {
 	go func() { _ = server.Serve(listener) }()
 	defer func() { _ = server.Close() }()
 
-	cc := newContainerCollector(ContainersCollectorConfig{Enabled: true, SocketPath: sockPath})
+	cc := ticked(newContainerCollector(ContainersCollectorConfig{Enabled: true, SocketPath: sockPath}))
 	cc.socket = sockPath
 	cc.mode = containerModeSocket
 	for range 3 {
@@ -564,15 +575,15 @@ func TestContainerPIDsAreInspectedOncePerProcess(t *testing.T) {
 	pid.Store(5151)
 	cc.collect()
 	cc.collect()
-	if n := inspects.Load(); n != 2 || cc.pids[id].pid != 5151 {
-		t.Fatalf("after a restart: %d inspects, cached PID %d; want 2 and 5151", n, cc.pids[id].pid)
+	if n := inspects.Load(); n != 2 || cc.disc.asked[id].pid != 5151 {
+		t.Fatalf("after a restart: %d inspects, cached PID %d; want 2 and 5151", n, cc.disc.asked[id].pid)
 	}
 
 	listed.Store(false)
 	cc.collect()
-	if len(cc.prevCPU)+len(cc.prevDisk)+len(cc.prevNet)+len(cc.pids) != 0 {
+	if len(cc.prevCPU)+len(cc.prevDisk)+len(cc.prevNet)+len(cc.disc.asked) != 0 {
 		t.Fatalf("a removed container left state behind: cpu %v disk %v net %v pids %v",
-			cc.prevCPU, cc.prevDisk, cc.prevNet, cc.pids)
+			cc.prevCPU, cc.prevDisk, cc.prevNet, cc.disc.asked)
 	}
 }
 
@@ -631,7 +642,7 @@ func TestUnreadableContainerCgroupsAreReportedOnce(t *testing.T) {
 	go func() { _ = server.Serve(listener) }()
 	defer func() { _ = server.Close() }()
 
-	cc := newContainerCollector(ContainersCollectorConfig{Enabled: true, SocketPath: sockPath})
+	cc := ticked(newContainerCollector(ContainersCollectorConfig{Enabled: true, SocketPath: sockPath}))
 	cc.socket = sockPath
 	cc.mode = containerModeSocket
 	// lines returns what three cycles logged about cgroups.
@@ -904,7 +915,7 @@ func TestSocketContainerNamesAreBounded(t *testing.T) {
 	go func() { _ = server.Serve(listener) }()
 	defer func() { _ = server.Close() }()
 
-	cc := newContainerCollector(ContainersCollectorConfig{Enabled: true, SocketPath: sockPath})
+	cc := ticked(newContainerCollector(ContainersCollectorConfig{Enabled: true, SocketPath: sockPath}))
 	cc.socket = sockPath
 	cc.mode = containerModeSocket
 	cc.collect()
@@ -1048,7 +1059,7 @@ func TestContainerOnTheHostNetworkReportsNoTraffic(t *testing.T) {
 	go func() { _ = server.Serve(listener) }()
 	defer func() { _ = server.Close() }()
 
-	cc := newContainerCollector(ContainersCollectorConfig{Enabled: true, SocketPath: sockPath})
+	cc := ticked(newContainerCollector(ContainersCollectorConfig{Enabled: true, SocketPath: sockPath}))
 	cc.socket = sockPath
 	cc.mode = containerModeSocket
 

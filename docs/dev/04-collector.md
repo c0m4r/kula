@@ -36,7 +36,7 @@ Lifecycle:
 | [`gpu_nvidia.go`](../../internal/collector/gpu_nvidia.go) | `nvidia.log` (CSV, atomic read; only a regular file, not a link or FIFO, up to 1 MiB) | NVIDIA temp/load/power/VRAM |
 | [`gpu_sysfs.go`](../../internal/collector/gpu_sysfs.go) | sysfs | AMD/Intel temp/power/VRAM/load |
 | [`psu.go`](../../internal/collector/psu.go) | `/sys/class/power_supply` ([`cadence.go`](../../internal/collector/cadence.go)) | battery/PSU status every `power_supply_interval` |
-| [`containers.go`](../../internal/collector/containers.go) | Docker/Podman socket + cgroups v2 | per-container CPU/mem/net/disk; a container is inspected for its PID and network mode once, kept while `/proc/<pid>/cgroup` still names it, and its state dropped when it leaves the list; a container on the host's network, or in the namespace of one that is, reports no network I/O; the list is stream-decoded up to 64 MiB (about 25,000 containers), and a failure to read it is logged when it changes. See [Containers](#containers) |
+| [`containers.go`](../../internal/collector/containers.go), [`container_discovery.go`](../../internal/collector/container_discovery.go), [`container_events.go`](../../internal/collector/container_events.go) | cgroups v2 and `/proc/<pid>/net/dev`; Docker/Podman socket for the list | per-container CPU/mem/net/disk, read from files at every tick; the list of containers, their PIDs and network modes come from a goroutine that asks the runtime when its event stream reports a change. See [Containers](#containers) |
 | [`nginx.go`](../../internal/collector/nginx.go) | stub_status | connections, accepts/handled/requests rates |
 | [`apache2.go`](../../internal/collector/apache2.go) | mod_status | workers, scoreboard, rates |
 | [`postgres.go`](../../internal/collector/postgres.go) | `lib/pq`, `pg_stat_*` | connections, txns, tuples, I/O, locks, size, replication; table health and size once a minute |
@@ -222,7 +222,48 @@ collector reads, and the TUI often runs it as root. So:
   is not a full ID, a cycle, or a container the runtime does not know. Its answer is kept
   with the rest of inspect's, so the extra requests are made once per container; a
   container the runtime failed to answer about is not kept as off the host's network, but
-  reports no network I/O and is inspected again the next cycle.
+  reports no network I/O and is inspected again (see below).
+- **Asking the runtime and reading the counters are two things.** The counters are local
+  files, which `Collect` reads at every tick (`containerCollector.Collect`), so each sample has
+  the rates of its own interval and the samples add up to the counters' growth. Which
+  containers there are is the business of `containerDiscovery`, in a goroutine of its own: a
+  runtime that is slow, hangs or fails changes how soon a sample knows of a new container, and
+  nothing else (`TestContainerRatesWhateverTheRuntimeDoes`).
+- **The containers are listed when they change, not for every sample.** With Docker's
+  containerd image store, the default of new installations since Docker 29, dockerd looks up
+  the image of every container in containerd to answer `/containers/json`: some 5 ms of CPU for
+  each, every second, and a burst of runnable threads at each tick that shows in the load
+  average whenever the kernel's load sampler, every 5 s and one jiffy, drifts over it (#53).
+  `containerEvents` keeps one request to `/events` open, filtered by the runtime to what
+  changes a listing, and `due` asks for a listing only
+  - after an event, at the next tick and at the one after: Docker subscribes to its events just
+    after it sends the stream's headers, and sends the event of a pause before it saves the
+    state, so one listing could come too early;
+  - when a container's process or cgroup is gone (`locate`), in that same tick;
+  - when the last listing that worked is a minute old (`containerListEvery`);
+  - when a container is to be inspected again;
+  - at the next tick, when the listing asked for by any of these failed;
+  - and at every tick while the stream is not open, as a runtime or a socket proxy without
+    `/events` leaves it. It is asked for again after 1 s, doubling to a minute.
+
+  The events are not parsed. Any byte means "list again", so the stream can neither mislead
+  Kula nor cost more than a listing a tick (`TestContainersAreListedWhenTheyChange`).
+- **A tick waits for the listing it asked for, briefly.** `Prepare` asks at the start of the
+  tick and `Collect`, the last of the collectors, waits up to `statfsWait`, so a container
+  that a responsive runtime lists is in that tick's sample. The containers already known are
+  read before the wait, which would otherwise add to one rate what it takes from the next
+  (`TestWaitingForAListingMovesNoRate`). Only the tick that asked waits, and a listing that
+  still runs is not asked for again (`TestHungRuntimeHoldsUpOneTick`).
+- **Inspect's answers are kept.** An answer that placed the container's process in its cgroup
+  stands while `/proc/<pid>/cgroup` still names the container; a restart or a reused PID fails
+  that. Any other (inspect failed, or Kula cannot see the process or its cgroup) is asked for
+  again after the next tick, then ever less often, up to a minute
+  (`TestUnresolvedContainersAreInspectedEverLessOften`): a Kula started without the host's
+  cgroup namespace inspected every container every second. Once inspect is not answered at all,
+  the containers left in that listing are not asked about.
+- **While listing fails, the last list stands.** Its containers are read as before. One whose
+  cgroup was found and is gone has stopped: it is left out rather than reported at zero, until
+  a listing names it again. The failure is logged once (`reportList`).
 
 ## Auto-discovery overrides
 
