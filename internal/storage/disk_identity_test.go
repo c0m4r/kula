@@ -78,10 +78,7 @@ func TestDiskIdentityCodecCompatibility(t *testing.T) {
 		t.Fatal("legacy statistics changed")
 	}
 
-	python, err := exec.LookPath("python3")
-	if err != nil {
-		t.Skip("python3 unavailable")
-	}
+	python := inspectorPython(t)
 	for _, data := range [][]byte{payload, legacy} {
 		cmd := exec.Command(python, "-c", `import importlib.util, json, sys
 spec = importlib.util.spec_from_file_location("inspect_tier", "../../addons/inspect_tier.py")

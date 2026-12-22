@@ -455,6 +455,13 @@ func TestHistoryResponsesMatchDashboardContract(t *testing.T) {
 	if err != nil {
 		t.Skip("node is not installed; skipping the dashboard side of the contract")
 	}
+	// go test repeats a cached pass until a file this process looked at
+	// changes: look at those that only node reads.
+	for _, dir := range []string{"../web/testdata", "../web/static/js/app"} {
+		if _, err := os.ReadDir(dir); err != nil {
+			t.Fatal(err)
+		}
+	}
 	path := filepath.Join(t.TempDir(), "history-contract.json")
 	encoded, err := json.Marshal(fixture)
 	if err != nil {

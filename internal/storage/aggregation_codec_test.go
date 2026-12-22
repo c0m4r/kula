@@ -61,10 +61,7 @@ func TestMeanStatsCodecCompatibilityAndValidation(t *testing.T) {
 		}
 	}
 
-	python, err := exec.LookPath("python3")
-	if err != nil {
-		t.Skip("python3 is unavailable")
-	}
+	python := inspectorPython(t)
 	cmd := exec.Command(python, "-c", `import importlib.util, json, sys
 spec = importlib.util.spec_from_file_location("inspect_tier", "../../addons/inspect_tier.py")
 module = importlib.util.module_from_spec(spec)

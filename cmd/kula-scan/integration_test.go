@@ -726,6 +726,20 @@ func allIDsBut(keep ...string) []string {
 // ships, and returns the binary's path.
 func buildRealKula(t *testing.T) string {
 	t.Helper()
+	// go test repeats a cached pass until a file this process looked at
+	// changes, whatever its child processes read: look at every file of Kula's
+	// that goes into the binary.
+	sources, err := exec.Command("go", "list", "-deps", "-f",
+		`{{if not .Standard}}{{$dir := .Dir}}{{range .GoFiles}}{{$dir}}/{{.}}{{"\n"}}{{end}}{{range .EmbedFiles}}{{$dir}}/{{.}}{{"\n"}}{{end}}{{end}}`,
+		"kula/cmd/kula").Output()
+	if err != nil {
+		t.Fatalf("go list kula/cmd/kula: %v", err)
+	}
+	for _, file := range append(strings.Fields(string(sources)), "../../go.mod", "../../go.sum") {
+		if _, err := os.Stat(file); err != nil {
+			t.Fatal(err)
+		}
+	}
 	bin := filepath.Join(t.TempDir(), "kula")
 	build := exec.Command("go", "build", "-o", bin, "kula/cmd/kula")
 	build.Env = append(os.Environ(), "CGO_ENABLED=0")

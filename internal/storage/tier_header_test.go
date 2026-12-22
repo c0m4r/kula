@@ -84,10 +84,7 @@ func TestOpenTierRefusesOffsetsOutsideTheRing(t *testing.T) {
 				t.Fatalf("a read-only view accepted a ring of %d bytes written at %d", h.maxData, h.writeOff)
 			}
 			// addons/inspect_tier.py refuses it too.
-			python, err := exec.LookPath("python3")
-			if err != nil {
-				return
-			}
+			python := inspectorPython(t)
 			out, err := exec.Command(python, "-I", "../../addons/inspect_tier.py", path).CombinedOutput()
 			if err == nil || !strings.Contains(string(out), "invalid header") {
 				t.Fatalf("the inspector read a ring of %d bytes written at %d: %v\n%s", h.maxData, h.writeOff, err, out)

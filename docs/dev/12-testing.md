@@ -15,7 +15,8 @@ Runs, in order (all must pass):
 1. `govulncheck ./...` — known-vulnerability scan.
 2. `gofmt -l .` — fails on any unformatted file.
 3. `go vet ./...`.
-4. `go test -v -race ./...` — full suite with the race detector.
+4. `go test -v -race ./...` — full suite with the race detector, the `kula-scan` tests that start a
+   real Kula in a run of their own.
 5. `golangci-lint run ./...`.
 
 CI runs the equivalent ([`.github/workflows/ci.yml`](../../.github/workflows/ci.yml)) plus
@@ -29,6 +30,12 @@ files when they change. A separate Frontend workflow
 session through thousands of failures, so its tests hold the session's log lines back: a
 passing test reports how many it held, a failing one prints the last 50. Set `KULA_TEST_LOG=1`
 to see every line, e.g. `KULA_TEST_LOG=1 go test -v -run TestDB ./internal/collector`.
+
+Go repeats a package's last pass (`ok … (cached)`) until a file its tests were built from, or
+opened or looked at themselves, changes. What only a child process reads does not count, so a test
+that runs `go build`, `node` or `python3` looks at those files itself, as `buildRealKula`,
+`frontendNode` and `inspectorPython` do; otherwise the gate repeats an old pass for a broken Kula.
+`go test -count=1 ./...` ignores the cache.
 
 ## Unit tests
 

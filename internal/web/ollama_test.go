@@ -1280,10 +1280,7 @@ func TestChatFailureIsNamedByKind(t *testing.T) {
 
 // TestAIStreamFrontend runs the Node tests of the AI panel's stream helpers.
 func TestAIStreamFrontend(t *testing.T) {
-	node, err := exec.LookPath("node")
-	if err != nil {
-		t.Skip("node is not installed; skipping AI stream module tests")
-	}
+	node := frontendNode(t)
 	// The panel sends no more than the server keeps: its limits are these.
 	limits, err := json.Marshal(map[string]int{
 		"body": ollamaMaxBody, "messages": ollamaMaxMessages, "user": ollamaMaxPrompt,

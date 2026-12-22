@@ -63,25 +63,13 @@ func TestCollectNetwork(t *testing.T) {
 // TestParseNetDevFiltering verifies that virtual interfaces are skipped in
 // auto-discovery and that an explicit interfaces config bypasses all filters.
 func TestParseNetDevFiltering(t *testing.T) {
-	// Swap in the richer testdata file that includes lo, veth, docker, br-, virbr, tun, tap
-	origDev := "testdata/proc/net/dev"
-	richDev := "testdata/proc/net/dev_with_virtual"
-
-	// Save original and replace for this test
-	orig, err := os.ReadFile(origDev)
+	// A host with lo, veth, docker, br-, virbr, tun and tap beside eth0.
+	rich, err := os.ReadFile("testdata/proc/net/dev_with_virtual")
 	if err != nil {
 		t.Fatal(err)
 	}
-	rich, err := os.ReadFile(richDev)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(origDev, rich, 0644); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = os.WriteFile(origDev, orig, 0644) })
-
-	procPath = "testdata/proc"
+	diskTestEnvironment(t)
+	diskTestFile(t, procPath, "net/dev", string(rich))
 
 	t.Run("auto-discovery skips virtual interfaces", func(t *testing.T) {
 		c := New(config.GlobalConfig{}, config.CollectionConfig{}, config.ApplicationsConfig{}, "")

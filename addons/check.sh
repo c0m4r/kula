@@ -34,7 +34,13 @@ echo -e "${CYAN}Running go vet...${RESET}"
 go vet ./...
 
 echo -e "${CYAN}Running go test...${RESET}"
-go test -v -race ./...
+# Go repeats a package's last result until something its tests looked at
+# changes. These tests of kula-scan start the real Kula and so look at all of
+# it: in a run of their own, a change to Kula repeats them alone, not the rest
+# of the scanner's. Every test is in exactly one of the two runs.
+real_kula='^(TestScanJudgesTheRealKula|TestScanJudgesAKulaWithoutTheUI|TestWebSocketChecksFitInOneSlot)$'
+go test -v -race -skip "$real_kula" ./...
+go test -v -race -run "$real_kula" ./cmd/kula-scan
 
 if [ -x ~/go/bin/golangci-lint ]; then
     echo -e "${CYAN}Running local golangci-lint...${RESET}"

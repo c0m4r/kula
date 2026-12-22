@@ -12,6 +12,22 @@ import (
 	"time"
 )
 
+// inspectorPython returns the Python that runs addons/inspect_tier.py, or skips
+// the test without one. It looks at the script here because go test repeats a
+// cached pass until a file this process looked at changes, whatever its child
+// processes read.
+func inspectorPython(t *testing.T) string {
+	t.Helper()
+	python, err := exec.LookPath("python3")
+	if err != nil {
+		t.Skip("python3 is unavailable")
+	}
+	if _, err := os.Stat("../../addons/inspect_tier.py"); err != nil {
+		t.Fatal(err)
+	}
+	return python
+}
+
 // TestInspectorWalksTheRingLikeTheReader keeps addons/inspect_tier.py's ring
 // walk in step with the Go reader on the files it is used to diagnose: holes
 // an unclean shutdown leaves in the active pass (with a stale record header
@@ -20,10 +36,7 @@ import (
 // wrong. Both must visit the same records, or the inspector reports a
 // different "latest" record than `kula inspect`.
 func TestInspectorWalksTheRingLikeTheReader(t *testing.T) {
-	python, err := exec.LookPath("python3")
-	if err != nil {
-		t.Skip("python3 unavailable")
-	}
+	python := inspectorPython(t)
 	base := time.Date(2026, 11, 8, 12, 0, 0, 0, time.UTC)
 	// write fills a ring of size bytes with n records (rollups of nIfaces
 	// interfaces) and returns each record's offset plus the end offset.
@@ -220,10 +233,7 @@ print(json.dumps(module.tier_records(sys.argv[1])))`, path)
 // TestInspectorCommandLine: inspect_tier.py answers -h/--help with its usage
 // instead of trying to open a file of that name, and reads a tier file.
 func TestInspectorCommandLine(t *testing.T) {
-	python, err := exec.LookPath("python3")
-	if err != nil {
-		t.Skip("python3 unavailable")
-	}
+	python := inspectorPython(t)
 	run := func(args ...string) (string, error) {
 		out, err := exec.Command(python, append([]string{"-I", "../../addons/inspect_tier.py"}, args...)...).CombinedOutput()
 		return string(out), err

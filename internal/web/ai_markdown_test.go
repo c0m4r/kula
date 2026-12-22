@@ -11,10 +11,7 @@ import (
 // renderer, on its source and on the minified module the server serves:
 // the renderer is mostly regular expressions, which minification must keep.
 func TestAIMarkdownFrontend(t *testing.T) {
-	node, err := exec.LookPath("node")
-	if err != nil {
-		t.Skip("node is not installed; skipping AI markdown module tests")
-	}
+	node := frontendNode(t)
 	minified, ok := minifiedStatic()["static/js/app/ai-markdown.js"]
 	if !ok {
 		t.Fatal("ai-markdown.js is not served minified")

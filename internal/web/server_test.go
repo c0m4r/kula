@@ -808,13 +808,26 @@ func TestGameScoreSubmissionRequestPolicy(t *testing.T) {
 	}
 }
 
-func TestHistoryFrontendRegressions(t *testing.T) {
+// frontendNode returns the Node.js that runs the tests of the dashboard's
+// modules, or skips the test without one. It looks at the scripts here because
+// go test repeats a cached pass until a file this process looked at changes,
+// whatever its child processes read.
+func frontendNode(t *testing.T) string {
+	t.Helper()
 	node, err := exec.LookPath("node")
 	if err != nil {
-		t.Skip("node is not installed; skipping frontend module tests")
+		t.Skip("node is not installed; skipping the tests of the frontend's modules")
 	}
+	for _, dir := range []string{"testdata", "../../addons/chartjs"} {
+		if _, err := os.ReadDir(dir); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return node
+}
 
-	cmd := exec.Command(node, "testdata/history_frontend_test.mjs")
+func TestHistoryFrontendRegressions(t *testing.T) {
+	cmd := exec.Command(frontendNode(t), "testdata/history_frontend_test.mjs")
 	output, err := cmd.CombinedOutput()
 	if err != nil {
 		t.Fatalf("history frontend tests failed: %v\n%s", err, output)
@@ -822,12 +835,7 @@ func TestHistoryFrontendRegressions(t *testing.T) {
 }
 
 func TestChartBundle(t *testing.T) {
-	node, err := exec.LookPath("node")
-	if err != nil {
-		t.Skip("node is not installed; skipping Chart.js bundle tests")
-	}
-
-	output, err := exec.Command(node, "testdata/chart_bundle_test.mjs").CombinedOutput()
+	output, err := exec.Command(frontendNode(t), "testdata/chart_bundle_test.mjs").CombinedOutput()
 	if err != nil {
 		t.Fatalf("Chart.js bundle tests failed: %v\n%s", err, output)
 	}

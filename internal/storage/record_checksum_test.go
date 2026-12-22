@@ -407,10 +407,7 @@ func TestResyncBoundsChecksumWork(t *testing.T) {
 // it decodes checksummed and older records as the Go reader does, and
 // rejects a checksummed record that fails its trailer.
 func TestInspectorVerifiesRecordChecksums(t *testing.T) {
-	python, err := exec.LookPath("python3")
-	if err != nil {
-		t.Skip("python3 unavailable")
-	}
+	python := inspectorPython(t)
 	a := checksumRollup(time.Date(2026, 11, 8, 12, 0, 0, 0, time.UTC))
 	checked, err := encodeSampleV(a)
 	if err != nil {

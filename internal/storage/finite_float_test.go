@@ -161,10 +161,7 @@ func TestDecodersReadStoredInfinitiesAsFinite(t *testing.T) {
 		t.Errorf("decoded record does not encode: %v", err)
 	}
 
-	python, err := exec.LookPath("python3")
-	if err != nil {
-		t.Skip("python3 unavailable")
-	}
+	python := inspectorPython(t)
 	cmd := exec.Command(python, "-c", `import importlib.util, json, sys
 spec = importlib.util.spec_from_file_location("inspect_tier", "../../addons/inspect_tier.py")
 module = importlib.util.module_from_spec(spec)
