@@ -36,7 +36,7 @@ Lifecycle:
 | [`gpu_nvidia.go`](../../internal/collector/gpu_nvidia.go) | `nvidia.log` (CSV, atomic read; only a regular file, not a link or FIFO, up to 1 MiB) | NVIDIA temp/load/power/VRAM |
 | [`gpu_sysfs.go`](../../internal/collector/gpu_sysfs.go) | sysfs | AMD/Intel temp/power/VRAM/load |
 | [`psu.go`](../../internal/collector/psu.go) | `/sys/class/power_supply` ([`cadence.go`](../../internal/collector/cadence.go)) | battery/PSU status every `power_supply_interval` |
-| [`containers.go`](../../internal/collector/containers.go) | Docker/Podman socket + cgroups v2 | per-container CPU/mem/net/disk; a container is inspected for its PID and network mode once, kept while `/proc/<pid>/cgroup` still names it, and its state dropped when it leaves the list; a container on the host's network reports no network I/O; the list is stream-decoded up to 64 MiB (about 25,000 containers), and a failure to read it is logged when it changes. See [Containers](#containers) |
+| [`containers.go`](../../internal/collector/containers.go) | Docker/Podman socket + cgroups v2 | per-container CPU/mem/net/disk; a container is inspected for its PID and network mode once, kept while `/proc/<pid>/cgroup` still names it, and its state dropped when it leaves the list; a container on the host's network, or in the namespace of one that is, reports no network I/O; the list is stream-decoded up to 64 MiB (about 25,000 containers), and a failure to read it is logged when it changes. See [Containers](#containers) |
 | [`nginx.go`](../../internal/collector/nginx.go) | stub_status | connections, accepts/handled/requests rates |
 | [`apache2.go`](../../internal/collector/apache2.go) | mod_status | workers, scoreboard, rates |
 | [`postgres.go`](../../internal/collector/postgres.go) | `lib/pq`, `pg_stat_*` | connections, txns, tuples, I/O, locks, size, replication; table health and size once a minute |
@@ -214,6 +214,15 @@ collector reads, and the TUI often runs it as root. So:
   Kula has neither without root nor under Landlock), or inspect reports the network mode `host`,
   which also covers a runtime whose host is not PID 1's namespace (rootless Docker).
   `TestNetDevFileIdentifiesTheNetworkNamespace` checks the first against the running kernel.
+  Docker reports a container started with `--network container:<other>` as
+  `container:<full ID of other>`, a chain of them as such references one after the other;
+  Podman reports `host` itself for one in a host-network container's namespace.
+  `onHostNetwork` follows the references through inspect, at most `maxNetworkHops` (4), to
+  containers Kula may not collect, and stops, not on the host's network, at a reference that
+  is not a full ID, a cycle, or a container the runtime does not know. Its answer is kept
+  with the rest of inspect's, so the extra requests are made once per container; a
+  container the runtime failed to answer about is not kept as off the host's network, but
+  reports no network I/O and is inspected again the next cycle.
 
 ## Auto-discovery overrides
 

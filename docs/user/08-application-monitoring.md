@@ -147,7 +147,8 @@ A container on the host's network (`--network host`, `network_mode: host`) has n
 of its own: its traffic leaves through the host's, mixed with everything else, so its network
 series stay at zero, as `docker stats` shows `0B / 0B` for it. The host's interfaces are in
 the Network section. Containers that share one namespace (`--network container:<name>`, a
-Podman pod) each show that namespace's whole traffic.
+Podman pod) each show that namespace's whole traffic; those that share the namespace of a
+container on the host's network show none, like it.
 
 ---
 

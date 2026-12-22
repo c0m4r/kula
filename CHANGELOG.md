@@ -27,7 +27,7 @@ Types of changes: Added, Changed, Deprecated, Removed, Fixed, Security
 
 ### Fixed
 
-- Containers on the host network (`network_mode: host`) no longer show the host's traffic as their own
+- Containers on the host network (`network_mode: host`), or in the network namespace of one, no longer show the host's traffic as their own
 - Kula in Docker no longer reports every container at zero (start it with `--cgroupns host`, or `cgroup: host` in Compose)
 - AI assistant: a model that fetches data in every round now ends with an answer
 - A web server that cannot start (port in use) stops Kula before it collects, with storage closed

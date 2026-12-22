@@ -100,8 +100,9 @@ type ContainersCollectorConfig struct {
 }
 
 // containerProc is what inspect says of a running container: the host PID of
-// its first process, and whether the runtime started it on the host's network
-// (--network host) instead of in a network namespace of its own.
+// its first process, and whether it is on the host's network (--network host,
+// or the namespace of a container that is) instead of in a network namespace
+// of its own.
 type containerProc struct {
 	pid     int
 	hostNet bool
@@ -666,36 +667,102 @@ func (cc *containerCollector) matchFilter(id, name string) bool {
 	return false
 }
 
-// inspect queries the runtime's Docker-compatible inspect endpoint for a
-// container's host PID and network mode. The PID is 0 when inspect is
-// unavailable.
-func (cc *containerCollector) inspect(id string) containerProc {
-	if cc.client == nil {
-		return containerProc{}
-	}
+// containerInspect is what Kula reads of the runtime's inspect answer.
+type containerInspect struct {
+	State struct {
+		Pid int `json:"Pid"`
+	} `json:"State"`
+	HostConfig struct {
+		NetworkMode string `json:"NetworkMode"`
+	} `json:"HostConfig"`
+}
 
+// errNoSuchContainer is the runtime's answer (404) for a container it does
+// not know.
+var errNoSuchContainer = errors.New("no such container")
+
+// inspectContainer asks the runtime's Docker-compatible inspect endpoint about
+// one container. id is a full container ID (isContainerID).
+func (cc *containerCollector) inspectContainer(id string) (containerInspect, error) {
+	var info containerInspect
 	resp, err := cc.client.Get(fmt.Sprintf("http://localhost/containers/%s/json", id))
 	if err != nil {
-		return containerProc{}
+		return info, err
 	}
 	defer func() { _ = resp.Body.Close() }()
 
-	if resp.StatusCode != http.StatusOK {
-		return containerProc{}
-	}
-
-	var info struct {
-		State struct {
-			Pid int `json:"Pid"`
-		} `json:"State"`
-		HostConfig struct {
-			NetworkMode string `json:"NetworkMode"`
-		} `json:"HostConfig"`
+	switch resp.StatusCode {
+	case http.StatusOK:
+	case http.StatusNotFound:
+		return info, errNoSuchContainer
+	default:
+		return info, fmt.Errorf("inspect: HTTP %d", resp.StatusCode)
 	}
 	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&info); err != nil {
-		return containerProc{}
+		return info, err
 	}
-	return containerProc{pid: info.State.Pid, hostNet: info.HostConfig.NetworkMode == "host"}
+	return info, nil
+}
+
+// inspect queries the runtime for a container's host PID and whether it is on
+// the host's network. The PID is 0 when inspect is unavailable. final reports
+// whether the answer may be kept for as long as the process is the
+// container's (see containerTarget): not when the runtime failed to answer
+// about a container whose network namespace this one shares.
+func (cc *containerCollector) inspect(id string) (proc containerProc, final bool) {
+	if cc.client == nil {
+		return containerProc{}, false
+	}
+	info, err := cc.inspectContainer(id)
+	if err != nil {
+		return containerProc{}, false
+	}
+	hostNet, final := cc.onHostNetwork(id, info.HostConfig.NetworkMode)
+	return containerProc{pid: info.State.Pid, hostNet: hostNet}, final
+}
+
+// maxNetworkHops bounds how many containers onHostNetwork follows from one
+// started in another's network namespace. Docker lets the chain go on (C in
+// B's namespace, B in A's), and names in each the next by its full ID.
+const maxNetworkHops = 4
+
+// onHostNetwork reports whether a container whose network mode is mode is on
+// the host's network: mode is "host", or "container:<id>" of a container that
+// is. Docker reports a container started with --network container:<other> so,
+// and under rootless Docker only inspect can tell: its host network is
+// RootlessKit's namespace, not PID 1's, which readNetIO compares with. (Podman
+// reports "host" itself for a container in a host-network container's
+// namespace.)
+//
+// The references are followed through inspect, at most maxNetworkHops of
+// them; the containers named need not be ones Kula collects. The walk ends,
+// not on the host's network, as before Kula followed them, at a reference
+// that is not a full container ID, one to a container already met (a cycle),
+// one past the bound, and one to a container the runtime does not know (one
+// removed since: Docker lets it go). known is false when the runtime failed
+// to answer about one: the container then reports no network I/O, which may
+// be the host's, and is inspected again the next cycle instead of being kept
+// as not on the host's network.
+func (cc *containerCollector) onHostNetwork(id, mode string) (hostNet, known bool) {
+	met := map[string]bool{id: true}
+	for hops := 0; ; hops++ {
+		if mode == "host" {
+			return true, true
+		}
+		ref, ok := strings.CutPrefix(mode, "container:")
+		if !ok || !isContainerID(ref) || met[ref] || hops == maxNetworkHops {
+			return false, true
+		}
+		met[ref] = true
+		info, err := cc.inspectContainer(ref)
+		switch {
+		case errors.Is(err, errNoSuchContainer):
+			return false, true
+		case err != nil:
+			return true, false
+		}
+		mode = info.HostConfig.NetworkMode
+	}
 }
 
 // containerCgroupPath trims a process cgroup path back to the container root.
@@ -803,16 +870,17 @@ func (cc *containerCollector) forgetUnseen() {
 // directory. Inspect is an HTTP round trip to the runtime for each container,
 // so its answer is kept while /proc/<pid>/cgroup still places that process in
 // this container; a restart or a reused PID fails the check and inspects
-// again. The network mode is fixed when a container is created.
+// again. The network mode is fixed when a container is created. An answer that
+// is not final is not kept.
 func (cc *containerCollector) containerTarget(id string) (containerProc, string) {
 	if proc := cc.pids[id]; proc.pid > 0 {
 		if dir := cgroupDirFromPid(proc.pid, id); dir != "" {
 			return proc, dir
 		}
 	}
-	proc := cc.inspect(id)
+	proc, final := cc.inspect(id)
 	dir := cgroupDirFromPid(proc.pid, id)
-	if dir != "" {
+	if dir != "" && final {
 		if cc.pids == nil {
 			cc.pids = make(map[string]containerProc)
 		}
@@ -977,8 +1045,8 @@ func hostNetNS() os.FileInfo {
 // every bridge and veth of the other containers. None of that can be told
 // apart as this container's, so it reports no network I/O, as `docker stats`
 // does. The check is on the file that was read; the network mode inspect
-// reports (see collectContainerMetrics) also covers a runtime whose "host" is
-// not PID 1's namespace, such as rootless Docker.
+// reports (see onHostNetwork) also covers a runtime whose "host" is not PID
+// 1's namespace, such as rootless Docker.
 func (cc *containerCollector) readNetIO(pid int, id string, elapsed float64) (rxBPS, txBPS float64) {
 	data, info, err := readBoundedFileInfo(filepath.Join(procPath, strconv.Itoa(pid), "net/dev"))
 	if err != nil {
