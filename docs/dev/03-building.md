@@ -192,7 +192,9 @@ GitHub Actions workflows live in [`.github/workflows/`](../../.github/workflows/
 
 - `ci.yml` — build + the `check.sh`-style verification (govulncheck, `go vet`, race tests,
   golangci-lint; no standalone `gofmt` step), then a `./kula --version` smoke test.
-- `frontend.yml` — the three Chromium fixtures, each in its own timed step.
+- `frontend.yml` — the five Chromium fixtures, each in its own timed step, for changes to what
+  the pages and the server under them are built from.
+- `packaging.yml` — the packaging helpers, for changes to `internal/web` or to the helpers.
 - `semgrep.yml` — static analysis security scan.
 - `zizmor.yml` — static analysis of the workflows themselves, run when anything under `.github/`
   changes. [`.github/zizmor.yml`](../../.github/zizmor.yml) limits `uses:` to `actions/*`.

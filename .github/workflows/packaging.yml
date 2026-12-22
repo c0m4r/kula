@@ -1,0 +1,61 @@
+# The packaging helpers (addons/packaging/), each on a scratch copy of the tree
+# that must still vet and pass the web tests, as a distro build that runs them
+# before its test step would find it. They change nothing outside
+# internal/web, so this runs only for a change there or to the helpers.
+#
+# Same security model as ci.yml: read-only token, no persisted credentials,
+# only first-party actions/* pinned to full commit SHAs.
+
+name: Packaging
+
+on:
+  push:
+    branches: [main]
+    paths: &packaging-paths
+      - 'internal/web/**'
+      - 'addons/packaging/**'
+      - '.github/workflows/packaging.yml'
+  pull_request:
+    paths: *packaging-paths
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: packaging-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  helpers:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+
+      - name: Assert no credentials persisted in the checkout
+        # Belt-and-suspenders on top of persist-credentials:false (token never
+        # written) and contents:read (token can't write anyway). Strips any
+        # persisted git auth and FAILS the run if any remains — turning "no
+        # token on disk" from an assumption into an enforced invariant, before
+        # any dependency or tool is fetched, built, or run.
+        run: |
+          git config --local --unset-all http.https://github.com/.extraheader 2>/dev/null || true
+          git config --local --unset-all credential.helper                    2>/dev/null || true
+          rm -f "$HOME/.git-credentials"
+          if git config --local --list | grep -iE 'extraheader|authorization|x-access-token' >/dev/null 2>&1; then
+            echo "::error::Credential material present in .git/config" >&2
+            exit 1
+          fi
+          echo "OK: no credentials persisted in the local checkout."
+
+      - name: Set up Go
+        uses: actions/setup-go@4a3601121dd01d1626a1e23e37211e3254c1c06c # v6.4.0
+        with:
+          go-version-file: go.mod # tracks the version declared in go.mod
+
+      - name: Packaging helpers
+        run: ./addons/packaging/check_helpers.sh

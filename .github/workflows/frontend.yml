@@ -1,8 +1,8 @@
 # Browser regressions for the dashboard, kept out of the main CI workflow so a
 # hung browser cannot hold up vet, test and lint results. Each suite runs as its
 # own step with a timeout several times its normal duration (local: dashboard
-# ~45s, performance ~2s, live ~40s, session expiry ~20s, AI panel ~5s), and the
-# job has an overall ceiling.
+# ~45s, performance ~2s, live ~40s, session expiry ~20s, AI panel ~30s), and
+# the job has an overall ceiling.
 #
 # Same security model as ci.yml: read-only token, no persisted credentials,
 # only first-party actions/* pinned to full commit SHAs.
@@ -13,8 +13,13 @@ on:
   push:
     branches: [main]
     paths: &frontend-paths
-      - 'cmd/**'
+      # What the pages and the server under them are built from: no Go tests,
+      # and none of the commands and packages no fixture reaches.
+      - 'cmd/kula/**'
       - 'internal/**'
+      - '!internal/backup/**'
+      - '!internal/tui/**'
+      - '!**/*_test.go'
       - 'config.example.yaml'
       - 'go.mod'
       - 'go.sum'

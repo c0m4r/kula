@@ -215,7 +215,8 @@ bundle for the distro-provided `chart.umd.min.js` +
 `--from DIR`, `$CHARTJS_DIST_DIR` or the usual distro paths, or fetched and sha256-verified
 with `--download`). Each exits non-zero if its patterns no longer match the code.
 `check_helpers.sh` runs the two removal helpers on scratch copies, alone and combined, and
-requires `go vet ./...` and `go test ./internal/web/` to pass there; CI runs it on every change.
+requires `go vet ./...` and `go test ./internal/web/` to pass there; CI runs it on every change to
+`internal/web` or to the helpers.
 Tests that depend on the fonts or the game must therefore skip when a helper has removed
 them. When the Chart.js wiring changes, also run `replace_chartjs.sh` on a scratch copy and
 pass `./addons/check.sh` there.
