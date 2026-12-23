@@ -324,9 +324,9 @@ above the last row has ever been broken.
   certificates and fast handshakes. Kula's [own certificate](#self-signed-certificate) has one,
   and it is the curve U.S. government guidance (CNSA 1.0) asks for until post-quantum
   signatures take over.
-- **P-256** is what public CAs issue by default, certbot among them, and is as good a choice.
-  **RSA** is for a client or a CA that knows nothing else; its keys and signatures are several
-  times larger. Prefer 3072 bits to 2048 in a new key.
+- **P-256** is the usual key of public certificates, and as good a choice. certbot made it by default
+  for years; certbot 5.12 makes P-384. **RSA** is for a client or a CA that knows nothing else; its
+  keys and signatures are several times larger. Prefer 3072 bits to 2048 in a new key.
 - **P-521 is not the next step after P-384.** The larger number does stand for a stronger
   curve, but Chrome has not accepted it since 2015 and no browser built on Chrome does, so the
   dashboard does not open in most browsers, and the error blames the protocol, not the key.
@@ -830,6 +830,19 @@ EOF
 sudo chmod 0755 /etc/letsencrypt/renewal-hooks/deploy/kula
 ```
 
+**Without a domain.** Let's Encrypt also issues certificates for a public IP address, which every
+browser trusts. With certbot 5.3 or later and the same hook:
+
+```bash
+sudo certbot certonly --standalone --preferred-profile shortlived --ip-address 203.0.113.10 \
+  --deploy-hook /usr/local/sbin/kula-tls-deploy
+```
+
+The address must be reachable from the internet on port 80 (`--webroot` needs certbot 5.4, and a DNS
+plugin cannot do it), so there is none for a private address such as `192.168.1.10`: use
+[your own CA](#your-own-certificate-authority) there. Such a certificate lasts six days, and certbot
+renews it after three: its timer has to run every day, as the packaged one does.
+
 Set `web.tls` as [above](#turning-it-on) in `/etc/kula/config.yaml` and run
 `sudo systemctl restart kula`. Renewals need nothing more: certbot's timer renews the
 certificate, the hook installs it, and Kula presents it within about 10 seconds, without a
@@ -857,6 +870,39 @@ CapabilityBoundingSet=CAP_NET_BIND_SERVICE
 and set `web.port: 443`. The sandbox still lets Kula bind its configured port and no other.
 Kula does not listen on port 80, so an `http://` address without a port does not reach it: the
 [redirect](#plain-http-on-the-https-port) answers plain HTTP on Kula's own port only.
+
+## The key as a systemd credential
+
+The key in `/etc/kula/tls` is readable by the whole `kula` group. As a
+[credential](https://systemd.io/CREDENTIALS/) of the service, it is stored encrypted, with a key of
+this host or its TPM, and while Kula runs only root and the service's user can read it. This needs
+systemd 250 or later. Encrypt the key:
+
+```bash
+sudo install -d -m 0700 /etc/credstore.encrypted
+sudo systemd-creds encrypt --name=privkey.pem privkey.pem /etc/credstore.encrypted/kula-privkey.pem
+```
+
+hand it to the service with a drop-in (`sudo systemctl edit kula`):
+
+```ini
+[Service]
+LoadCredentialEncrypted=privkey.pem:/etc/credstore.encrypted/kula-privkey.pem
+```
+
+name it in `/etc/kula/config.yaml`, with the certificate where it was, and run
+`sudo systemctl restart kula`:
+
+```yaml
+    cert: "/etc/kula/tls/fullchain.pem"
+    key: "/run/credentials/kula.service/privkey.pem"
+```
+
+Then delete the key that is not encrypted. systemd reads the credential when the service starts, so
+a renewed key needs a restart: have the [deploy hook](#lets-encrypt-with-certbot) encrypt the new
+key and run `systemctl restart kula` instead of installing `privkey.pem`. Until then Kula presents
+the certificate it has. certbot keeps its own copy of the key, readable by root alone, in
+`/etc/letsencrypt`.
 
 ## Docker
 
