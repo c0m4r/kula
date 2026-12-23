@@ -643,9 +643,11 @@ func TestCertScriptCheckNamesWhatClientsRefuse(t *testing.T) {
 }
 
 // TestCertScriptKeepsToSafeDirectories: a key is made in no directory that
-// another user can change, below one, or behind a link in one: whoever may
-// rename what is there can put a directory of their own in the way and read
-// the key. The sticky bit, as on /tmp, makes such a directory safe.
+// another user can change, below one, behind a link in one, or in one that a
+// ".." after a link leads to: whoever may rename what is there can put a
+// directory of their own in the way and read the key. The sticky bit, as on
+// /tmp, makes such a directory safe, but for one that somebody else makes in
+// it once the script has looked.
 func TestCertScriptKeepsToSafeDirectories(t *testing.T) {
 	root := t.TempDir()
 	mine, open := filepath.Join(root, "mine"), filepath.Join(root, "open")
@@ -653,13 +655,15 @@ func TestCertScriptKeepsToSafeDirectories(t *testing.T) {
 		os.MkdirAll(filepath.Join(mine, "fullchain.pem"), 0o700),
 		os.Mkdir(open, 0o700),
 		os.Symlink(mine, filepath.Join(open, "link")),
+		os.Mkdir(filepath.Join(open, "below"), 0o700),
+		os.Symlink(filepath.Join(open, "below"), filepath.Join(mine, "link")),
 		os.Chmod(open, 0o777),
 	} {
 		if err != nil {
 			t.Fatal(err)
 		}
 	}
-	for _, dir := range []string{open, filepath.Join(open, "new"), filepath.Join(open, "link")} {
+	for _, dir := range []string{open, filepath.Join(open, "new"), filepath.Join(open, "link"), mine + "/link/.."} {
 		if _, stderr, status := certScript(t, nil, "key", "-o", dir); status != 1 || !strings.Contains(stderr, "another user can change what is in "+open) {
 			t.Errorf("key in %s: exit %d: %s", dir, status, stderr)
 		}
@@ -669,6 +673,20 @@ func TestCertScriptKeepsToSafeDirectories(t *testing.T) {
 	}
 	if _, stderr, status := certScript(t, nil, "key", "-o", open); status != 0 {
 		t.Errorf("key in a directory like /tmp: exit %d: %s", status, stderr)
+	}
+	// The somebody else is a mkdir that makes it open to all, just before.
+	mkdir, err := exec.LookPath("mkdir")
+	if err != nil {
+		t.Fatal(err)
+	}
+	first := "mkdir() { [ \"$1\" != -p ] || " + mkdir + " -m 777 \"$2\"; " + mkdir + " \"$@\"; }\n"
+	hook := filepath.Join(root, "first.sh")
+	if err := os.WriteFile(hook, []byte(first), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	raced := filepath.Join(open, "raced")
+	if _, stderr, status := certScript(t, []string{"BASH_ENV=" + hook}, "key", "-o", raced); status != 1 || !strings.Contains(stderr, "another user can change what is in "+raced) {
+		t.Errorf("key in a directory that somebody else made first: exit %d: %s", status, stderr)
 	}
 	// A directory in the place of a file: renamed there, the file would end
 	// up inside it.

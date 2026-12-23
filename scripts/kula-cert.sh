@@ -381,11 +381,12 @@ limits() {
 
 # --- files -----------------------------------------------------------------
 
-# keep FILE...: refuse to replace a file without --force.
+# keep FILE...: refuse to replace a file of the staged directory without
+# --force.
 keep() {
     local file
     for file in "$@"; do
-        if [ -e "$file" ] && [ -z "$FORCE" ]; then
+        if [ -e "$PLACE/${file##*/}" ] && [ -z "$FORCE" ]; then
             case $file in
                 */"$KEY_FILE") die "$file exists: --reuse-key keeps it and makes the rest again, --force replaces it" ;;
                 *) die "$file exists: --force replaces it" ;;
@@ -396,24 +397,29 @@ keep() {
 
 # guarded DIR: nobody but this user and root can rename what is in DIR, or in
 # a directory above it. Whoever can may swap the directory a key is being
-# written in for one of their own, and read the key. The path is followed as
-# it is written and as it is without symbolic links; the part of it that does
-# not exist yet is made by this run, and needs no look.
+# written in for one of their own, and read the key. The path is followed
+# without symbolic links, and as it is written, for the links in it. Sets
+# PLACE to the first of the two, which is the one to use from here on: a link
+# may lead elsewhere the next time. Of a DIR that does not exist yet, the part
+# that does is looked at.
 guarded() {
-    local at=$1 dir
+    local at=$1 dir groups=(-group 0)
+    # The user's own group, when it is private: it has the user's name.
+    [ "$(id -gn 2>/dev/null)" != "$(id -un 2>/dev/null)" ] || groups+=(-o -group "$(id -g)")
     while [ ! -d "$at" ]; do
         [ ! -e "$at" ] && [ ! -L "$at" ] || die "$at is not a directory"
         at=$(dirname -- "$at")
     done
     [ -w "$at" ] || die "cannot write in $at"
-    for dir in "$(CDPATH='' cd -- "$at" && pwd -P)" "$(CDPATH='' cd -- "$at" && pwd -L)"; do
+    PLACE=$(CDPATH='' cd -P -- "$at" && pwd -P) || die "cannot enter the directory $at"
+    for dir in "$PLACE" "$(CDPATH='' cd -- "$at" && pwd -L)"; do
         [ -n "$dir" ] || die "cannot enter the directory $at"
         while [ "$dir" != / ] && [ "$dir" != // ]; do
             # The owner is root or this user, and nobody else may write: not
-            # others, nor a group but root's and the user's own, unless the
-            # sticky bit keeps what is there to its owner (as in /tmp).
+            # others, nor a group with others in it, unless the sticky bit
+            # keeps what is there to its owner (as in /tmp).
             [ -n "$(find -H "$dir" -prune \( -user 0 -o -user "$(id -u)" \) \
-                \( -perm -1000 -o ! -perm -002 \( ! -perm -020 -o -group 0 -o -group "$(id -g)" \) \) 2>/dev/null)" ] ||
+                \( -perm -1000 -o ! -perm -002 \( ! -perm -020 -o "${groups[@]}" \) \) 2>/dev/null)" ] ||
                 die "another user can change what is in $dir, and could take a private key while it is made: choose a directory with -o that only you can write in (chmod go-w), or run this as the owner of that one"
             dir=$(dirname -- "$dir")
         done
@@ -426,40 +432,47 @@ guarded() {
 stage() {
     local file
     guarded "$1"
+    if [ -n "$DRY_RUN" ]; then
+        PLAN=$'Dry run: nothing is written. Without --dry-run, this command would\n'
+        [ -d "$1" ] || PLAN+="  make      the directory $1"$'\n' PLACE=$1
+    else
+        [ -d "$1" ] || MADE=$1
+        mkdir -p "$1" || die "cannot make the directory $1"
+        # Again, now that all of it exists: in a directory like /tmp somebody
+        # else may have made it first.
+        guarded "$1"
+    fi
     for file in "$KEY_FILE" "$CERT_FILE" "$CSR_FILE" "$CA_KEY_FILE" "$CA_CERT_FILE"; do
         # A file "renamed" to it would end up inside.
-        [ ! -d "$1/$file" ] || die "$1/$file is a directory"
+        [ ! -d "$PLACE/$file" ] || die "$1/$file is a directory"
     done
     if [ -n "$DRY_RUN" ]; then
         STAGE=$TMP/stage
         mkdir "$STAGE"
-        PLAN=$'Dry run: nothing is written. Without --dry-run, this command would\n'
-        [ -d "$1" ] || PLAN+="  make      the directory $1"$'\n'
-        return 0
+    else
+        STAGE=$(mktemp -d "$PLACE/.kula-cert.XXXXXX") || die "cannot write in $1"
     fi
-    [ -d "$1" ] || MADE=$1
-    mkdir -p "$1" || die "cannot make the directory $1"
-    STAGE=$(mktemp -d "$1/.kula-cert.XXXXXX") || die "cannot write in $1"
 }
 
 # publish DIR MODE FILE...: move staged files into place, or say so in a dry
-# run. Sets RESULT to the directory they can be read in.
+# run. DIR is what the user calls the place. Sets RESULT to the directory they
+# can be read in.
 publish() {
     local dir=$1 mode=$2 file does
     shift 2
-    RESULT=$dir
+    RESULT=$PLACE
     [ -z "$DRY_RUN" ] || RESULT=$STAGE
     for file in "$@"; do
         if [ -n "$DRY_RUN" ]; then
             printf '%s' "$PLAN" # once, ahead of the first file
             PLAN=""
             does="write"
-            [ ! -e "$dir/$file" ] || does="replace"
+            [ ! -e "$PLACE/$file" ] || does="replace"
             printf '  %-9s %s, mode %s\n' "$does" "$dir/$file" "$mode"
             continue
         fi
         chmod "$mode" "$STAGE/$file"
-        mv -f "$STAGE/$file" "$dir/$file"
+        mv -f "$STAGE/$file" "$PLACE/$file"
     done
 }
 
@@ -469,10 +482,10 @@ server_key() {
     local dir=$1
     NEW_KEY=""
     if [ -n "$REUSE_KEY" ]; then
-        [ -f "$dir/$KEY_FILE" ] || die "--reuse-key: there is no $dir/$KEY_FILE"
+        [ -f "$PLACE/$KEY_FILE" ] || die "--reuse-key: there is no $dir/$KEY_FILE"
         [ -z "$TYPE_GIVEN" ] || misuse "--reuse-key keeps the key as it is: leave out --type"
-        encrypted "$dir/$KEY_FILE" && die "$dir/$KEY_FILE is protected by a passphrase, which Kula has no way to ask for: store it without one (openssl pkey -in <key> -out <new key>)"
-        KEY=$dir/$KEY_FILE
+        encrypted "$PLACE/$KEY_FILE" && die "$dir/$KEY_FILE is protected by a passphrase, which Kula has no way to ask for: store it without one (openssl pkey -in <key> -out <new key>)"
+        KEY=$PLACE/$KEY_FILE
     else
         keep "$dir/$KEY_FILE"
         make_key "$TYPE" "$STAGE/$KEY_FILE"
@@ -1100,6 +1113,7 @@ require "${TOOLS[@]}"
 
 TMP=$(mktemp -d)
 STAGE=""
+PLACE=""
 MADE="" # the directory this run made: removed again when nothing was written in it
 trap 'rm -rf "$TMP" ${STAGE:+"$STAGE"}; [ -z "$MADE" ] || rmdir "$MADE" 2>/dev/null || true' EXIT
 
