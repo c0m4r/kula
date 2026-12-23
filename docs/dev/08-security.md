@@ -431,7 +431,7 @@ unread: each then waits up to `WriteTimeout`. One address that did so with 14 co
 Kula killed, without a login, as the dashboard's files are served before it. So the requests in
 progress are limited like the connections, per client and in all, and one too many is ended
 without an answer; a request counts until the client has taken its answer; static files are
-answered from one copy each, compressed once; at most 16 answers have a compressor at a time; and
+answered from one copy each, compressed once; at most 16 answers have a compressor at a time, 4 of one client; and
 a connection carries 16 requests at once, not 100
 ([plumbing](07-web-server-api.md#requests-in-progress), `TestAnswersNobodyTakesAreLimited`).
 

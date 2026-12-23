@@ -96,7 +96,7 @@ closes the connection, as the reset would wait behind the write that is stuck
   process and answered from those bytes ([Templates, SRI & embedding](#templates-sri--embedding)): read for each
   request, the chart library was a 180 KB copy for as long as the client waited. A compressor is
   close to 1 MB and is kept until its answer is sent, so only `maxCompressing` (16) answers have
-  one, and the rest go out uncompressed. What is left is the page a handler rendered (about
+  one, `maxCompressingPerClient` (4) of one client, and the rest go out uncompressed. What is left is the page a handler rendered (about
   64 KB) or the JSON it encoded; `/api/history` has two slots of its own.
 - **`http2MaxStreams`** is 16, so that one connection does not take every place its address has.
   It also bounds what no handler can count: the streams whose last, empty frame waits for the
@@ -644,7 +644,7 @@ static file is gzipped for it too; a 304 or 204 (or
 a handler that writes nothing) goes out unencoded, and `.woff2` fonts and the `/api/ollama/` stream
 (below any `base_path`) are never gzipped. Compressors come from a `sync.Pool` and are taken only
 for a body, since each holds about 1 MB of deflate state, and at most `maxCompressing` (16) answers
-have one at a time: one more goes out as it is. Static files need none. Each is read and
+have one at a time, `maxCompressingPerClient` (4) of one client: one more goes out as it is. Static files need none. Each is read and
 compressed once per process (`servedStatic`, `gzippedStatic`), every request is answered from
 those bytes, and `handleStatic` names the encoding itself, which makes the middleware leave the
 body alone. Why: [Requests in progress](#requests-in-progress).

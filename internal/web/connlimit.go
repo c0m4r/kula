@@ -57,9 +57,10 @@ const connRefusalLogEvery = time.Minute
 
 // connLimiter counts the open connections of all listeners of a Server, in
 // all and by client, as loginClientKey tells clients apart. A second one
-// counts the requests in progress: see limitRequests.
+// counts the requests in progress (limitRequests), and a third the answers
+// that are compressed (gzipMiddleware).
 type connLimiter struct {
-	what, state string // what is counted, for the log: "connections" that are "open"
+	what, state string // what is counted, for the log: "connections" that are "open"; "" is not logged
 	total       int
 	perClient   int // 0: clients are not told apart
 
@@ -114,7 +115,7 @@ func (l *connLimiter) admit(client string) bool {
 // logRefusal reports whether a refusal is to be logged now. l.mu is held.
 func (l *connLimiter) logRefusal() bool {
 	now := time.Now()
-	if !l.logged.IsZero() && now.Sub(l.logged) < connRefusalLogEvery {
+	if l.what == "" || !l.logged.IsZero() && now.Sub(l.logged) < connRefusalLogEvery {
 		return false
 	}
 	l.logged = now

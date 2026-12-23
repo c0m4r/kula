@@ -341,8 +341,8 @@ the root `kula` package, for its version).
   (`TestAnswersNobodyTakesAreLimited`). A static file is
   answered from the one copy, and the one gzip of it, that `servedStatic` and `gzippedStatic`
   hold, never read or compressed for a request (`TestStaticAssetsRevalidate`), and a compressor
-  is taken through `gzipResponseWriter` only, which has `maxCompressing` of them
-  (`TestGzipMiddlewareResponses`).
+  is taken through `gzipResponseWriter` only, which has `maxCompressing` of them, a share of them
+  for one client (`TestGzipMiddlewareResponses`).
 - Once the store is open, `runServe` returns a failure and never calls `log.Fatalf`, which
   skips the deferred `store.Close()`. What can keep the web server from starting goes in
   `Server.Listen`, which `kula serve` calls before it collects or says that it started

@@ -11,6 +11,7 @@ import (
 	"html"
 	"io"
 	"io/fs"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"path"
@@ -595,13 +596,16 @@ func TestEtagMatches(t *testing.T) {
 // A body its handler encoded is left alone, and so is every body while
 // maxCompressing answers have a compressor: each keeps it until it is sent.
 func TestGzipMiddlewareResponses(t *testing.T) {
-	get := func(h http.HandlerFunc) *httptest.ResponseRecorder {
+	limits := newCompressorLimiter(config.WebConfig{})
+	getFrom := func(client string, h http.HandlerFunc) *httptest.ResponseRecorder {
 		req := httptest.NewRequest(http.MethodGet, "/x", nil)
+		req.RemoteAddr = net.JoinHostPort(client, "1234")
 		req.Header.Set("Accept-Encoding", "gzip")
 		rec := httptest.NewRecorder()
-		gzipMiddleware(h, "").ServeHTTP(rec, req)
+		gzipMiddleware(h, "", limits).ServeHTTP(rec, req)
 		return rec
 	}
+	get := func(h http.HandlerFunc) *httptest.ResponseRecorder { return getFrom("192.0.2.1", h) }
 	decode := func(t *testing.T, rec *httptest.ResponseRecorder) string {
 		t.Helper()
 		if got := rec.Header().Get("Content-Encoding"); got != "gzip" {
@@ -660,19 +664,29 @@ func TestGzipMiddlewareResponses(t *testing.T) {
 	if rec = get(plain("br")); rec.Header().Get("Content-Encoding") != "br" || rec.Header().Get("Content-Length") != "5" || rec.Body.String() != "as is" {
 		t.Errorf("a body its handler encoded: headers %v, body %q", rec.Header(), rec.Body.Bytes())
 	}
-	if len(compressing) != 0 {
-		t.Fatalf("%d answers kept their compressor", len(compressing))
+	if limits.open != 0 {
+		t.Fatalf("%d answers kept their compressor", limits.open)
 	}
-	for range maxCompressing {
-		compressing <- struct{}{}
+	// One client has its share, and all of them together no more than there are.
+	clients := []string{"192.0.2.1", "192.0.2.2", "192.0.2.3", "192.0.2.4"}
+	for i, client := range clients {
+		if rec = getFrom(client, plain("")); decode(t, rec) != "as is" || rec.Header().Get("Content-Length") != "" {
+			t.Errorf("with the compressors of %d other clients in use: headers %v", i, rec.Header())
+		}
+		for range maxCompressing / len(clients) {
+			if !limits.admit(client) {
+				t.Fatalf("%s has fewer than %d compressors", client, maxCompressing/len(clients))
+			}
+		}
+		if rec = getFrom(client, plain("")); rec.Header().Get("Content-Encoding") != "" || rec.Header().Get("Content-Length") != "5" || rec.Body.String() != "as is" {
+			t.Errorf("with every compressor of its own in use: headers %v, body %q", rec.Header(), rec.Body.Bytes())
+		}
 	}
-	if rec = get(plain("")); rec.Header().Get("Content-Encoding") != "" || rec.Header().Get("Content-Length") != "5" || rec.Body.String() != "as is" {
-		t.Errorf("with every compressor in use: headers %v, body %q", rec.Header(), rec.Body.Bytes())
+	if rec = getFrom("192.0.2.5", plain("")); rec.Header().Get("Content-Encoding") != "" {
+		t.Errorf("with every compressor in use: headers %v", rec.Header())
 	}
-	for range maxCompressing {
-		<-compressing
-	}
-	if rec = get(plain("")); decode(t, rec) != "as is" || rec.Header().Get("Content-Length") != "" {
+	limits.release(clients[0])
+	if rec = get(plain("")); decode(t, rec) != "as is" {
 		t.Errorf("with a compressor free again: headers %v", rec.Header())
 	}
 }

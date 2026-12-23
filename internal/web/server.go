@@ -244,14 +244,26 @@ func loggingMiddleware(cfg config.WebConfig, tag string, next http.Handler) http
 // state, too much to allocate per request.
 var gzipWriters = sync.Pool{New: func() any { return gzip.NewWriter(io.Discard) }}
 
-// maxCompressing is how many answers are compressed at once. An answer keeps
+// maxCompressing is how many answers are compressed at once, and
+// maxCompressingPerClient how many of them are one client's. An answer keeps
 // its compressor until it is sent, which a client that takes no byte of it
-// has last until WriteTimeout. One answer more goes out as it is, which every
-// client reads too.
-const maxCompressing = 16
+// has last until WriteTimeout: without a share of its own, one client could
+// have everybody's answers go out uncompressed. One answer more goes out as it
+// is, which every client reads too. The dashboard's files need no compressor
+// (gzippedStatic), only its page and what the API answers.
+const (
+	maxCompressing          = 16
+	maxCompressingPerClient = 4
+)
 
-// compressing holds a token for each answer that has a compressor.
-var compressing = make(chan struct{}, maxCompressing)
+// newCompressorLimiter returns the limiter of the answers compressed at once.
+func newCompressorLimiter(cfg config.WebConfig) *connLimiter {
+	l := &connLimiter{total: maxCompressing, perClient: maxCompressingPerClient, byClient: make(map[string]int)}
+	if cfg.TrustProxy {
+		l.perClient = 0 // every request is the proxy's: see newConnLimiter
+	}
+	return l
+}
 
 // compressedFormat reports whether the file at path is of a format that is
 // compressed already. WOFF2 is Brotli inside; gzip would save next to nothing.
@@ -265,13 +277,15 @@ func acceptsGzip(r *http.Request) bool {
 }
 
 // gzipResponseWriter compresses the body, when its first header is written
-// and finds one of the maxCompressing places free. The compressor itself is
-// taken from the pool on the first body byte (or flush).
+// and limits has a place free for client. The compressor itself is taken from
+// the pool on the first body byte (or flush).
 type gzipResponseWriter struct {
 	http.ResponseWriter
+	limits      *connLimiter
+	client      string
 	gz          *gzip.Writer
 	wroteHeader bool
-	encoding    bool // the body is compressed, and a place in compressing is held
+	encoding    bool // the body is compressed, and a place in limits is held
 }
 
 func (w *gzipResponseWriter) WriteHeader(status int) {
@@ -283,14 +297,10 @@ func (w *gzipResponseWriter) WriteHeader(status int) {
 	// A 304 or 204 carries no body, so there is nothing to encode and no
 	// gzip framing may follow it. A handler that named an encoding sends a
 	// body it encoded itself, as handleStatic does.
-	if status != http.StatusNotModified && status != http.StatusNoContent && header.Get("Content-Encoding") == "" {
-		select {
-		case compressing <- struct{}{}:
-			w.encoding = true
-			header.Set("Content-Encoding", "gzip")
-			header.Del("Content-Length")
-		default:
-		}
+	if status != http.StatusNotModified && status != http.StatusNoContent && header.Get("Content-Encoding") == "" && w.limits.admit(w.client) {
+		w.encoding = true
+		header.Set("Content-Encoding", "gzip")
+		header.Del("Content-Length")
 	}
 	w.ResponseWriter.WriteHeader(status)
 }
@@ -341,12 +351,12 @@ func (w *gzipResponseWriter) finish() {
 	gz.Reset(io.Discard) // drop the reference to this response
 	gzipWriters.Put(gz)
 	w.gz = nil
-	<-compressing
+	w.limits.release(w.client)
 }
 
 // gzipMiddleware wraps the whole chain, outside the base-path mount, so it
 // matches routes on the path below basePath.
-func gzipMiddleware(next http.Handler, basePath string) http.Handler {
+func gzipMiddleware(next http.Handler, basePath string, limits *connLimiter) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if strings.HasPrefix(strings.TrimPrefix(r.URL.Path, basePath), "/api/ollama/") ||
 			compressedFormat(r.URL.Path) {
@@ -363,7 +373,7 @@ func gzipMiddleware(next http.Handler, basePath string) http.Handler {
 			return
 		}
 
-		gzw := &gzipResponseWriter{ResponseWriter: w}
+		gzw := &gzipResponseWriter{ResponseWriter: w, limits: limits, client: connClient(r.RemoteAddr)}
 		defer gzw.finish()
 		next.ServeHTTP(gzw, r)
 	})
@@ -692,7 +702,7 @@ func (s *Server) buildHandler() http.Handler {
 
 	var handler = s.securityMiddleware(routed)
 	if s.cfg.EnableCompression {
-		handler = gzipMiddleware(handler, s.cfg.BasePath)
+		handler = gzipMiddleware(handler, s.cfg.BasePath, newCompressorLimiter(s.cfg))
 	}
 	return limitRequests(newRequestLimiter(s.cfg), handler)
 }
