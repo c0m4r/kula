@@ -348,16 +348,17 @@ func (w *gzipResponseWriter) finish() {
 // matches routes on the path below basePath.
 func gzipMiddleware(next http.Handler, basePath string) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if strings.Contains(strings.ToLower(r.Header.Get("Connection")), "upgrade") ||
-			r.Header.Get("Accept") == "text/event-stream" ||
-			strings.HasPrefix(strings.TrimPrefix(r.URL.Path, basePath), "/api/ollama/") ||
+		if strings.HasPrefix(strings.TrimPrefix(r.URL.Path, basePath), "/api/ollama/") ||
 			compressedFormat(r.URL.Path) {
 			next.ServeHTTP(w, r)
 			return
 		}
-		// The encoding depends on Accept-Encoding, so caches must key on it.
+		// The encoding depends on Accept-Encoding, so caches must key on it. A
+		// static file's does whatever the request asks for: see handleStatic.
 		w.Header().Add("Vary", "Accept-Encoding")
-		if !acceptsGzip(r) {
+		if !acceptsGzip(r) ||
+			strings.Contains(strings.ToLower(r.Header.Get("Connection")), "upgrade") ||
+			r.Header.Get("Accept") == "text/event-stream" {
 			next.ServeHTTP(w, r)
 			return
 		}

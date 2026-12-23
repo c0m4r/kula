@@ -543,10 +543,22 @@ func TestStaticAssetsRevalidate(t *testing.T) {
 			}
 		}
 
-		rec := get("/style.css", "")
-		vary := strings.Join(rec.Header().Values("Vary"), ",")
-		if compress != strings.Contains(vary, "Accept-Encoding") {
-			t.Errorf("compress=%v Vary = %q", compress, vary)
+		// A proxy may ask for an upgrade with every request, as nginx does with
+		// the guide's settings for the WebSocket.
+		varies := 0
+		if compress {
+			varies = 1
+		}
+		for _, header := range [][2]string{{"Accept", "*/*"}, {"Connection", "upgrade"}, {"Accept", "text/event-stream"}} {
+			req := httptest.NewRequest(http.MethodGet, "http://localhost/style.css", nil)
+			req.Header.Set("Accept-Encoding", "gzip")
+			req.Header.Set(header[0], header[1])
+			rec := httptest.NewRecorder()
+			handler.ServeHTTP(rec, req)
+			vary, encoded := strings.Join(rec.Header().Values("Vary"), ","), rec.Header().Get("Content-Encoding") == "gzip"
+			if strings.Count(vary, "Accept-Encoding") != varies || encoded != compress {
+				t.Errorf("compress=%v, %s: %s: gzipped %v, Vary = %q", compress, header[0], header[1], encoded, vary)
+			}
 		}
 	}
 
