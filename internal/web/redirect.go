@@ -41,6 +41,7 @@ type splitListener struct {
 	net.Listener
 	tls   chan net.Conn
 	plain chan net.Conn
+	wait  time.Duration // firstByteTimeout as it was when the listener was made
 
 	done chan struct{} // closed when the listener stops accepting
 	err  error         // why it stopped; set before done is closed
@@ -57,6 +58,7 @@ func newSplitListener(ln net.Listener) *splitListener {
 		Listener:    ln,
 		tls:         make(chan net.Conn),
 		plain:       make(chan net.Conn),
+		wait:        firstByteTimeout,
 		done:        make(chan struct{}),
 		plainClosed: make(chan struct{}),
 	}
@@ -99,7 +101,7 @@ func (l *splitListener) accept() {
 // that byte put back, to the side it belongs to.
 func (l *splitListener) sort(conn net.Conn) {
 	c := &firstByteConn{Conn: conn}
-	_ = conn.SetReadDeadline(time.Now().Add(firstByteTimeout))
+	_ = conn.SetReadDeadline(time.Now().Add(l.wait))
 	if _, err := io.ReadFull(conn, c.first[:]); err != nil {
 		_ = conn.Close()
 		return
