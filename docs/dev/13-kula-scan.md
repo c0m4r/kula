@@ -173,7 +173,9 @@ What makes the scanner usable as a gate is that its statuses mean the same thing
   apply. Never `http.Get` or a client of its own. The exception to `-H` is what speaks to the
   TLS port without TLS (`plainExchange`, and `dialPlain` for `DOS-SILENT`, `DOS-PLAINSLOW` and
   `DOS-PLAINBOMB`): its requests cross the wire in the clear, so they carry no `-H` header,
-  session or real credential. `TLS-008`'s `http2Settings` dials through `Scanner.dial` too.
+  session or real credential. `hostRequest` sends no `-H` header under any name but the target's
+  own either: a proxy may route it to another application. `TLS-008`'s `http2Settings` dials
+  through `Scanner.dial` too.
 - **What the target sends is bounded**: status line and headers at 2 MiB (`readResponse`,
   `MaxResponseHeaderBytes`, a byte budget on the WebSocket handshake), bodies and WebSocket
   messages at 1 MiB. The SRI page reader (`scanPageTags`) works in time linear in the page and

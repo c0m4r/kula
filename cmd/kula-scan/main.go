@@ -113,7 +113,7 @@ func newFlagSet(stderr io.Writer) (*flag.FlagSet, *cliFlags) {
 	fs.BoolVar(&f.list, "list", false, "print every finding ID with its category, mode and title, then exit")
 	fs.BoolVar(&f.version, "version", false, "print the version and exit")
 	fs.StringVar(&f.metrics, "metrics-token", "", "Prometheus bearer token /metrics should accept (optional; prefer the "+metricsTokenEnv+" environment variable)")
-	fs.Var(&f.headers, "H", "'Name: value' header sent on every request, e.g. a gateway's access token (repeatable; values are never printed)")
+	fs.Var(&f.headers, "H", "'Name: value' header sent on every request under the target's own name, e.g. a gateway's access token (repeatable; values are never printed)")
 	return fs, f
 }
 
@@ -512,9 +512,10 @@ Flags:
   -unix path          connect over this Unix socket (Kula's web.unix_socket); the URL still
                       gives the Host header and base path
   -H 'Name: value'    header sent on every request, for a gateway in front of Kula (an access
-                      proxy's token, basic auth at the proxy); repeatable. A probe's own header
-                      of the same name wins, except Cookie, which carries both. Values are
-                      never printed; the JSON report lists the names
+                      proxy's token, basic auth at the proxy); repeatable. HOST-001's requests
+                      under foreign host names go without. A probe's own header of the same
+                      name wins, except Cookie, which carries both. Values are never printed;
+                      the JSON report lists the names
   -timeout duration   per-request timeout (default 10s)
   -dos-wait duration  how long DoS probes wait for a slow/idle connection to be reaped (default 35s);
                       more than the 30s Kula takes, and longer behind a proxy with longer timeouts

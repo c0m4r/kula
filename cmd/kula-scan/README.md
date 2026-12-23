@@ -76,7 +76,7 @@ misplaced `-expect` cannot pass unread.
 | `-base-path PATH` | Base path Kula is mounted under (`web.base_path`), e.g. `/kula`. Overrides a path in the URL. |
 | `-connect host:port` | Connect here instead of the URL's address; the URL still gives the `Host` header, the TLS server name and certificate name, the `Origin` values and the base path. |
 | `-unix PATH` | Connect over this Unix socket (`web.unix_socket`); the URL still gives the `Host` header and base path. |
-| `-H 'Name: value'` | A header sent on every request, for a gateway in front of Kula. Repeatable; values are never printed. See [Reaching the target](#reaching-the-target). |
+| `-H 'Name: value'` | A header sent on every request under the target's own name, for a gateway in front of Kula. Repeatable; values are never printed. See [Reaching the target](#reaching-the-target). |
 | `-timeout D` | Per-request timeout (default `10s`), above zero. |
 | `-insecure` | Skip TLS certificate verification in the handshake; `TLS-004` then verifies the chain itself. The scan no longer knows whom it speaks to: the password, the `-metrics-token` and every `-H` value go to whoever answers at the address, which a warning on stderr says before the scan and every report records (`options.insecure`; a line under the text report's heading). See [A self-signed Kula](#a-self-signed-kula) for a way without it. |
 
@@ -260,7 +260,9 @@ kula-scan -skip HDR-009 -ignore PROM-001 http://10.0.0.5:27960
   `HOST-001` is a SKIP there: Kula checks no `Host` name on a socket.
 - **`-H 'Name: value'`** adds a header to every request (HTTP client, raw sockets and WebSocket
   handshakes), for an access proxy's token or basic auth at a proxy. A probe's own header of the
-  same name wins, except `Cookie`, which carries both, the `-H` cookies first. Refused, because
+  same name wins, except `Cookie`, which carries both, the `-H` cookies first. `HOST-001`'s
+  requests under foreign `Host` names go without: a proxy that routes by name may hand them to
+  another application, which must not get a gateway's token. Refused, because
   the scanner frames requests itself or the probes send them on purpose: `Host` (use
   `-connect`), `Content-Length`, `Transfer-Encoding`, `Connection`, `Upgrade`,
   `Sec-WebSocket-*`, `Origin`, `Referer`, `X-CSRF-Token`, and a `Cookie` that carries

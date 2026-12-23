@@ -193,8 +193,11 @@ func describeHostAnswer(r httpResult) string {
 }
 
 // hostRequest sends GET path (below the base path) over a raw connection
-// with host as its Host header, followed by the -H headers. An error means
-// the request was not delivered. Otherwise silent is true when the target
+// with host as its Host header. The -H headers follow under the scanner's own
+// name only: behind a proxy that routes by name, a foreign one may reach
+// another application, which must not be handed a gateway's token, and a
+// rebinding page has no such header to send either. An error means the
+// request was not delivered. Otherwise silent is true when the target
 // neither answered nor closed the connection within -timeout, or sent only
 // informational responses (errNoAnswer): it has not answered at all. A status of 0
 // that is not silent means the target closed or reset the connection
@@ -209,7 +212,11 @@ func (s *Scanner) hostRequest(path, host string) (r httpResult, silent bool, err
 	defer func() { _ = conn.Close() }()
 	_ = conn.SetDeadline(time.Now().Add(s.timeout))
 
-	request := fmt.Sprintf("GET %s%s HTTP/1.1\r\nHost: %s\r\n%sConnection: close\r\n\r\n", s.base.Path, path, host, s.rawHeaderLines(nil))
+	extra := ""
+	if host == s.base.Host {
+		extra = s.rawHeaderLines(nil)
+	}
+	request := fmt.Sprintf("GET %s%s HTTP/1.1\r\nHost: %s\r\n%sConnection: close\r\n\r\n", s.base.Path, path, host, extra)
 	if _, err := io.WriteString(conn, request); err != nil {
 		s.logHostRequest(path, host, err.Error())
 		return httpResult{}, false, err
@@ -354,7 +361,11 @@ func runHostCheck(s *Scanner) []Finding {
 		by = append(by, fmt.Sprintf("Kula's host check refused %d with 403 host not allowed", len(refused)))
 	}
 	if len(other) > 0 {
-		by = append(by, "something other than Kula's host check refused "+strings.Join(other, ", ")+" (a proxy in front?)")
+		who := " (a proxy in front?)"
+		if len(s.extra) > 0 {
+			who = " (a gateway in front? These requests carried no -H header)"
+		}
+		by = append(by, "something other than Kula's host check refused "+strings.Join(other, ", ")+who)
 	}
 	ownNote := ""
 	if ownAnswer == hostKulaRefused {

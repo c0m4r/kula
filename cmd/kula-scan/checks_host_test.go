@@ -283,6 +283,42 @@ func TestHostCheckWithAuthJudgesATokenlessMetrics(t *testing.T) {
 	}
 }
 
+// TestHostCheckKeepsExtraHeadersFromForeignNames: a gateway's token goes with
+// the request under the target's own name alone. Under a foreign one a proxy
+// may hand the request to another application.
+func TestHostCheckKeepsExtraHeadersFromForeignNames(t *testing.T) {
+	const token = "let-me-in"
+	var own, foreign atomic.Int64
+	kula := authOff()
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got := r.Header.Get("X-Gate")
+		switch {
+		case !kulaLocalHost(r.Host) && got != "":
+			foreign.Add(1)
+		case got != token:
+			http.Error(w, "sign in", http.StatusUnauthorized) // the gateway's
+			return
+		default:
+			own.Add(1)
+		}
+		kula.ServeHTTP(w, r)
+	}))
+	defer ts.Close()
+	s, err := NewScanner(Options{Target: ts.URL, Timeout: 5 * time.Second, Headers: []string{"X-Gate: " + token}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.discover()
+	own.Store(0)
+	f, _ := byID(runHostCheck(s), "HOST-001")
+	if own.Load() != 1 || foreign.Load() != 0 {
+		t.Errorf("-H reached %d requests under the target's name and %d under foreign ones, want 1 and 0", own.Load(), foreign.Load())
+	}
+	if f.Status != StatusPass || !strings.Contains(f.Detail, "carried no -H header") {
+		t.Errorf("HOST-001 behind a gateway = %s %q, want a PASS saying the header was left out", f.Status, f.Detail)
+	}
+}
+
 func TestHostCheckWithTheUIOff(t *testing.T) {
 	uiOff := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
