@@ -312,6 +312,13 @@ type Options struct {
 // NewScanner builds a Scanner for opt.Target. opt.BasePath, when non-empty, is
 // appended to every request path (kula's web.base_path feature).
 func NewScanner(opt Options) (*Scanner, error) {
+	// Before anything else, and without the URL: every other message about the
+	// target quotes it, in logs that are kept. A password may hold a slash,
+	// which moves the "@" out of what url.Parse takes for the credentials.
+	if strings.Contains(opt.Target, "@") {
+		return nil, errors.New("the target URL holds an \"@\", as one with credentials does (not shown): kula-scan reads none there; " +
+			"give Kula's login with -username and " + passwordEnv + ", a gateway's with -H, and a base path that has an \"@\" with -base-path")
+	}
 	u, err := url.Parse(strings.TrimSpace(opt.Target))
 	if err != nil {
 		return nil, fmt.Errorf("invalid target URL %q: %w", opt.Target, err)

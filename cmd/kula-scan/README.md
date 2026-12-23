@@ -126,7 +126,8 @@ progress lines only when stderr is a terminal or with `-v`. With `-insecure` ove
 warning there names what the scan sends to an address it has not verified.
 
 An unknown flag, category, finding ID, `-expect` key, `-format` or `-fail-on` value, a malformed
-`-H`, `-connect` or base path, `-connect` with `-unix`, `-username` without a password,
+`-H`, `-connect` or base path, a target URL with an `@` (credentials belong in `-username` or
+`-H`; the URL is not printed), `-connect` with `-unix`, `-username` without a password,
 `-password` without `-username`, a `-timeout` or `-fuzz-iter` of zero or less, a `-dos-wait` of
 30 s or less, and an `-expect` key the run cannot judge
 ([below](#declaring-the-posture--expect)) are usage errors (exit 2) before anything is sent.

@@ -496,7 +496,8 @@ Examples:
   kula-scan -format sarif -o kula-scan.sarif http://localhost:27960
 
 Flags:
-  -target string      target base URL (or pass as positional arg)
+  -target string      target base URL (or pass as positional arg), without credentials: one
+                      with an "@" is a usage error, and is not printed
   -username string    username for authenticated checks; it needs a password, else
                       the scan does not start (exit 2)
   -password string    password for authenticated checks, with -username; KULA_SCAN_PASSWORD

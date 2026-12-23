@@ -66,3 +66,24 @@ func TestHalfTheCredentialsIsAUsageError(t *testing.T) {
 		})
 	}
 }
+
+// TestCredentialsInTheTargetAreNotShown: a target URL with credentials is a
+// usage error that shows none of it, also where url.Parse takes a password
+// with a slash for a path or fails on the URL and quotes it.
+func TestCredentialsInTheTargetAreNotShown(t *testing.T) {
+	for _, target := range []string{
+		"http://admin:s3cret@127.0.0.1:27960",
+		"admin:s3cret@127.0.0.1:27960",
+		"http://admin:12/s3cret@127.0.0.1:27960",
+		"http://admin:s3cret%zz@127.0.0.1:27960",
+		"ftp://admin:s3cret@127.0.0.1",
+	} {
+		code, stdout, stderr := runCaptured(t, target)
+		if code != exitUsage || !strings.Contains(stderr, "-username") {
+			t.Errorf("%s: exit %d, stderr %q; want a usage error naming -username", target, code, stderr)
+		}
+		if strings.Contains(stdout+stderr, "s3cret") {
+			t.Errorf("%s: the output shows the password:\n%s%s", target, stdout, stderr)
+		}
+	}
+}
