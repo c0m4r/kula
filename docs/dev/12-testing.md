@@ -160,6 +160,8 @@ and restores all of them without `web.tls`.
 - `TestAnswersNobodyTakesAreLimited`: requests for the page and for `/health` over HTTP/2, on
   streams with a window of 0, count against their address's limit until their answers are taken;
   one more is reset, another address is still served, and requests that end give their places back.
+- `TestStalledHTTP2ConnectionIsClosed`: a client that stops reading its HTTP/2 connection loses it,
+  and its request, after `http2WriteStall`.
 - `TestPlainSideStopsOnItsOwn`: closing the plain side ends its `Accept` (which
   `http.Server.Close` waits for), drops plain connections after it, leaves the TLS side
   accepting with the first byte given back, and closing the listener ends both.

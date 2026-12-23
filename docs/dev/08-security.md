@@ -435,7 +435,9 @@ answered from one copy each, compressed once; at most 16 answers have a compress
 a connection carries 16 requests at once, not 100
 ([plumbing](07-web-server-api.md#requests-in-progress), `TestAnswersNobodyTakesAreLimited`).
 
-`ReadTimeout 30s`, `WriteTimeout 60s` and `IdleTimeout 120s` mitigate slowloris. With `web.tls`, a TLS handshake
+`ReadTimeout 30s`, `WriteTimeout 60s` and `IdleTimeout 120s` mitigate slowloris. Over HTTP/2
+`WriteTimeout` ends a request only while the connection takes what is written, so one that takes no
+byte for 30 s (`http2WriteStall`) is closed. With `web.tls`, a TLS handshake
 must finish within the shorter of `ReadTimeout` and `WriteTimeout`, 30 s. With
 `web.tls.redirect_http`, a connection must send its first byte within 10 s, and the redirect
 server allows 5 s to read and write a request and 8 KiB of headers. The rightmost

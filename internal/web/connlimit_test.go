@@ -11,7 +11,9 @@ import (
 	"net/http"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"kula/internal/config"
@@ -323,4 +325,61 @@ func TestAnswersNobodyTakesAreLimited(t *testing.T) {
 			t.Fatal("requests that ended did not give their places back")
 		}
 	}
+}
+
+// pipeListener accepts the one connection it holds, then none until Close.
+type pipeListener struct {
+	conns chan net.Conn
+	once  sync.Once
+}
+
+func (l *pipeListener) Accept() (net.Conn, error) {
+	if conn, ok := <-l.conns; ok {
+		return conn, nil
+	}
+	return nil, net.ErrClosed
+}
+func (l *pipeListener) Close() error   { l.once.Do(func() { close(l.conns) }); return nil }
+func (l *pipeListener) Addr() net.Addr { return &net.TCPAddr{} }
+
+// TestStalledHTTP2ConnectionIsClosed: a client that stops reading its socket
+// loses the connection after http2WriteStall, and its request ends with it.
+// WriteTimeout does not do that over HTTP/2: the reset of the stream waits
+// behind the write that is stuck.
+func TestStalledHTTP2ConnectionIsClosed(t *testing.T) {
+	certPEM, keyPEM := newTestCA(t).valid(t, "kula.test")
+	cert, err := tls.X509KeyPair(certPEM, keyPEM)
+	if err != nil {
+		t.Fatal(err)
+	}
+	synctest.Test(t, func(t *testing.T) {
+		srv := NewServer(config.WebConfig{}, config.GlobalConfig{}, nil, nil, t.TempDir(), config.OllamaConfig{}).httpSrv
+		waited := make(chan time.Duration, 1)
+		srv.Handler = http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			start := time.Now()
+			_, _ = w.Write(make([]byte, 64<<10))
+			waited <- time.Since(start)
+		})
+		// A pipe holds no byte that is not read, session tickets included.
+		client, server := net.Pipe()
+		ln := &pipeListener{conns: make(chan net.Conn, 1)}
+		ln.conns <- server
+		go func() {
+			_ = srv.Serve(tls.NewListener(ln, &tls.Config{Certificates: []tls.Certificate{cert}, NextProtos: []string{"h2"}, SessionTicketsDisabled: true}))
+		}()
+		defer func() { _ = srv.Close() }()
+		defer func() { _ = client.Close() }()
+
+		conn := tls.Client(client, &tls.Config{InsecureSkipVerify: true, NextProtos: []string{"h2"}})
+		_, _ = io.WriteString(conn, "PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n\x00\x00\x00\x04\x00\x00\x00\x00\x00")
+		for acked := false; !acked; { // the server's SETTINGS, WINDOW_UPDATE and acknowledgement
+			kind, flags, _ := readH2Frame(t, conn)
+			acked = kind == 4 && flags == 1
+		}
+		_, _ = io.WriteString(conn, "\x00\x00\x0e\x01\x05\x00\x00\x00\x01\x82\x87\x84\x41\x09127.0.0.1")
+		// crypto/tls tries for 5 s to tell the client that it closes.
+		if got := <-waited; got < http2WriteStall || got > http2WriteStall+5*time.Second {
+			t.Errorf("the request of a client that stopped reading ended after %v, want about %v", got, http2WriteStall)
+		}
+	})
 }

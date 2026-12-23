@@ -331,7 +331,9 @@ the root `kula` package, for its version).
   (`TestIdleConnectionsAreLimited`). A wrapper around a connection passes on `CloseWrite`.
   What one connection can have Kula hold of a request is bounded there too, for HTTP/2 by sizes of
   its own that `MaxHeaderBytes` does not cover (`TestConnectionHoldsLittleOfARequest`).
-- An answer a client takes no byte of waits up to `WriteTimeout`, with what was made for it.
+- An answer a client takes no byte of waits up to `WriteTimeout`, with what was made for it, or
+  over HTTP/2 up to `http2WriteStall` where the client does not read its socket: `WriteTimeout`
+  cannot end it there (`TestStalledHTTP2ConnectionIsClosed`).
   `limitRequests` is the outermost handler and counts the requests in progress as
   `limitedListener` counts connections. `net/http` keeps a request, headers and all, until its
   answer is sent, also once its handler has returned: so the place is given back only after a

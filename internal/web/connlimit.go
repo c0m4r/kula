@@ -44,6 +44,11 @@ const (
 	// http2MaxBody is how much of its request bodies an HTTP/2 connection
 	// may send ahead of the handlers. The largest body Kula reads is 32 KB.
 	http2MaxBody = 64 << 10
+	// http2WriteStall is how long an HTTP/2 connection may take no byte of
+	// what Kula writes before it is closed. WriteTimeout does not end its
+	// requests then: it resets a stream, and the reset waits behind the write
+	// that is stuck.
+	http2WriteStall = 30 * time.Second
 )
 
 // connRefusalLogEvery is the least time between two log lines about refused

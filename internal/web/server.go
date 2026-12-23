@@ -130,6 +130,7 @@ func NewServer(cfg config.WebConfig, global config.GlobalConfig, c *collector.Co
 				MaxReadFrameSize:              http2MaxFrame,
 				MaxReceiveBufferPerConnection: http2MaxBody,
 				MaxReceiveBufferPerStream:     http2MaxBody,
+				WriteByteTimeout:              http2WriteStall,
 			},
 		},
 	}

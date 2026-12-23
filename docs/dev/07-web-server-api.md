@@ -69,13 +69,16 @@ are 1 MB for each of these:
 | `maxHeaderBytes` | 64 KB | The headers of a request, on HTTP/1.1 (`net/http` reads 4 KB more before its 431) and HTTP/2 |
 | `http2MaxFrame` | 16 KB | One HTTP/2 frame, whose memory is set aside before its content arrives |
 | `http2MaxBody` | 64 KB | Request bodies an HTTP/2 connection sends before a handler reads them |
+| `http2WriteStall` | 30 s | How long an HTTP/2 connection may take no byte of what is written to it |
 
 ### Requests in progress
 
 Over HTTP/1.1 a connection carries one request at a time, so the connection limit bounds the
 requests too. An HTTP/2 connection carries `http2MaxStreams` at once. A client that takes no
-byte of the answers, with a stream window of 0 or a socket it does not read, has each of them
-wait until `WriteTimeout`, with whatever was made for it. Three things bound that:
+byte of the answers has each of them wait, with whatever was made for it: with a stream window of 0
+until `WriteTimeout` resets the stream, and with a socket it does not read until `http2WriteStall`
+closes the connection, as the reset would wait behind the write that is stuck
+(`TestStalledHTTP2ConnectionIsClosed`). Three things bound what they hold:
 
 - **`limitRequests`** (`connlimit.go`), the outermost handler `buildHandler` returns, counts the
   requests in progress with a second `connLimiter` (`newRequestLimiter`): as many per
