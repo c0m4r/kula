@@ -44,6 +44,14 @@ echo '{"custom":{"cpu_fans":[{"fan1":4423},{"fan2":8512}]}}' \
 You can send from any language that can write to a Unix socket. A polling script can push
 values on the same interval as Kula's collection loop.
 
+As installed by the packages, only root and the `kula` group reach the socket, so a script that
+runs as another user needs that group.
+
+> **The `kula` group reads Kula's secrets too:** `/etc/kula/config.yaml`, with the password
+> hashes, the Prometheus token and the database passwords, and the TLS key in `/etc/kula/tls`,
+> unless it is a [systemd credential](17-https.md#the-key-as-a-systemd-credential). Add only
+> accounts you trust with all of them.
+
 ## 3. View
 
 The new chart cards appear under the **Applications** section of the dashboard automatically

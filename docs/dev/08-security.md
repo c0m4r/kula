@@ -428,6 +428,11 @@ Optional bearer token on `/metrics`, constant-time compared.
   `config.yaml` as `root:kula 0640` (the snap: `0600` root), and set those modes again on
   upgrade: the secrets in it reach root and the `kula` group only, and the daemon cannot rewrite
   its own config. OpenRC and the packages keep `/var/lib/kula` at `0750`.
+- That group is also what a client of `kula.sock`, or a proxy on a `web.unix_socket` in
+  `/run/kula` (`0750` too), needs, so each of them can read the config and a TLS key in
+  `/etc/kula/tls`. No group opens the sockets alone; the user pages of
+  [custom metrics](../user/09-custom-metrics.md#2-send-data-to-the-socket) and the
+  [reverse proxy](../user/13-reverse-proxy.md#unix-socket-listener) warn of it.
 
 ## Connections and timeouts
 

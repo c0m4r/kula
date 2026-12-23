@@ -196,6 +196,16 @@ server {
 }
 ```
 
+As installed by the packages, only root and the `kula` group reach `/run/kula`, so the user the
+proxy runs as (`www-data` or `nginx`, for example) needs that group.
+
+> **The `kula` group reads Kula's secrets too:** `/etc/kula/config.yaml`, with the password
+> hashes, the Prometheus token and the database passwords, and the TLS key in `/etc/kula/tls`,
+> if one is there. Whoever takes over the proxy, or another site it runs as the same user, has
+> them as well. To keep them from it, leave `unix_socket` out and have the proxy connect to
+> [`127.0.0.1`](#tls-termination-at-a-proxy): that needs no group, but every user of the host can
+> then connect to Kula's port.
+
 A tiny stdlib-only test proxy is provided at
 [`addons/reverse_proxy.py`](../../addons/reverse_proxy.py) for verifying the Unix socket
 listener end-to-end (including WebSocket upgrades) without nginx:
