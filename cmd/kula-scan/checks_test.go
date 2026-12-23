@@ -1220,13 +1220,18 @@ func TestHistoryValidatesTierAndSections(t *testing.T) {
 	s := scannerFor(t, ts, mockUser, mockPass)
 	f, _ := byID(runInputChecks(s), "INPUT-001")
 	for _, want := range []string{"negative tier", "non-numeric tier", "unknown section"} {
-		if f.Status != StatusWarn || !strings.Contains(f.Detail, want) {
-			t.Errorf("INPUT-001 = %s %q, want a WARN naming %s", f.Status, f.Detail, want)
+		if f.Status != StatusFail || !strings.Contains(f.Detail, want) {
+			t.Errorf("INPUT-001 = %s %q, want a FAIL naming %s", f.Status, f.Detail, want)
 		}
 	}
 	if strings.Contains(f.Detail, "range") {
 		t.Errorf("INPUT-001 names a range the target refused: %q", f.Detail)
 	}
+
+	// An answer that does not take the input as valid may be a proxy's.
+	ts = httptest.NewServer(withHistory(http.NotFound))
+	defer ts.Close()
+	wantStatus(t, runInputChecks(scannerFor(t, ts, mockUser, mockPass)), "INPUT-001", StatusWarn)
 }
 
 func TestReadHistoryCount(t *testing.T) {

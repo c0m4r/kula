@@ -52,6 +52,11 @@ func runOversizedBodyCheck(s *Scanner) []Finding {
 	case http.StatusTooManyRequests:
 		return []Finding{finding("INPUT-AGG", SevInfo, StatusSkip,
 			"login was already rate-limited; re-run later to test the body cap.")}
+	case http.StatusUnauthorized:
+		// The credentials were checked, so the body was read whole.
+		return []Finding{finding("INPUT-AGG", SevMedium, StatusFail,
+			"an 8 KiB login body was read whole and its credentials checked: the login body has no size cap (Kula's is 4 KiB).").withEvidence("status=%d", resp.status).
+			withRemediation("Wrap the login body in http.MaxBytesReader to bound memory use.")}
 	default:
 		return []Finding{finding("INPUT-AGG", SevMedium, StatusWarn,
 			"an oversized login body was not rejected with 400/413").withEvidence("status=%d", resp.status).

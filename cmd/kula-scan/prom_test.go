@@ -131,7 +131,12 @@ func TestMetricsTokenOutcomes(t *testing.T) {
 			t.Fatal(err)
 		}
 		s.discover()
-		f, ok := byID(runMetricsChecks(s), "PROM-003")
+		findings := runMetricsChecks(s)
+		// A token was supplied, so an open /metrics is no choice.
+		if c.name == "/metrics open" {
+			wantStatus(t, findings, "PROM-001", StatusFail)
+		}
+		f, ok := byID(findings, "PROM-003")
 		if !ok || f.Status != c.want || !strings.Contains(f.Detail, c.detail) {
 			t.Errorf("%s: PROM-003 = %s %q, want %s saying %q", c.name, f.Status, f.Detail, c.want, c.detail)
 		}

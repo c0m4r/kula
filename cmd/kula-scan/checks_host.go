@@ -94,8 +94,8 @@ func (s *Scanner) metricsHostRefusal(r httpResult) []Finding {
 		}
 	}
 	return []Finding{
-		finding("PROM-001", SevMedium, StatusWarn,
-			"/metrics refused this Host name with Kula's DNS-rebinding check, which Kula applies with auth on only to a /metrics served without a bearer token: anyone who reaches it by IP address or a local name reads the hostname and detailed system metrics without one.").
+		finding("PROM-001", SevMedium, s.openMetricsStatus(),
+			s.openMetricsNote()+"/metrics refused this Host name with Kula's DNS-rebinding check, which Kula applies with auth on only to a /metrics served without a bearer token: anyone who reaches it by IP address or a local name reads the hostname and detailed system metrics without one.").
 			withEvidence("GET /metrics: HTTP %d %s", r.status, truncate(strings.TrimSpace(r.body), 120)).
 			withRemediation("Set web.prometheus_metrics.token, or restrict /metrics at the network/proxy layer.").
 			expecting("metrics-token"),

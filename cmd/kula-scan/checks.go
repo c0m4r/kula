@@ -1419,8 +1419,8 @@ func runMetricsChecks(s *Scanner) []Finding {
 		return append(out, metricsTokenFinding(s))
 	case http.StatusOK:
 		return []Finding{
-			finding("PROM-001", SevMedium, StatusWarn,
-				"/metrics is served with no authentication; it discloses the hostname and detailed system metrics to anyone who can reach the port.").
+			finding("PROM-001", SevMedium, s.openMetricsStatus(),
+				s.openMetricsNote()+"/metrics is served with no authentication; it discloses the hostname and detailed system metrics to anyone who can reach the port.").
 				withEvidence("%d bytes of metrics returned unauthenticated", len(r.body)).
 				withRemediation("Set web.prometheus_metrics.token, or restrict /metrics at the network/proxy layer.").
 				expecting("metrics-token"),
@@ -1435,6 +1435,23 @@ func runMetricsChecks(s *Scanner) []Finding {
 				fmt.Sprintf("/metrics answered HTTP %d without a token, not 401, so a token was not tried.", r.status)),
 		}
 	}
+}
+
+// openMetricsStatus is the status of a /metrics served without a token: the
+// operator's choice, a WARN, unless -metrics-token says that it has one.
+func (s *Scanner) openMetricsStatus() Status {
+	if s.metricsToken != "" {
+		return StatusFail
+	}
+	return StatusWarn
+}
+
+// openMetricsNote starts the detail of a finding openMetricsStatus fails.
+func (s *Scanner) openMetricsNote() string {
+	if s.metricsToken != "" {
+		return "a -metrics-token was supplied, but no token is needed: "
+	}
+	return ""
 }
 
 // metricsTokenFinding is PROM-003, the positive control of PROM-001 and
@@ -1515,7 +1532,8 @@ func runInputChecks(s *Scanner) []Finding {
 
 // historyValidationFinding judges INPUT-001: /api/history answers 400 to a
 // bad, inverted or over-long time range, a negative or non-numeric tier and
-// an unknown section.
+// an unknown section. One answered 200 was taken as valid, a FAIL; another
+// answer may be a proxy's, a WARN.
 func historyValidationFinding(s *Scanner, hdr map[string]string) Finding {
 	cases := []struct{ name, query string }{
 		{"malformed 'from'", "/api/history?from=not-a-time"},
@@ -1527,6 +1545,7 @@ func historyValidationFinding(s *Scanner, hdr map[string]string) Finding {
 		{"unknown section", "/api/history?sections=kula-scan-nosuch"},
 	}
 	var bad, unreached []string
+	status := StatusWarn
 	for _, c := range cases {
 		r := s.do(http.MethodGet, c.query, hdr, "")
 		switch {
@@ -1534,11 +1553,14 @@ func historyValidationFinding(s *Scanner, hdr map[string]string) Finding {
 			unreached = append(unreached, c.name)
 		case r.status != http.StatusBadRequest:
 			bad = append(bad, fmt.Sprintf("%s (HTTP %d)", c.name, r.status))
+			if r.status == http.StatusOK {
+				status = StatusFail
+			}
 		}
 	}
 	switch {
 	case len(bad) > 0:
-		return finding("INPUT-001", SevMedium, StatusWarn,
+		return finding("INPUT-001", SevMedium, status,
 			"these /api/history inputs were not rejected with 400: "+strings.Join(bad, ", ")+unreachedNote(unreached)).
 			withRemediation("Validate and bound the from/to window, the tier and the sections server-side; older Kula releases do not validate tier or sections.")
 	case len(unreached) == len(cases):

@@ -141,7 +141,7 @@ var catalog = []catalogEntry{
 		"Static directories do not answer with a browsable index."},
 
 	{"PROM-001", "metrics", ModeDefault, "Prometheus token enforced",
-		"/metrics requires a bearer token; warns when it is served without one."},
+		"/metrics requires a bearer token; warns when it is served without one, and fails when -metrics-token says that it has one."},
 	{"PROM-002", "metrics", ModeDefault, "Prometheus rejects wrong token",
 		"/metrics rejects a wrong bearer token with 401."},
 	{"PROM-003", "metrics", ModeDefault, "Prometheus accepts the configured token",

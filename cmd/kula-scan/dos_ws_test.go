@@ -748,6 +748,22 @@ func TestLoginRateJudgesOnlyAnswers(t *testing.T) {
 	}
 }
 
+// TestLoginBodyCapIsJudgedByTheStatus: a login body over the cap whose
+// credentials were checked was read whole, a FAIL; an answer that may be a
+// proxy's or the origin check's is a WARN.
+func TestLoginBodyCapIsJudgedByTheStatus(t *testing.T) {
+	for status, want := range map[int]Status{
+		http.StatusBadRequest:            StatusPass,
+		http.StatusRequestEntityTooLarge: StatusPass,
+		http.StatusUnauthorized:          StatusFail,
+		http.StatusForbidden:             StatusWarn,
+		http.StatusTooManyRequests:       StatusSkip,
+	} {
+		ts := answerTarget(t, "/api/login", always(status))
+		wantStatus(t, runOversizedBodyCheck(authScanner(t, ts.URL)), "INPUT-AGG", want)
+	}
+}
+
 func TestXFFBypassJudgesOnlyAnswers(t *testing.T) {
 	cases := []struct {
 		name   string
