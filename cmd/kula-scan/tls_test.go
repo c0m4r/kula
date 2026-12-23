@@ -85,7 +85,8 @@ func TestTLSLegacyVersionsMustBeRefused(t *testing.T) {
 		t.Errorf("TLS-001 against a TLS 1.1 server: %q | %q", f.Detail, f.Evidence)
 	}
 
-	modern := tlsTarget(t, nil)
+	// httptest's own certificate is a CA's, which TLS-003 warns of.
+	modern := tlsTarget(t, &tls.Config{Certificates: []tls.Certificate{ecdsaServerCertificate(t)}})
 	findings = tlsFindings(t, modern)
 	for _, id := range []string{"TLS-001", "TLS-002", "TLS-003"} {
 		wantStatus(t, findings, id, StatusPass)
@@ -152,10 +153,9 @@ func selfSigned(t *testing.T, notBefore, notAfter time.Time, bits int, alg x509.
 		IPAddresses:           []net.IP{net.IPv4(127, 0, 0, 1)},
 		NotBefore:             notBefore,
 		NotAfter:              notAfter,
-		KeyUsage:              x509.KeyUsageDigitalSignature | x509.KeyUsageKeyEncipherment | x509.KeyUsageCertSign,
+		KeyUsage:              x509.KeyUsageDigitalSignature | x509.KeyUsageKeyEncipherment,
 		ExtKeyUsage:           []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
 		BasicConstraintsValid: true,
-		IsCA:                  true,
 		SignatureAlgorithm:    alg,
 	}
 	der, err := x509.CreateCertificate(rand.Reader, template, template, &key.PublicKey, key)
@@ -200,7 +200,7 @@ func TestTLSCertificateValidityAndStrength(t *testing.T) {
 	chain := []*x509.Certificate{
 		selfSigned(t, now.Add(-90*day), now.Add(-day), 1024, x509.SHA1WithRSA).Leaf,
 	}
-	f := certificateFinding(chain, now)
+	f := certificateFinding(chain, false, now)
 	if f.Status != StatusFail || f.Severity != SevHigh ||
 		!strings.Contains(f.Detail, "expired") || !strings.Contains(f.Detail, "1024-bit") || !strings.Contains(f.Detail, "SHA1-RSA") {
 		t.Errorf("an expired, small, SHA-1 certificate: %s %s %q", f.Status, f.Severity, f.Detail)
@@ -208,12 +208,12 @@ func TestTLSCertificateValidityAndStrength(t *testing.T) {
 	// A self-signed root sent along is not judged; an intermediate is.
 	root := selfSigned(t, now.Add(-day), now.Add(90*day), 2048, x509.SHA1WithRSA).Leaf
 	leaf := selfSigned(t, now.Add(-day), now.Add(90*day), 2048, 0).Leaf
-	if f := certificateFinding([]*x509.Certificate{leaf, root}, now); f.Status != StatusPass {
+	if f := certificateFinding([]*x509.Certificate{leaf, root}, false, now); f.Status != StatusPass {
 		t.Errorf("a SHA-1 root sent along with the chain: %s %q", f.Status, f.Detail)
 	}
 	intermediate := *root
 	intermediate.RawIssuer = []byte("another issuer")
-	if f := certificateFinding([]*x509.Certificate{leaf, &intermediate}, now); f.Status != StatusFail || !strings.Contains(f.Detail, "the intermediate") {
+	if f := certificateFinding([]*x509.Certificate{leaf, &intermediate}, false, now); f.Status != StatusFail || !strings.Contains(f.Detail, "the intermediate") {
 		t.Errorf("a SHA-1 intermediate: %s %q", f.Status, f.Detail)
 	}
 
@@ -226,7 +226,7 @@ func TestTLSCertificateValidityAndStrength(t *testing.T) {
 		want  Status
 	}{{elliptic.P224(), StatusFail}, {elliptic.P256(), StatusPass}, {elliptic.P384(), StatusPass}, {elliptic.P521(), StatusWarn}} {
 		name := c.curve.Params().Name
-		f := certificateFinding([]*x509.Certificate{ecdsaCertificate(t, c.curve)}, now)
+		f := certificateFinding([]*x509.Certificate{ecdsaCertificate(t, c.curve)}, false, now)
 		switch {
 		case f.Status != c.want:
 			t.Errorf("a leaf on %s: TLS-003 = %s %q; want %s", name, f.Status, f.Detail, c.want)
@@ -243,7 +243,8 @@ func TestTLSCertificateValidityAndStrength(t *testing.T) {
 
 // TestTLSCertificateBrowsersRefuse: a chain that is sound, and that Kula's
 // listener presents, but that a browser does not accept is a WARN and never a
-// FAIL: an Ed25519 key, and an Ed25519 signature below the root.
+// FAIL: an Ed25519 key, an Ed25519 signature below the root, and a certificate
+// not fit for the server of a dashboard.
 func TestTLSCertificateBrowsersRefuse(t *testing.T) {
 	now := time.Now()
 	day := 24 * time.Hour
@@ -278,7 +279,7 @@ func TestTLSCertificateBrowsersRefuse(t *testing.T) {
 		{"an Ed25519 root sent along", []*x509.Certificate{leaf, root}, StatusPass, SevInfo, "within its validity window"},
 		{"expiring too", []*x509.Certificate{expiring}, StatusWarn, SevMedium, "under a fifth of its lifetime left; it is signed with Ed25519"},
 	} {
-		f := certificateFinding(tc.chain, now)
+		f := certificateFinding(tc.chain, false, now)
 		if f.Status != tc.status || f.Severity != tc.severity || !strings.Contains(f.Detail, tc.says) {
 			t.Errorf("%s: TLS-003 = %s %s %q, want %s %s saying %q", tc.name, f.Status, f.Severity, f.Detail, tc.status, tc.severity, tc.says)
 		}
@@ -286,7 +287,27 @@ func TestTLSCertificateBrowsersRefuse(t *testing.T) {
 			t.Errorf("%s: the fix does not say what browsers accept: %q", tc.name, f.Remediation)
 		}
 	}
-	if f := certificateFinding([]*x509.Certificate{expiring}, now); !strings.HasPrefix(f.Remediation, "Renew the certificate before it expires. For a dashboard") {
+	for says, change := range map[string]func(*x509.Certificate){
+		"names no host in subjectAltName": func(c *x509.Certificate) { c.DNSNames = nil },
+		"is not one for a server":         func(c *x509.Certificate) { c.ExtKeyUsage = []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth} },
+		"does not let its key sign":       func(c *x509.Certificate) { c.KeyUsage = x509.KeyUsageKeyEncipherment },
+		"is a CA's":                       func(c *x509.Certificate) { c.IsCA = true },
+		"demands a stapled OCSP answer": func(c *x509.Certificate) {
+			c.Extensions = []pkix.Extension{{Id: tlsFeature, Value: []byte{0x30, 3, 2, 1, mustStaple}}}
+		},
+	} {
+		unfit := *leaf
+		change(&unfit)
+		f := certificateFinding([]*x509.Certificate{&unfit}, false, now)
+		if f.Status != StatusWarn || f.Severity != SevMedium || !strings.HasPrefix(f.Detail, "the server certificate "+says) ||
+			strings.Contains(f.Detail, "; ") || !strings.HasPrefix(f.Remediation, "Reissue the certificate for a server") {
+			t.Errorf("TLS-003 = %s %s %q | fix %q, want a medium WARN that it %s alone", f.Status, f.Severity, f.Detail, f.Remediation, says)
+		}
+		if f := certificateFinding([]*x509.Certificate{&unfit}, true, now); (f.Status == StatusPass) != strings.Contains(says, "OCSP") {
+			t.Errorf("one that %s, with an OCSP answer: TLS-003 = %s %q", says, f.Status, f.Detail)
+		}
+	}
+	if f := certificateFinding([]*x509.Certificate{expiring}, false, now); !strings.HasPrefix(f.Remediation, "Renew the certificate before it expires. For a dashboard") {
 		t.Errorf("an expiring certificate signed with Ed25519: fix %q, want both", f.Remediation)
 	}
 }
@@ -387,7 +408,7 @@ func TestTLSCertificateWithMLDSA(t *testing.T) {
 			"the server certificate is signed with ML-DSA-87, a post-quantum signature, which Firefox does not verify yet."},
 		{"an ML-DSA root sent along", []*x509.Certificate{leaf, &root}, StatusPass, "within its validity window"},
 	} {
-		f := certificateFinding(tc.chain, now)
+		f := certificateFinding(tc.chain, false, now)
 		if f.Status != tc.status || !strings.Contains(f.Detail, tc.says) {
 			t.Errorf("%s: TLS-003 = %s %q, want %s saying %q", tc.name, f.Status, f.Detail, tc.status, tc.says)
 		}
@@ -395,7 +416,7 @@ func TestTLSCertificateWithMLDSA(t *testing.T) {
 			t.Errorf("%s: severity %s, want low", tc.name, f.Severity)
 		}
 	}
-	if f := certificateFinding([]*x509.Certificate{&pq}, now); !strings.Contains(f.Evidence, "ML-DSA-65 key") {
+	if f := certificateFinding([]*x509.Certificate{&pq}, false, now); !strings.Contains(f.Evidence, "ML-DSA-65 key") {
 		t.Errorf("the evidence does not name the key: %q", f.Evidence)
 	}
 }
@@ -926,7 +947,9 @@ func TestTLSProbesInFIPSModeAreErrors(t *testing.T) {
 		if !fips140.Enabled() {
 			t.Skip("FIPS 140 mode is not available")
 		}
-		findings := tlsFindings(t, tlsTarget(t, &tls.Config{CurvePreferences: serverKeyExchanges}))
+		findings := tlsFindings(t, tlsTarget(t, &tls.Config{
+			CurvePreferences: serverKeyExchanges, Certificates: []tls.Certificate{ecdsaServerCertificate(t)},
+		}))
 		for _, id := range []string{"TLS-001", "TLS-002"} {
 			if f, _ := byID(findings, id); f.Status != StatusError || !strings.Contains(f.Detail, "FIPS 140 mode") {
 				t.Errorf("%s in FIPS 140 mode = %s %q | %q; want an ERROR that names the mode", id, f.Status, f.Detail, f.Evidence)

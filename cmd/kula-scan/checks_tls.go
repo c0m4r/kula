@@ -10,6 +10,7 @@ import (
 	"crypto/rsa"
 	"crypto/tls"
 	"crypto/x509"
+	"encoding/asn1"
 	"encoding/binary"
 	"errors"
 	"fmt"
@@ -131,7 +132,7 @@ func runTLSChecks(s *Scanner) []Finding {
 	return []Finding{
 		legacyVersionFinding(s, st),
 		weakSuiteFinding(s, st),
-		certificateFinding(st.PeerCertificates, time.Now()),
+		certificateFinding(st.PeerCertificates, len(st.OCSPResponse) > 0, time.Now()),
 		trustFinding(s, st),
 		tls13OnlyFinding(s, st),
 		keyExchangeFinding(s),
@@ -495,8 +496,10 @@ func weakSuiteFinding(s *Scanner, modern tls.ConnectionState) Finding {
 //
 // A chain that is sound but that a browser does not accept (browserRefusals)
 // is a WARN: Kula presents it too, with a warning in its log, since tools
-// connect to it.
-func certificateFinding(chain []*x509.Certificate, now time.Time) Finding {
+// connect to it. So is one that clients refuse in the use it is for
+// (useRefusals), where stapled says that the server sent an OCSP answer. That
+// the chain leads to a root is TLS-004's to judge.
+func certificateFinding(chain []*x509.Certificate, stapled bool, now time.Time) Finding {
 	if len(chain) == 0 {
 		return finding("TLS-003", SevInfo, StatusError, "the server presented no certificate.")
 	}
@@ -537,8 +540,8 @@ func certificateFinding(chain []*x509.Certificate, now time.Time) Finding {
 	evidence := fmt.Sprintf("subject %q, issuer %q, valid %s to %s, %s key, %s signature",
 		leaf.Subject.CommonName, leaf.Issuer.CommonName, leaf.NotBefore.Format(day), leaf.NotAfter.Format(day),
 		keyDescription(leaf), leaf.SignatureAlgorithm)
-	refused := browserRefusals(chain)
-	problems := strings.Join(slices.Concat(invalid, weak, expiring, refused), "; ")
+	unfit, refused := useRefusals(leaf, stapled), browserRefusals(chain)
+	problems := strings.Join(slices.Concat(invalid, weak, expiring, unfit, refused), "; ")
 	switch {
 	case len(invalid) > 0:
 		return finding("TLS-003", SevHigh, StatusFail, "the server certificate is not valid now: "+problems+".").
@@ -548,11 +551,14 @@ func certificateFinding(chain []*x509.Certificate, now time.Time) Finding {
 		return finding("TLS-003", SevMedium, StatusFail, "the server certificate is weak: "+problems+".").
 			withEvidence("%s", evidence).
 			withRemediation("Reissue the certificate with an RSA key of 2048 bits or more, or an ECDSA key on P-256 or P-384, and a SHA-256 or stronger signature.")
-	case len(expiring) > 0 || len(refused) > 0:
+	case len(expiring) > 0 || len(unfit) > 0 || len(refused) > 0:
 		// Sound, and Kula presents such a chain itself.
 		severity, fixes := SevLow, []string(nil)
 		if len(expiring) > 0 {
 			severity, fixes = SevMedium, append(fixes, "Renew the certificate before it expires.")
+		}
+		if len(unfit) > 0 {
+			severity, fixes = SevMedium, append(fixes, "Reissue the certificate for a server: its host names in subjectAltName, serverAuth in extendedKeyUsage, digitalSignature in keyUsage, not a CA's (CA:FALSE) and without must-staple, as scripts/kula-cert.sh makes one.")
 		}
 		if len(refused) > 0 {
 			fixes = append(fixes, "For a dashboard every browser opens, reissue the certificate with an ECDSA key on P-256 or P-384, or an RSA key of 2048 bits or more, in a chain signed with ECDSA or RSA. Nothing to do when the clients that connect accept it as it is.")
@@ -566,7 +572,7 @@ func certificateFinding(chain []*x509.Certificate, now time.Time) Finding {
 			withRemediation(strings.Join(fixes, " "))
 	default:
 		return finding("TLS-003", SevInfo, StatusPass,
-			"the server certificate is within its validity window, with a strong key and signature.").
+			"the server certificate is within its validity window, for a server, with a strong key and signature.").
 			withEvidence("%s", evidence)
 	}
 }
@@ -578,6 +584,43 @@ func certificateFinding(chain []*x509.Certificate, now time.Time) Finding {
 func endsSoon(cert *x509.Certificate, now time.Time) bool {
 	left := cert.NotAfter.Sub(now)
 	return left < 14*24*time.Hour && left < cert.NotAfter.Sub(cert.NotBefore)/5
+}
+
+// tlsFeature is the TLS Feature extension (RFC 7633), and mustStaple the one
+// feature in use: a stapled OCSP answer.
+var tlsFeature = asn1.ObjectIdentifier{1, 3, 6, 1, 5, 5, 7, 1, 24}
+
+const mustStaple = 5
+
+// useRefusals names what clients refuse in the use the server's certificate
+// is for, as Chromium 159 and Firefox 162 were seen to. stapled says that the
+// server sent an OCSP answer with it. Kula's log (useRefusals in
+// internal/web/tls.go) and `kula-cert.sh check` name the same, and an issuer
+// missing from the chain, which TLS-004 judges here.
+func useRefusals(leaf *x509.Certificate, stapled bool) []string {
+	var refused []string
+	if len(leaf.DNSNames) == 0 && len(leaf.IPAddresses) == 0 {
+		refused = append(refused, "it names no host in subjectAltName, and browsers ignore the common name")
+	}
+	if len(leaf.ExtKeyUsage)+len(leaf.UnknownExtKeyUsage) > 0 && !slices.Contains(leaf.ExtKeyUsage, x509.ExtKeyUsageServerAuth) {
+		refused = append(refused, "it is not one for a server, and clients refuse it: extendedKeyUsage has no serverAuth")
+	}
+	if leaf.KeyUsage != 0 && leaf.KeyUsage&x509.KeyUsageDigitalSignature == 0 {
+		refused = append(refused, "it does not let its key sign, as TLS 1.3 has it do, and Chrome refuses it (ERR_SSL_KEY_USAGE_INCOMPATIBLE): keyUsage has no digitalSignature")
+	}
+	for _, ext := range leaf.Extensions {
+		var features []int
+		if stapled || !ext.Id.Equal(tlsFeature) {
+			continue
+		}
+		if _, err := asn1.Unmarshal(ext.Value, &features); err == nil && slices.Contains(features, mustStaple) {
+			refused = append(refused, "it demands a stapled OCSP answer (must-staple), which the server does not send, and Firefox refuses it (MOZILLA_PKIX_ERROR_REQUIRED_TLS_FEATURE_MISSING)")
+		}
+	}
+	if leaf.IsCA {
+		refused = append(refused, "it is a CA's: a device that is told to trust it believes every certificate its key signs, for any site, and Firefox refuses it (MOZILLA_PKIX_ERROR_CA_CERT_USED_AS_END_ENTITY)")
+	}
+	return refused
 }
 
 // browserRefusals names what in chain a browser does not accept, as Chromium
@@ -696,7 +739,7 @@ func trustProblem(err error) string {
 	case errors.As(err, &hostErr):
 		return "it names other hosts"
 	case errors.As(err, &authorityErr):
-		return "it does not lead to a trusted root: self-signed, or from a private CA"
+		return "it does not lead to a trusted root: self-signed, from a private CA, or sent without the intermediate that issued it"
 	case errors.As(err, &invalidErr) && invalidErr.Reason == x509.Expired:
 		return "it is expired or not yet valid"
 	default:
