@@ -485,12 +485,13 @@ func weakSuiteFinding(s *Scanner, modern tls.ConnectionState) Finding {
 }
 
 // certificateFinding is TLS-003, judged at now on the chain the server
-// presented: the leaf must be within its validity window for 14 more days,
-// and no certificate in the chain may carry an RSA key under 2048 bits, an
-// ECDSA key on a curve TLS 1.3 does not sign with (P-256, P-384 and P-521
-// are those), or a SHA-1 (or MD5) signature: the chains Kula's own listener
-// refuses to present (weakChain in internal/web/tls.go). A self-signed root
-// sent along with the chain is not judged: its signature verifies nothing.
+// presented: the leaf must be within its validity window and not near its end
+// (endsSoon), and no certificate in the chain may carry an RSA key under 2048
+// bits, an ECDSA key on a curve TLS 1.3 does not sign with (P-256, P-384 and
+// P-521 are those), or a SHA-1 (or MD5) signature: the chains Kula's own
+// listener refuses to present (weakChain in internal/web/tls.go). A
+// self-signed root sent along with the chain is not judged: its signature
+// verifies nothing.
 //
 // A chain that is sound but that a browser does not accept (browserRefusals)
 // is a WARN: Kula presents it too, with a warning in its log, since tools
@@ -507,8 +508,8 @@ func certificateFinding(chain []*x509.Certificate, now time.Time) Finding {
 		invalid = append(invalid, "it expired on "+leaf.NotAfter.Format(day))
 	case now.Before(leaf.NotBefore):
 		invalid = append(invalid, "it is not valid until "+leaf.NotBefore.Format(day))
-	case now.Add(14 * 24 * time.Hour).After(leaf.NotAfter):
-		expiring = append(expiring, "it expires on "+leaf.NotAfter.Format(day)+", within 14 days")
+	case endsSoon(leaf, now):
+		expiring = append(expiring, "it expires on "+leaf.NotAfter.Format(day)+", with under a fifth of its lifetime left")
 	}
 	for i, cert := range chain {
 		if i > 0 && bytes.Equal(cert.RawIssuer, cert.RawSubject) {
@@ -568,6 +569,15 @@ func certificateFinding(chain []*x509.Certificate, now time.Time) Finding {
 			"the server certificate is within its validity window, with a strong key and signature.").
 			withEvidence("%s", evidence)
 	}
+}
+
+// endsSoon reports whether cert should have been renewed by now: a fifth of
+// its lifetime is left, and 14 days at most. In days alone, one made for six
+// would be late from its first. Kula's log and `kula-cert.sh check` go by the
+// same rule (endsSoon in internal/web/tls.go).
+func endsSoon(cert *x509.Certificate, now time.Time) bool {
+	left := cert.NotAfter.Sub(now)
+	return left < 14*24*time.Hour && left < cert.NotAfter.Sub(cert.NotBefore)/5
 }
 
 // browserRefusals names what in chain a browser does not accept, as Chromium

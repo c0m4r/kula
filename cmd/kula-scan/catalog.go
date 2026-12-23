@@ -184,7 +184,7 @@ var catalog = []catalogEntry{
 	{"TLS-002", "tls", ModeDefault, "TLS cipher strength",
 		"A TLS 1.2 handshake offering only the cipher suites on Go's insecure list is refused."},
 	{"TLS-003", "tls", ModeDefault, "Certificate validity and strength",
-		"The server certificate is valid now and for at least 14 more days, with no RSA key under 2048 bits, no ECDSA key on a curve other than P-256, P-384 and P-521, and no SHA-1 signature in its chain; a P-521, Ed25519 or ML-DSA key, or an Ed25519 or ML-DSA signature in the chain, which not every browser accepts, warns."},
+		"The server certificate is valid now and not due for renewal, which it is with under a fifth of its lifetime left and 14 days at most, with no RSA key under 2048 bits, no ECDSA key on a curve other than P-256, P-384 and P-521, and no SHA-1 signature in its chain; a P-521, Ed25519 or ML-DSA key, or an Ed25519 or ML-DSA signature in the chain, which not every browser accepts, warns."},
 	{"TLS-004", "tls", ModeDefault, "Certificate trusted for the host name",
 		"The certificate chain leads to a system root and names the target URL's host; with -insecure the scanner verifies it itself."},
 	{"TLS-005", "tls", ModeDefault, "TLS 1.3 only",

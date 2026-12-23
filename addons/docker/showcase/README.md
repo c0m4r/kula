@@ -110,8 +110,7 @@ Each check prints `PASS`, `FAIL` or `SKIP`; the command exits 1 if any fails.
 The scanner is built from this checkout as its own image, `kula-scan:showcase`
 ([`scan/Dockerfile`](scan/Dockerfile)), which never enters Kula's; `test` rebuilds it, from
 the build cache once built. Its reports stay in `reports/` until `down`. Through Caddy the
-scan runs with `-insecure`, so `TLS-004` warns that no system trusts Caddy's local CA, and
-`TLS-003` that its certificates, issued for 12 hours and renewed, have under 14 days left. The
+scan runs with `-insecure`, so `TLS-004` warns that no system trusts Caddy's local CA. The
 direct port is plain HTTP (`DISC-002`), and `web.trust_proxy` follows `X-Forwarded-For` there,
 as Caddy's backend must: `BYPASS-XFF` warns of it, since only local clients reach that port.
 Through Caddy, which sets the header itself, the scan declares that a client's own must not

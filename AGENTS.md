@@ -129,7 +129,8 @@ per-application reducer branches.
   at runtime that may be replaced needs the same (`TestSandboxKeepsRenewedTLSFilesReadable`).
 - Clients that refuse a certificate do not tell Kula, so `housekeep` looks at it every five minutes
   without a connection, files before dates, and logs its near end and its end once each
-  (`TestCertificateEndIsLoggedOnce`).
+  (`TestCertificateEndIsLoggedOnce`). When an end is near (`endsSoon`), `TLS-003` and
+  `kula-cert.sh check` decide by the same rule: change the three together.
 - `weakChain` refuses the chains kula-scan's `TLS-003` fails as weak; change them together.
   A sound chain that browsers refuse (a P-521 or Ed25519 key, an Ed25519 signature, an ML-DSA
   key or signature) is served with a warning, `browserRefusal`, and `TLS-003` warns of it

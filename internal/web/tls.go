@@ -297,8 +297,8 @@ func validityWarning(leaf *x509.Certificate, now time.Time) string {
 
 // endsSoon reports whether leaf should have been renewed by now: a fifth of
 // its lifetime is left, and 14 days at most. In days alone, a certificate
-// made for six would be late from its first. `kula-cert.sh check` goes by the
-// same rule.
+// made for six would be late from its first. `kula-cert.sh check` and
+// kula-scan's TLS-003 go by the same rule.
 func endsSoon(leaf *x509.Certificate, now time.Time) bool {
 	left := leaf.NotAfter.Sub(now)
 	return left < 14*24*time.Hour && left < leaf.NotAfter.Sub(leaf.NotBefore)/5

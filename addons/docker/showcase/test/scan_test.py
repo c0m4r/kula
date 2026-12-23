@@ -48,8 +48,6 @@ SCANS = [
         "kula-scan -aggressive -fuzz, through Caddy over HTTPS",
         exit=0,
         warn={
-            "TLS-003": "Caddy's local CA issues certificates for 12 hours and "
-            "renews them; TLS-003 wants 14 days left",
             "TLS-004": "Caddy's certificate comes from its own local CA, which no "
             "system trusts: with -insecure the scanner verifies it itself",
         },

@@ -181,7 +181,10 @@ func TestTLSCertificateValidityAndStrength(t *testing.T) {
 		{"valid", selfSigned(t, now.Add(-day), now.Add(90*day), 2048, 0), StatusPass, "within its validity window"},
 		{"expired", selfSigned(t, now.Add(-90*day), now.Add(-day), 2048, 0), StatusFail, "it expired on"},
 		{"not yet valid", selfSigned(t, now.Add(day), now.Add(90*day), 2048, 0), StatusFail, "it is not valid until"},
-		{"expiring", selfSigned(t, now.Add(-day), now.Add(7*day), 2048, 0), StatusWarn, "expires on"},
+		{"expiring", selfSigned(t, now.Add(-83*day), now.Add(7*day), 2048, 0), StatusWarn, "expires on"},
+		{"made for six days", selfSigned(t, now.Add(-time.Hour), now.Add(6*day), 2048, 0), StatusPass, "within its validity window"},
+		{"made for six days, expiring", selfSigned(t, now.Add(-5*day), now.Add(day), 2048, 0), StatusWarn, "under a fifth of its lifetime left"},
+		{"made for two years, 15 days left", selfSigned(t, now.Add(-715*day), now.Add(15*day), 2048, 0), StatusPass, "within its validity window"},
 		{"small key", selfSigned(t, now.Add(-day), now.Add(90*day), 1024, 0), StatusFail, "1024-bit RSA key"},
 		{"sha-1", selfSigned(t, now.Add(-day), now.Add(90*day), 2048, x509.SHA1WithRSA), StatusFail, "signed with SHA1-RSA"},
 	}
@@ -257,7 +260,7 @@ func TestTLSCertificateBrowsersRefuse(t *testing.T) {
 	intermediate.RawIssuer = []byte("another issuer")
 	root := withSignature(selfSigned(t, now.Add(-day), now.Add(90*day), 2048, 0).Leaf, x509.PureEd25519)
 	expiring := withSignature(leaf, x509.PureEd25519)
-	expiring.NotAfter = now.Add(7 * day)
+	expiring.NotBefore, expiring.NotAfter = now.Add(-83*day), now.Add(7*day)
 
 	for _, tc := range []struct {
 		name     string
@@ -273,7 +276,7 @@ func TestTLSCertificateBrowsersRefuse(t *testing.T) {
 		{"an intermediate signed with Ed25519", []*x509.Certificate{leaf, intermediate}, StatusWarn, SevLow,
 			`in the server certificate's chain, the intermediate "kula.test" is signed with Ed25519`},
 		{"an Ed25519 root sent along", []*x509.Certificate{leaf, root}, StatusPass, SevInfo, "within its validity window"},
-		{"expiring too", []*x509.Certificate{expiring}, StatusWarn, SevMedium, "within 14 days; it is signed with Ed25519"},
+		{"expiring too", []*x509.Certificate{expiring}, StatusWarn, SevMedium, "under a fifth of its lifetime left; it is signed with Ed25519"},
 	} {
 		f := certificateFinding(tc.chain, now)
 		if f.Status != tc.status || f.Severity != tc.severity || !strings.Contains(f.Detail, tc.says) {
