@@ -390,8 +390,9 @@ The headline endpoints:
 | `GET /metrics` | Prometheus exposition (if enabled) |
 | `GET /health`, `GET /status` | Liveness |
 
-Kula answers at most two history requests at a time and holds the rest for up to 10 seconds. A
-script that sends many at once may get `503` with a `Retry-After` header: wait that many seconds
+Kula answers at most two history requests at a time, one per client address, and holds the rest
+for up to 10 seconds. Behind a proxy, everybody has the proxy's address unless
+[`trust_proxy`](13-reverse-proxy.md) is on. A script that sends many at once may get `503` with a `Retry-After` header: wait that many seconds
 and try again.
 
 Next: [Terminal UI](06-tui.md).

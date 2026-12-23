@@ -47,6 +47,7 @@ Types of changes: Added, Changed, Deprecated, Removed, Fixed, Security
 - MySQL driver messages go to Kula's log
 - Another service on Kula's host name can no longer lock users out over HTTPS with a cookie of its own
 - A flood of connections, idle, with unfinished requests or with answers nobody reads, no longer gets Kula killed
+- One client that leaves its history requests unread no longer blocks everybody else's
 - Charts in one view tick their time axis in the same unit, whatever the card's width
 - TUI: History no longer shows a nearly empty chart for a moment while Kula records
 - AI assistant: an answer cut at `ollama.timeout` says so

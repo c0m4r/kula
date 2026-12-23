@@ -5,7 +5,9 @@ import (
 	"context"
 	"encoding/json"
 	"log"
+	"net"
 	"net/http"
+	"sync"
 	"time"
 
 	"kula/internal/storage"
@@ -15,7 +17,14 @@ import (
 // holds its whole result in memory while it is read, reduced and sent: up to
 // 5000 buckets of full Data, Min and Max samples, around 100 MB for a long
 // window on a large host. Further requests wait for a slot.
-const maxConcurrentHistory = 2
+//
+// maxHistoryPerClient is how many of the slots one client has. A client that
+// takes no byte of an answer keeps its slot until WriteTimeout: with every slot
+// its own, everybody else would be answered 503 for as long as it asks again.
+const (
+	maxConcurrentHistory = 2
+	maxHistoryPerClient  = 1
+)
 
 // historySlotWait is how long a history request waits for a slot before it is
 // answered 503. A dashboard has one history request in flight at a time. A
@@ -26,33 +35,106 @@ var historySlotWait = 10 * time.Second
 // sending it. A variable for the tests.
 var historyStreamChunk = 1 << 20
 
-// acquireHistorySlot waits for one of the maxConcurrentHistory slots, until
-// historySlotWait passes or the client goes away. The caller releases a slot
-// it got with releaseHistorySlot. A Server not made by NewServer has no slots
-// and no limit.
-func (s *Server) acquireHistorySlot(ctx context.Context) bool {
-	if s.historySlots == nil {
-		return true
+// historyLimiter hands out the slots of /api/history.
+type historyLimiter struct {
+	slots chan struct{} // a token for each query in progress
+
+	mu      sync.Mutex
+	clients map[string]*historyClient // those with a query in progress or waiting
+}
+
+// historyClient is one client's share of the slots.
+type historyClient struct {
+	slots    chan struct{}
+	requests int // in progress or waiting; guarded by historyLimiter.mu
+}
+
+func newHistoryLimiter() *historyLimiter {
+	return &historyLimiter{slots: make(chan struct{}, maxConcurrentHistory), clients: make(map[string]*historyClient)}
+}
+
+// historyClientOf names the client of r, by the address its proxy gives with
+// trustProxy, or returns "" for one that cannot be told from others: behind a
+// proxy that gives none, or on a Unix socket.
+func historyClientOf(r *http.Request, trustProxy bool) string {
+	if !trustProxy {
+		return connClient(r.RemoteAddr)
 	}
+	if client := getClientIP(r, true); client != getClientIP(r, false) {
+		return connClient(net.JoinHostPort(client, "0"))
+	}
+	return ""
+}
+
+// acquire waits for one of client's slots and then for one of all, until
+// historySlotWait passes or the client goes away. It returns what gives them
+// back, or nil when there was none. Clients of the name "" are not limited one
+// by one. A Server not made by NewServer has no limiter and no limit.
+func (l *historyLimiter) acquire(ctx context.Context, client string) (release func()) {
+	if l == nil {
+		return func() {}
+	}
+	ctx, cancel := context.WithTimeout(ctx, historySlotWait)
+	defer cancel()
+
+	// In this order: a request that waits for its own client's slot keeps
+	// none that another client could have.
+	leave, places := func() {}, []chan struct{}{l.slots}
+	if client != "" {
+		var own chan struct{}
+		own, leave = l.enter(client)
+		places = []chan struct{}{own, l.slots}
+	}
+	for i, place := range places {
+		if !take(ctx, place) {
+			if i > 0 {
+				<-places[0]
+			}
+			leave()
+			return nil
+		}
+	}
+	return func() {
+		for _, place := range places {
+			<-place
+		}
+		leave()
+	}
+}
+
+// take puts a token into place, or reports that ctx ended first. A place that
+// is free is taken in any case.
+func take(ctx context.Context, place chan struct{}) bool {
 	select {
-	case s.historySlots <- struct{}{}:
+	case place <- struct{}{}:
 		return true
 	default:
 	}
-	timer := time.NewTimer(historySlotWait)
-	defer timer.Stop()
 	select {
-	case s.historySlots <- struct{}{}:
+	case place <- struct{}{}:
 		return true
 	case <-ctx.Done():
-	case <-timer.C:
+		return false
 	}
-	return false
 }
 
-func (s *Server) releaseHistorySlot() {
-	if s.historySlots != nil {
-		<-s.historySlots
+// enter returns the slots of client, which are kept until each request that
+// entered has called leave.
+func (l *historyLimiter) enter(client string) (slots chan struct{}, leave func()) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	c := l.clients[client]
+	if c == nil {
+		c = &historyClient{slots: make(chan struct{}, maxHistoryPerClient)}
+		l.clients[client] = c
+	}
+	c.requests++
+	return c.slots, func() {
+		l.mu.Lock()
+		defer l.mu.Unlock()
+		if c.requests--; c.requests == 0 {
+			delete(l.clients, client)
+		}
 	}
 }
 

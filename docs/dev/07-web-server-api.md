@@ -97,7 +97,7 @@ closes the connection, as the reset would wait behind the write that is stuck
   request, the chart library was a 180 KB copy for as long as the client waited. A compressor is
   close to 1 MB and is kept until its answer is sent, so only `maxCompressing` (16) answers have
   one, `maxCompressingPerClient` (4) of one client, and the rest go out uncompressed. What is left is the page a handler rendered (about
-  64 KB) or the JSON it encoded; `/api/history` has two slots of its own.
+  64 KB) or the JSON it encoded; `/api/history` has two slots of its own, one for one client at most.
 - **`http2MaxStreams`** is 16, so that one connection does not take every place its address has.
   It also bounds what no handler can count: the streams whose last, empty frame waits for the
   client's socket.
@@ -400,7 +400,13 @@ and [DMTF SMBIOS specification, section 7.18](https://www.dmtf.org/sites/default
   in memory until it is sent, up to 5000 buckets of Data, Min and Max samples, around 100 MB for
   a long window on a large host. A further request waits for a slot for up to 10 seconds
   (`historySlotWait`), or until its client goes away, and is then answered `503` with
-  `Retry-After: 2`. Requests answered from the query cache wait like the others. The dashboard
+  `Retry-After: 2`. Requests answered from the query cache wait like the others. One client, as
+  the login limiters count it, has one of the slots at most (`maxHistoryPerClient`): it keeps a
+  slot for as long as it does not take its answer, and with both it had everybody else answered
+  `503`. Its requests wait for its own slot first, and hold none of the shared ones meanwhile
+  (`historyLimiter`). Behind a trusted proxy the clients are those of `X-Forwarded-For`; clients
+  that cannot be told apart, there without that header or on a Unix socket, are not limited one by
+  one (`historyClientOf`, `TestHistorySlotsBoundConcurrentQueries`). The dashboard
   keeps one history request in flight at a time and sends a refused one again after
   `Retry-After` (see [Frontend](10-frontend.md#history-and-rendering)).
 - The response is streamed: the samples are encoded one at a time and sent in pieces of about
@@ -409,7 +415,7 @@ and [DMTF SMBIOS specification, section 7.18](https://www.dmtf.org/sites/default
   send for the whole payload.
 - A client must take the response within the server's `WriteTimeout`, 60 seconds from when its
   request was read, or the connection is cut. That is on purpose: the timeout is what frees one
-  of the two slots from a client that stopped reading, and a rolling deadline would let a slow
+  of the slots from a client that stopped reading, and a rolling deadline would let a slow
   reader hold it for as long as it liked.
 - Returns `{ samples, tier, resolution, source_resolution, downsampled, requested_from, requested_to,
   actual_from, actual_to, complete, exact_complete, valid_aggregations }`. When `sections` is supplied, the same compatible envelope

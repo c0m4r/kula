@@ -258,12 +258,12 @@ func runChatBodyCapCheck(s *Scanner) []Finding {
 
 // historyBurstWait is the least time a burst request is given before it
 // counts as hung: Kula keeps a history request waiting up to 10 seconds
-// for one of its two query slots before it answers 503 (historySlotWait),
+// for one of its query slots before it answers 503 (historySlotWait),
 // longer than the default -timeout. A variable for the tests.
 var historyBurstWait = 15 * time.Second
 
 // historyBurst is how many history requests the burst sends at once, four
-// times Kula's limit of two queries at a time.
+// times Kula's limit of two queries at a time, of which one address has one.
 const historyBurst = 8
 
 // burstAnswer is how one burst request ended.
@@ -407,7 +407,7 @@ func judgeHistoryBurst(answers []burstAnswer, wait time.Duration, healthy, probe
 			withEvidence("%s", evidence)
 	case undelivered > 0:
 		return finding("DOS-HISTORY", SevInfo, StatusError,
-			fmt.Sprintf("%d of %s could not be sent, so fewer requests than the burst needs competed for Kula's two query slots; the %d sent were answered with data or deferred with 503 and Retry-After, which says nothing of a full burst.",
+			fmt.Sprintf("%d of %s could not be sent, so fewer requests than the burst needs competed for Kula's query slots; the %d sent were answered with data or deferred with 503 and Retry-After, which says nothing of a full burst.",
 				undelivered, burst, historyBurst-undelivered)).withEvidence("%s", evidence)
 	}
 	probed := "the probe"
@@ -415,7 +415,7 @@ func judgeHistoryBurst(answers []burstAnswer, wait time.Duration, healthy, probe
 		probed = fmt.Sprintf("each of %d probes", probes)
 	}
 	return finding("DOS-HISTORY", SevMedium, StatusPass,
-		fmt.Sprintf("a burst of %s was answered: %d with data and %d deferred with 503 and Retry-After, the slowest after %s; /health answered %s sent during the burst. A store that answers each query quickly may never show Kula's cap of two queries at a time.",
+		fmt.Sprintf("a burst of %s was answered: %d with data and %d deferred with 503 and Retry-After, the slowest after %s; /health answered %s sent during the burst. A store that answers each query quickly may never show Kula's cap on the queries at a time.",
 			burst, answered, deferred, slowest.Round(time.Millisecond), probed)).
 		withEvidence("%s", evidence)
 }

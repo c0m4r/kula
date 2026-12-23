@@ -81,37 +81,90 @@ func TestHandleHistoryAnswersAnEmptyWindowWithAnEmptyList(t *testing.T) {
 	}
 }
 
-// Only maxConcurrentHistory queries run at once; a request that finds every
-// slot taken waits, then is answered 503, and a released slot serves again.
+// Only maxConcurrentHistory queries run at once, and maxHistoryPerClient of one
+// client; a request that finds no slot waits, then is answered 503, and a
+// released slot serves again. What waits for its own client's slot keeps none
+// from the others.
 func TestHistorySlotsBoundConcurrentQueries(t *testing.T) {
 	s := NewServer(config.WebConfig{}, config.GlobalConfig{}, nil, nil, t.TempDir(), config.OllamaConfig{})
 	defer func(wait time.Duration) { historySlotWait = wait }(historySlotWait)
 	historySlotWait = 50 * time.Millisecond
-	for range maxConcurrentHistory {
-		if !s.acquireHistorySlot(context.Background()) {
+	acquire := func(ctx context.Context, client string) func() { return s.historySlots.acquire(ctx, client) }
+
+	var releases []func()
+	for range maxHistoryPerClient {
+		release := acquire(t.Context(), "192.0.2.1")
+		if release == nil {
 			t.Fatal("a free slot was refused")
 		}
+		releases = append(releases, release)
 	}
 	start := time.Now()
-	if s.acquireHistorySlot(context.Background()) {
-		t.Fatal("a slot was granted beyond maxConcurrentHistory")
+	if acquire(t.Context(), "192.0.2.1") != nil {
+		t.Fatal("a client was granted a slot beyond maxHistoryPerClient")
 	}
 	if waited := time.Since(start); waited < historySlotWait {
 		t.Errorf("refused after %v, before waiting %v", waited, historySlotWait)
 	}
 	rec := httptest.NewRecorder()
-	s.handleHistory(rec, httptest.NewRequest(http.MethodGet, "/api/history", nil))
+	s.handleHistory(rec, httptest.NewRequest(http.MethodGet, "/api/history", nil)) // from 192.0.2.1
 	if rec.Code != http.StatusServiceUnavailable || rec.Header().Get("Retry-After") == "" {
 		t.Errorf("busy history: status %d, Retry-After %q", rec.Code, rec.Header().Get("Retry-After"))
 	}
-	ctx, cancel := context.WithCancel(context.Background())
-	cancel()
+
 	historySlotWait = time.Hour
-	if s.acquireHistorySlot(ctx) {
+	waiting, leave := context.WithCancel(t.Context())
+	left := make(chan bool)
+	go func() { left <- acquire(waiting, "192.0.2.1") == nil }()
+	// Clients that cannot be told apart have the other slot among them.
+	soon, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	release := acquire(soon, "")
+	if release == nil {
+		t.Fatal("one client has every slot")
+	}
+	releases = append(releases, release)
+	leave()
+	if !<-left {
 		t.Error("a slot was granted to a request whose client went away")
 	}
-	s.releaseHistorySlot()
-	if !s.acquireHistorySlot(context.Background()) {
+	historySlotWait = 50 * time.Millisecond
+	if acquire(t.Context(), "192.0.2.2") != nil {
+		t.Fatal("a slot was granted beyond maxConcurrentHistory")
+	}
+
+	for _, release := range releases {
+		release()
+	}
+	if n := len(s.historySlots.clients); n != 0 || len(s.historySlots.slots) != 0 {
+		t.Errorf("with every request over, %d clients are remembered and %d slots taken", n, len(s.historySlots.slots))
+	}
+	if acquire(t.Context(), "192.0.2.1") == nil {
 		t.Error("a released slot was not granted again")
+	}
+}
+
+// Behind a trusted proxy the clients are the ones it names, and without a name
+// they are not limited one by one: all of them would share a single slot.
+func TestHistoryClientBehindAProxy(t *testing.T) {
+	for _, tc := range []struct {
+		remote, forwarded string
+		trustProxy        bool
+		want              string
+	}{
+		{"192.0.2.1:1234", "", false, "192.0.2.1"},
+		{"192.0.2.1:1234", "198.51.100.7", false, "192.0.2.1"}, // anybody can send the header
+		{"127.0.0.1:1234", "198.51.100.7", true, "198.51.100.7"},
+		{"127.0.0.1:1234", "", true, ""},
+		{"@", "", false, ""}, // a Unix socket
+	} {
+		r := httptest.NewRequest(http.MethodGet, "/api/history", nil)
+		r.RemoteAddr = tc.remote
+		if tc.forwarded != "" {
+			r.Header.Set("X-Forwarded-For", tc.forwarded)
+		}
+		if got := historyClientOf(r, tc.trustProxy); got != tc.want {
+			t.Errorf("%+v: client %q", tc, got)
+		}
 	}
 }
