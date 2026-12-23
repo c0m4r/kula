@@ -10,6 +10,10 @@ Types of changes: Added, Changed, Deprecated, Removed, Fixed, Security
 
 ## [0.23.0] - Unreleased
 
+### Upgrade notes
+
+- Behind a proxy that serves HTTPS (`trust_proxy`), everyone signs in again once, and scripts that use the session cookie need its new name: `__Host-kula_session`, or `__Secure-kula_session` with `base_path`
+
 ### Added
 
 - Native HTTPS with `web.tls`: TLS 1.3 only, post-quantum key exchange and HTTP/2
@@ -40,6 +44,7 @@ Types of changes: Added, Changed, Deprecated, Removed, Fixed, Security
 - Container rates no longer repeat or skip a sample
 - Containers stay in the samples while the runtime's API answers late
 - MySQL driver messages go to Kula's log
+- Another service on Kula's host name can no longer lock users out over HTTPS with a cookie of its own
 - A flood of connections, idle, with unfinished requests or with answers nobody reads, no longer gets Kula killed
 - Charts in one view tick their time axis in the same unit, whatever the card's width
 - TUI: History no longer shows a nearly empty chart for a moment while Kula records

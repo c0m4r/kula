@@ -1091,7 +1091,7 @@ func runWSMsgBombCheck(s *Scanner) []Finding {
 				"auth is enabled and no session is available to test the WebSocket read limit: "+s.noSessionReason()+".")}
 		}
 		hdr = http.Header{}
-		hdr.Set("Cookie", "kula_session="+s.session)
+		hdr.Set("Cookie", s.session)
 	} else {
 		hdr = http.Header{}
 	}

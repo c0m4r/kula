@@ -655,7 +655,7 @@ func runAuthChecks(s *Scanner) []Finding {
 	forged := []string{"deadbeef", "", strings.Repeat("a", 64), "../../etc/passwd", "' OR '1'='1"}
 	var accepted, unanswered []string
 	for _, tok := range forged {
-		hdr := map[string]string{"Cookie": "kula_session=" + tok}
+		hdr := map[string]string{"Cookie": forgedSession(tok)}
 		r := s.do(http.MethodGet, "/api/i18n?lang=en", hdr, "")
 		switch {
 		case r.err != nil:
@@ -732,7 +732,7 @@ func runAuthChecks(s *Scanner) []Finding {
 }
 
 // cookieAttributeFindings inspects the Set-Cookie from login for HttpOnly,
-// SameSite, and (over TLS) Secure.
+// SameSite, and (over TLS) Secure and a name only an https:// page can set.
 func cookieAttributeFindings(s *Scanner) []Finding {
 	c := s.loginCookie
 	if c == nil {
@@ -755,13 +755,19 @@ func cookieAttributeFindings(s *Scanner) []Finding {
 			"the session cookie has no SameSite attribute."))
 	}
 	if s.https {
-		if c.Secure {
-			out = append(out, finding("AUTH-009", SevMedium, StatusPass,
-				"the session cookie is marked Secure."))
-		} else {
+		const fix = "Kula's own listener (web.tls) does it by itself; behind a TLS-terminating proxy, enable web.trust_proxy and have the proxy send X-Forwarded-Proto: https."
+		switch {
+		case !c.Secure:
 			out = append(out, finding("AUTH-009", SevHigh, StatusFail,
 				"served over HTTPS but the session cookie is not Secure; it can leak over a downgraded request.").
-				withRemediation("Kula's own listener (web.tls) marks the cookie Secure by itself; behind a TLS-terminating proxy, enable web.trust_proxy and have the proxy send X-Forwarded-Proto: https."))
+				withRemediation("Mark the cookie Secure: "+fix))
+		case !strings.HasPrefix(c.Name, "__"):
+			out = append(out, finding("AUTH-009", SevLow, StatusWarn,
+				"the session cookie is Secure, but any http:// page under the same host name, on any port, can set another "+c.Name+": that locks the user out, or puts them in a session of somebody else's.").
+				withRemediation("Give the cookie the __Host- or __Secure- prefix, as Kula does since 0.23.0: "+fix))
+		default:
+			out = append(out, finding("AUTH-009", SevMedium, StatusPass,
+				"the session cookie is Secure, under a name browsers take from https:// only.").withEvidence("%s", c.Name))
 		}
 	}
 	return out
@@ -790,16 +796,16 @@ func (s *Scanner) closeSession(findings []Finding, probe bool) []Finding {
 		f = finding("AUTH-010", SevInfo, StatusSkip,
 			"no session to log out and replay: "+s.noSessionReason()+".")
 	default:
-		token, r, _ := s.logout(ctx)
-		f = s.revocationFinding(ctx, token, r)
+		cookie, r, _ := s.logout(ctx)
+		f = s.revocationFinding(ctx, cookie, r)
 	}
 	return insertAfterCategory(findings, f)
 }
 
 // revocationFinding judges AUTH-010 from the closing logout's answer: the
-// session cookie it ended (token) is replayed against a protected route under
+// session cookie it ended is replayed against a protected route under
 // ctx and must be refused with 401.
-func (s *Scanner) revocationFinding(ctx context.Context, token string, logout httpResult) Finding {
+func (s *Scanner) revocationFinding(ctx context.Context, cookie string, logout httpResult) Finding {
 	switch {
 	case logout.err != nil:
 		return finding("AUTH-010", SevInfo, StatusError,
@@ -808,7 +814,7 @@ func (s *Scanner) revocationFinding(ctx context.Context, token string, logout ht
 		return finding("AUTH-010", SevInfo, StatusError,
 			fmt.Sprintf("the closing logout answered HTTP %d, so whether a logout revokes the session could not be judged; the session may stay open until it expires.", logout.status))
 	}
-	replay := s.doContext(ctx, http.MethodGet, "/api/config", map[string]string{"Cookie": "kula_session=" + token}, "")
+	replay := s.doContext(ctx, http.MethodGet, "/api/config", map[string]string{"Cookie": cookie}, "")
 	switch {
 	case replay.err != nil:
 		return finding("AUTH-010", SevInfo, StatusError,
@@ -1088,7 +1094,7 @@ func (s *Scanner) csrfTokenFinding(id, token, sent string) Finding {
 		return finding(id, SevInfo, StatusSkip,
 			"no authenticated session to test the CSRF token gate: "+s.noSessionReason()+".")
 	}
-	hdr := map[string]string{"Cookie": "kula_session=" + s.session, "Origin": s.base.Scheme + "://" + s.base.Host}
+	hdr := map[string]string{"Cookie": s.session, "Origin": s.base.Scheme + "://" + s.base.Host}
 	if token != "" {
 		hdr["X-CSRF-Token"] = token
 	}
@@ -1774,7 +1780,7 @@ func (s *Scanner) apiHeaders() (map[string]string, bool) {
 		return nil, true
 	}
 	if s.ensureSession() {
-		return map[string]string{"Cookie": "kula_session=" + s.session}, true
+		return map[string]string{"Cookie": s.session}, true
 	}
 	return nil, false
 }

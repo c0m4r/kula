@@ -158,6 +158,10 @@ per-application reducer branches.
   or `Referer` is the request's own only with the `https` scheme: the `http://` page of the
   same host and port is one anybody on the network can serve. Compare origins through
   `sameOrigin` only (`TestOriginOverHTTPSMustBeHTTPS`, `TestSameOrigin`).
+- Over HTTPS the session cookie is `__Host-kula_session` (`__Secure-` with a base path), which no
+  `http://` page can set, and Kula reads no other name there. Take a request's session from its
+  cookies through `cookieSessionToken` only, so that auth and the CSRF token go by the same one
+  (`TestSessionCookieAnotherServiceCannotReplace`).
 - With `web.tls` on, a restart drops the sessions whose cookie was issued without `Secure`
   (`TestLoadSessionsDropsThoseIssuedInTheClearBehindTLS`). A login issues its session through
   `CreateSessionFor`, with the flag its cookie carries.

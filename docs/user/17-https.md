@@ -46,8 +46,9 @@ certificate outside its validity dates is still presented, with a `Security Warn
 log: a clock that is wrong at boot must not keep Kula down, and clients refuse such a
 certificate anyway.
 
-Over HTTPS, Kula sets the session cookie's `Secure` flag, without `trust_proxy`, which stays for
-a proxy in front. A session signed in before, over plain HTTP, has a cookie without it, which
+Over HTTPS, Kula sets the session cookie's `Secure` flag and gives it a
+[name browsers protect](07-authentication.md#cookie-name-and-flags), without `trust_proxy`,
+which stays for a proxy in front. A session signed in before, over plain HTTP, has a cookie without it, which
 browsers send to `http://` too, in the clear. The restart that turns `web.tls` on drops those
 sessions, and their users sign in once more:
 

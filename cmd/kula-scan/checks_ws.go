@@ -122,7 +122,7 @@ func runWSChecks(s *Scanner) []Finding {
 	if s.authEnabled {
 		if s.ensureSession() {
 			hdr = http.Header{}
-			hdr.Set("Cookie", "kula_session="+s.session)
+			hdr.Set("Cookie", s.session)
 		} else {
 			canTestOrigin = false
 		}

@@ -72,7 +72,7 @@ func (s *Scanner) chatAccess() (map[string]string, Status, string) {
 		return nil, StatusSkip, "the AI assistant is not enabled (/api/config says ollama_enabled is false)."
 	}
 	if s.authEnabled {
-		hdr["Cookie"] = "kula_session=" + s.session
+		hdr["Cookie"] = s.session
 		if s.csrf != "" {
 			hdr["X-CSRF-Token"] = s.csrf
 		}

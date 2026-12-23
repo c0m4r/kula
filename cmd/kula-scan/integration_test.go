@@ -287,15 +287,15 @@ func realPostures(slow bool) []realPosture {
 			}},
 		},
 		{
-			// Every safeguard holds over HTTPS and HTTP/2, the Secure cookie
+			// Every safeguard holds over HTTPS and HTTP/2, the session cookie
 			// (AUTH-009), the bound on HTTP/2 streams (TLS-008), the scheme of
 			// an origin (CSRF-005, WS-003) and HSTS (HDR-008, web.tls.hsts)
-			// included. With the redirect off, plain HTTP on the port gets
+			// included, under a base path, where the cookie has another name. With the redirect off, plain HTTP on the port gets
 			// net/http's 400 at once (TLS-007, DOS-PLAINSLOW, DOS-PLAINBOMB),
 			// and a silent connection waits out the handshake's timeout
 			// (DOS-SILENT).
 			name: "web.tls redirect_http off",
-			kula: realKulaSetup{auth: true, metrics: true, ai: true, tls: true, redirectOff: true, hsts: true},
+			kula: realKulaSetup{auth: true, metrics: true, ai: true, tls: true, redirectOff: true, hsts: true, basePath: "/kula"},
 			scans: []realScan{{
 				name: "-aggressive -fuzz, every TLS posture expected",
 				args: func(_ *testing.T, k *realKula) []string {

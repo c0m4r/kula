@@ -283,8 +283,8 @@ Key points:
   connections; each must be at least 1 while the web server is enabled. They also raise the
   limit on [open connections](#open-connections).
 - **`trust_proxy`** believes two headers from a reverse proxy: `X-Forwarded-Proto: https`
-  (sets the `Secure` cookie flag and, without `web.tls`,
-  [HSTS](17-https.md#hsts)) and the rightmost `X-Forwarded-For` address (of the
+  (sets the `Secure` cookie flag, [the cookie's name](07-authentication.md#cookie-name-and-flags)
+  and, without `web.tls`, [HSTS](17-https.md#hsts)) and the rightmost `X-Forwarded-For` address (of the
   header's last line), which becomes the client IP for the login, WebSocket and AI-chat limits
   and the access log; a value that is not an address counts as the proxy's own. Enable it only
   when every request reaches Kula through that proxy, and have the proxy set the header (nginx:
@@ -375,9 +375,10 @@ self-signed certificate, a CA's certificate or Docker:
   [near its end](17-https.md#when-the-certificate-ends). Keep both files, and nothing else, in a directory of their
   own, readable by Kula's user: the sandbox opens that directory for reading, which lets Kula
   read a file renamed into it ([why](17-https.md#renewal-without-a-restart)).
-- **The session cookie's `Secure` flag** follows by itself; `trust_proxy` is only for a proxy
-  in front. The restart that turns `web.tls` on drops the sessions signed in over plain HTTP,
-  whose cookies lack it: their users sign in again.
+- **The session cookie's `Secure` flag and [name](07-authentication.md#cookie-name-and-flags)**
+  follow by themselves; `trust_proxy` is only for a proxy in front. The restart that turns
+  `web.tls` on drops the sessions signed in over plain HTTP, whose cookies lack the flag: their
+  users sign in again.
 - **Failed handshakes**, which anyone who reaches the port can cause, are logged only at
   `web.logging.level: debug`.
 

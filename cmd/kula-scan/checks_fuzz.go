@@ -1022,7 +1022,7 @@ func runFuzzBody(s *Scanner) []Finding {
 		hdr := map[string]string{"Content-Type": "application/json", "Origin": origin}
 		if s.loggedIn {
 			// Behind auth the chat needs the session, and CSRF its token.
-			hdr["Cookie"] = "kula_session=" + s.session
+			hdr["Cookie"] = s.session
 			hdr["X-CSRF-Token"] = s.csrf
 		}
 		chat := s.postFuzzBodies("/api/ollama/chat", chatFuzzBodies(), hdr)
@@ -1181,7 +1181,7 @@ func runFuzzMethods(s *Scanner) []Finding {
 	var notes []string
 	if s.authEnabled {
 		if s.ensureSession() {
-			session["Cookie"] = "kula_session=" + s.session
+			session["Cookie"] = s.session
 			session["X-CSRF-Token"] = s.csrf
 		} else {
 			notes = append(notes, "Without a session the API routes stop at the auth gate: "+s.noSessionReason()+".")
@@ -1336,7 +1336,7 @@ func runFuzzWS(s *Scanner) []Finding {
 			return []Finding{finding("FUZZ-WS", SevInfo, StatusSkip,
 				"auth is enabled and no session is available to open a WebSocket: "+s.noSessionReason()+".")}
 		}
-		hdr.Set("Cookie", "kula_session="+s.session)
+		hdr.Set("Cookie", s.session)
 	}
 	hdr.Set("Origin", s.base.Scheme+"://"+s.base.Host)
 

@@ -142,7 +142,9 @@ class Session:
         expect(r.status == 200, f"login as {username}: HTTP {r.status} {r.text()[:80]}")
         self.set_cookie = r.headers.get("Set-Cookie", "")
         cookie = self.set_cookie.split(";", 1)[0]
-        expect(cookie.startswith("kula_session="), "no kula_session cookie")
+        # Over HTTPS under a base path the name has a prefix.
+        name = "__Secure-kula_session" if base == PROXY else "kula_session"
+        expect(cookie.startswith(f"{name}="), f"no {name} cookie: {self.set_cookie}")
         self.headers = {
             "Cookie": cookie,
             "Origin": origin,
@@ -406,7 +408,7 @@ def reverse_proxy() -> None:
         expect(r.status == 200, f"HTTP {r.status}")
         expect(r.headers.get("Strict-Transport-Security"), "no HSTS header")
         websocket_frame(PROXY, s)
-        return "Secure cookie, HSTS and WebSocket through X-Forwarded-Proto"
+        return "protected cookie, HSTS and WebSocket through X-Forwarded-Proto"
 
     check(
         "second account (viewer): login, API and WebSocket through the proxy",

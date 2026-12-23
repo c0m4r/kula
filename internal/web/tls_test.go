@@ -466,12 +466,12 @@ func TestTLSServesHTTP2WithHSTSAndASecureCookie(t *testing.T) {
 	}
 	var session *http.Cookie
 	for _, c := range resp.Cookies() {
-		if c.Name == "kula_session" {
+		if c.Name == "__Host-kula_session" {
 			session = c
 		}
 	}
 	if session == nil || !session.Secure || !session.HttpOnly || session.SameSite != http.SameSiteStrictMode {
-		t.Fatalf("session cookie over HTTPS = %+v, want Secure, HttpOnly and SameSite=Strict", session)
+		t.Fatalf("session cookie over HTTPS = %+v, want __Host-kula_session, Secure, HttpOnly and SameSite=Strict", session)
 	}
 	// The session remembers that its cookie is a Secure one: a restart
 	// behind TLS keeps it.

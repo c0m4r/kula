@@ -10,8 +10,9 @@ cookie**, the **`Host` name**, **base paths** and **Unix sockets**.
 ## TLS termination at a proxy
 
 Terminate TLS at the proxy and forward to Kula over plain HTTP (or a Unix socket). To make
-Kula's session cookies set the `Secure` flag and emit [HSTS](17-https.md#hsts), tell it the
-upstream is HTTPS:
+Kula's session cookies set the `Secure` flag, give them the
+[name browsers protect](07-authentication.md#cookie-name-and-flags) and emit
+[HSTS](17-https.md#hsts), tell it the upstream is HTTPS:
 
 ```yaml
 web:
@@ -19,8 +20,8 @@ web:
   trust_proxy: true    # honor X-Forwarded-Proto and X-Forwarded-For from the proxy
 ```
 
-Then have the proxy send `X-Forwarded-Proto: https` and `X-Forwarded-For`, as the nginx
-examples below do. Without `trust_proxy`, Kula ignores both headers (so a client can't spoof
+Then have the proxy send `X-Forwarded-Proto: https` and `X-Forwarded-For` for every path, as
+the nginx examples below do. Without `trust_proxy`, Kula ignores both headers (so a client can't spoof
 them).
 
 With `trust_proxy` on, a client that reaches Kula's port directly sends its own

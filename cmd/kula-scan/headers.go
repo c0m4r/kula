@@ -47,8 +47,8 @@ func parseExtraHeaders(specs []string) ([]extraHeader, error) {
 		if why := reservedHeader(name); why != "" {
 			return nil, fmt.Errorf("-H %s: %s", name, why)
 		}
-		if name == "Cookie" && carriesSessionCookie(value) {
-			return nil, errors.New("-H Cookie: it carries a kula_session cookie; the scanner's session comes from -username and the password (-password or " + passwordEnv + "), and the auth probes send session cookies of their own")
+		if session := sessionCookieIn(value); name == "Cookie" && session != "" {
+			return nil, errors.New("-H Cookie: it carries a " + session + " cookie; the scanner's session comes from -username and the password (-password or " + passwordEnv + "), and the auth probes send session cookies of their own")
 		}
 		out = append(out, extraHeader{name: name, value: value})
 	}
@@ -89,16 +89,16 @@ func reservedHeader(name string) string {
 	return ""
 }
 
-// carriesSessionCookie reports whether a Cookie header value has a
-// kula_session cookie among its "name=value" pairs.
-func carriesSessionCookie(value string) bool {
+// sessionCookieIn returns the name of Kula's session cookie among the
+// "name=value" pairs of a Cookie header value, or "" when it has none.
+func sessionCookieIn(value string) string {
 	for pair := range strings.SplitSeq(value, ";") {
 		name, _, _ := strings.Cut(pair, "=")
-		if strings.TrimSpace(name) == "kula_session" {
-			return true
+		if name = strings.TrimSpace(name); slices.Contains(sessionCookieNames, name) {
+			return name
 		}
 	}
-	return false
+	return ""
 }
 
 // extraHeaderNames lists the -H header names, each once, for the report.

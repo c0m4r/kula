@@ -163,7 +163,9 @@ sudo chown -R kula:kula /var/lib/kula/tls
 **You are signed out after turning `web.tls` on** (`Dropped N session(s) issued over plain
 HTTP, before web.tls was on: …` in the log): a session signed in over plain HTTP has a cookie
 without `Secure`, which browsers also send in the clear, so Kula does not keep it. Sign in once
-more.
+more. The upgrade to 0.23.0 does the same behind a proxy that serves HTTPS (`trust_proxy`),
+without a line in the log: the session cookie has
+[another name](07-authentication.md#cookie-name-and-flags) there now.
 
 **The browser warns about the certificate** (`NET::ERR_CERT_AUTHORITY_INVALID`,
 `SEC_ERROR_UNKNOWN_ISSUER`, and the like): with neither `cert` nor `key`, Kula presents a

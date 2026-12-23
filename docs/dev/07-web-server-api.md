@@ -186,8 +186,9 @@ A handshake must finish within `net/http`'s TLS handshake timeout, the shorter o
 `redirect_http`, the client has first had up to 10 s to send its first byte.
 
 Over TLS (`requestIsHTTPS`: `r.TLS != nil`, or a trusted `X-Forwarded-Proto: https`) the session
-cookie gets `Secure`, and `CreateSessionFor` records that on the session (`secure`, saved in
-`sessions.json`). With `web.tls`, `NewServer` sets `auth.secureOnly`, and `LoadSessions` drops
+cookie gets `Secure` and a protected name (`sessionCookieName`;
+[Security Model](08-security.md#sessions)), and `CreateSessionFor` records the flag on the
+session (`secure`, saved in `sessions.json`). With `web.tls`, `NewServer` sets `auth.secureOnly`, and `LoadSessions` drops
 every saved session without it, logging `Dropped N session(s) issued over plain HTTP, …`: a
 cookie without `Secure` is also sent to `http://`, in the clear. `sendsHSTS` decides
 `Strict-Transport-Security` (`max-age=31536000; includeSubDomains`, under

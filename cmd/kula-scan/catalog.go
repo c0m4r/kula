@@ -108,7 +108,7 @@ var catalog = []catalogEntry{
 	{"AUTH-008", "auth", ModeDefault, "Session cookie SameSite",
 		"The session cookie sets a SameSite attribute."},
 	{"AUTH-009", "auth", ModeDefault, "Session cookie Secure over TLS",
-		"Over HTTPS, the session cookie is Secure."},
+		"Over HTTPS, the session cookie is Secure and has the __Host- or __Secure- prefix, with which browsers take it from https:// pages only; one without the prefix warns."},
 	{"AUTH-010", "auth", ModeDefault, "Logout revokes the session",
 		"After the scan's closing logout, its session cookie no longer authenticates (401)."},
 

@@ -121,7 +121,7 @@ Generate each user's hash with `./kula hash-password`.
   password signs its sessions out. A run with auth disabled restores none and leaves the file
   empty, and `/api/login` answers `404` while auth is off.
 
-### Cookie flags
+### Cookie name and flags
 
 Session cookies are `HttpOnly` and `SameSite=Strict`. The `Secure` flag is set automatically
 when Kula serves HTTPS itself ([`web.tls`](04-configuration.md#webtls)), or when `trust_proxy`
@@ -130,10 +130,20 @@ for cross-origin access, cookies switch to `SameSite=None; Secure`.) The restart
 `web.tls` on drops the sessions signed in before, over plain HTTP, whose cookies lack `Secure`:
 everyone signs in once more ([details](17-https.md)).
 
+The cookie is called `kula_session` over plain HTTP. Over HTTPS, known the same way as for
+`Secure`, it is `__Host-kula_session`, or `__Secure-kula_session` with a `base_path`, and Kula
+reads the session under no other name. Cookies ignore scheme and port, so any `http://` page
+under Kula's host name, such as another service on another port, can set a `kula_session` of
+its own, which would lock you out or put you in somebody else's session. Browsers take a name
+with one of these prefixes from an `https://` page only. Before 0.23.0 the name was
+`kula_session` everywhere: behind a proxy that serves HTTPS, everyone signs in once more after
+the upgrade.
+
 ## Bearer token API access
 
 Authenticated API clients can send the session token in the `Authorization` header instead of
-a cookie. The token is the value of the `kula_session` cookie that `POST /api/login` sets:
+a cookie. The token is the value of the session cookie that `POST /api/login` sets
+([its name](#cookie-name-and-flags) depends on HTTPS):
 
 ```
 Authorization: Bearer <session-token>

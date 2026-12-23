@@ -2,6 +2,7 @@ package web
 
 import (
 	"context"
+	"crypto/tls"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -1192,5 +1193,119 @@ func TestLoadSessionsDropsThoseIssuedInTheClearBehindTLS(t *testing.T) {
 	}
 	if plain := hostTestServer(t, nil); plain.auth.secureOnly {
 		t.Error("a server without web.tls drops sessions issued in the clear")
+	}
+}
+
+// TestSessionCookieAnotherServiceCannotReplace: cookies ignore scheme and
+// port, so any http:// page under Kula's host name can set one called
+// kula_session, for a longer path too, which browsers send first. Over HTTPS
+// the session's has a name browsers take from https:// only, and the other
+// one neither shuts its user out nor signs anybody in.
+func TestSessionCookieAnotherServiceCannotReplace(t *testing.T) {
+	params := config.Argon2Config{Time: 1, Memory: 8, Threads: 1}
+	for _, tc := range []struct {
+		name     string
+		tls      bool   // on Kula's own HTTPS listener
+		proxy    bool   // web.trust_proxy
+		proto    string // the request's X-Forwarded-Proto
+		basePath string
+		cookie   string // the name of the cookie a login sets
+	}{
+		{"plain HTTP", false, false, "", "", "kula_session"},
+		{"web.tls", true, false, "", "", "__Host-kula_session"},
+		{"web.tls under a base path", true, false, "", "/kula", "__Secure-kula_session"},
+		{"a trusted proxy over HTTPS", false, true, "https", "", "__Host-kula_session"},
+		{"a trusted proxy over HTTPS, a base path", false, true, "https", "/kula", "__Secure-kula_session"},
+		{"a trusted proxy over HTTP", false, true, "http", "", "kula_session"},
+		{"a proxy that is not trusted", false, false, "https", "", "kula_session"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := hostTestServer(t, func(cfg *config.WebConfig) {
+				cfg.TLS.Enabled, cfg.TrustProxy, cfg.BasePath = tc.tls, tc.proxy, tc.basePath
+				cfg.Auth.Enabled, cfg.Auth.Username, cfg.Auth.PasswordSalt, cfg.Auth.Argon2 = true, "admin", "salt", params
+				cfg.Auth.PasswordHash = HashPassword("secret", "salt", params)
+			})
+			h := srv.buildHandler()
+			send := func(method, path, body, cookies, csrf, proto string) *http.Response {
+				req := httptest.NewRequest(method, "http://kula.test"+tc.basePath+path, strings.NewReader(body))
+				if tc.tls {
+					req.TLS = &tls.ConnectionState{Version: tls.VersionTLS13}
+				}
+				req.Header.Set("Origin", "https://kula.test")
+				for name, value := range map[string]string{"Cookie": cookies, "X-CSRF-Token": csrf, "X-Forwarded-Proto": proto} {
+					if value != "" {
+						req.Header.Set(name, value)
+					}
+				}
+				rec := httptest.NewRecorder()
+				h.ServeHTTP(rec, req)
+				return rec.Result()
+			}
+			get := func(cookies string) int {
+				return send(http.MethodGet, "/api/i18n?lang=en", "", cookies, "", tc.proto).StatusCode
+			}
+			issued := func(resp *http.Response) *http.Cookie {
+				t.Helper()
+				cookies := resp.Cookies()
+				if resp.StatusCode != http.StatusOK || len(cookies) != 1 {
+					t.Fatalf("answered %d with the cookies %v, want 200 and the session's", resp.StatusCode, cookies)
+				}
+				// What the prefixes demand, or the browser refuses the cookie.
+				protected := tc.cookie != "kula_session"
+				if c := cookies[0]; c.Name != tc.cookie || c.Secure != protected || c.Path != tc.basePath+"/" || c.Domain != "" {
+					t.Errorf("the session cookie is %q, want %s, Secure %t, Path=%s/ and no Domain", c.Raw, tc.cookie, protected, tc.basePath)
+				}
+				return cookies[0]
+			}
+
+			login := send(http.MethodPost, "/api/login", `{"username":"admin","password":"secret"}`, "", "", tc.proto)
+			own := issued(login)
+			var body struct {
+				CSRFToken string `json:"csrf_token"`
+			}
+			if err := json.NewDecoder(login.Body).Decode(&body); err != nil {
+				t.Fatal(err)
+			}
+			session := own.Name + "=" + own.Value
+			other, err := srv.auth.CreateSession("admin")
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			if got := get(session); got != http.StatusOK {
+				t.Errorf("the session's own cookie: %d, want 200", got)
+			}
+			if got := get("kula_session=planted; " + session); got != http.StatusOK {
+				t.Errorf("a planted kula_session ahead of it shuts the user out: %d, want 200", got)
+			}
+			sameName := own.Name + "=planted; " + session
+			if got := get(sameName); got != http.StatusOK {
+				t.Errorf("a cookie of the same name ahead of it shuts the user out: %d, want 200", got)
+			}
+			// Plain HTTP has no name to tell them apart by.
+			want := http.StatusUnauthorized
+			if own.Name == "kula_session" {
+				want = http.StatusOK
+			}
+			if got := get("kula_session=" + other); got != want {
+				t.Errorf("another session under the name kula_session: %d, want %d", got, want)
+			}
+			// A proxy may send X-Forwarded-Proto for the page and not for /ws.
+			if tc.proxy {
+				if got := send(http.MethodGet, "/api/i18n?lang=en", "", session, "", "").StatusCode; got != http.StatusOK {
+					t.Errorf("the session's cookie without X-Forwarded-Proto: %d, want 200", got)
+				}
+			}
+			// The CSRF token asked for is that of the session signed in.
+			if got := send(http.MethodPost, "/api/logout", "", sameName, "", tc.proto).StatusCode; got != http.StatusForbidden {
+				t.Errorf("a logout without the CSRF token: %d, want 403", got)
+			}
+			if cleared := issued(send(http.MethodPost, "/api/logout", "", sameName, body.CSRFToken, tc.proto)); cleared.Value != "" || cleared.MaxAge >= 0 {
+				t.Errorf("logout sent the cookie %q, which does not clear it", cleared.Raw)
+			}
+			if got := get(session); got != http.StatusUnauthorized {
+				t.Errorf("the session's cookie after the logout: %d, want 401", got)
+			}
+		})
 	}
 }

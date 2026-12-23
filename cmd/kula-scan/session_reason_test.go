@@ -118,3 +118,26 @@ func TestSameSiteIsNamedNotNumbered(t *testing.T) {
 		}
 	}
 }
+
+// TestSecureCookieNeedsItsPrefixToo: over HTTPS, AUTH-009 fails a session
+// cookie that is not Secure, and warns of one that is but has a name any
+// http:// page under the host name can set too.
+func TestSecureCookieNeedsItsPrefixToo(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		secure   bool
+		status   Status
+		severity Severity
+	}{
+		{"kula_session", false, StatusFail, SevHigh},
+		{"kula_session", true, StatusWarn, SevLow},
+		{"__Host-kula_session", true, StatusPass, SevMedium},
+		{"__Secure-kula_session", true, StatusPass, SevMedium},
+	} {
+		s := &Scanner{https: true, loginCookie: &http.Cookie{Name: tc.name, Value: "tok", Secure: tc.secure}}
+		f, _ := byID(cookieAttributeFindings(s), "AUTH-009")
+		if f.Status != tc.status || f.Severity != tc.severity || (f.Remediation == "") != (tc.status == StatusPass) {
+			t.Errorf("%s, Secure %t: AUTH-009 = %s %s, fix %q; want %s %s", tc.name, tc.secure, f.Status, f.Severity, f.Remediation, tc.status, tc.severity)
+		}
+	}
+}

@@ -135,6 +135,7 @@ func NewServer(cfg config.WebConfig, global config.GlobalConfig, c *collector.Co
 			},
 		},
 	}
+	srv.auth.basePath = cfg.BasePath
 	if cfg.TLS.Enabled {
 		// Every session is issued over HTTPS from here on: one restored from
 		// before, whose cookie lacks Secure, is not kept.
@@ -1355,7 +1356,7 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 	// Secure is set conditionally (above) so kula also works over plain HTTP on a LAN; not a hardcoded false.
 	// nosemgrep: cookie-missing-secure
 	http.SetCookie(w, &http.Cookie{
-		Name:     "kula_session",
+		Name:     s.auth.sessionCookieName(r),
 		Value:    token,
 		Path:     cookiePath(s.cfg.BasePath),
 		HttpOnly: true,
@@ -1380,9 +1381,8 @@ func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {
 
 	// Revoke every session the request presents: the cookie a browser sends
 	// and the bearer token an API client sends.
-	cookie, err := r.Cookie("kula_session")
-	if err == nil && cookie.Value != "" {
-		s.auth.RevokeSession(cookie.Value)
+	for _, token := range s.auth.sessionCookies(r) {
+		s.auth.RevokeSession(token)
 	}
 	if token := bearerToken(r); token != "" {
 		s.auth.RevokeSession(token)
@@ -1393,7 +1393,7 @@ func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {
 	// Secure is set conditionally (above) so kula also works over plain HTTP on a LAN; not a hardcoded false.
 	// nosemgrep: cookie-missing-secure
 	http.SetCookie(w, &http.Cookie{
-		Name:     "kula_session",
+		Name:     s.auth.sessionCookieName(r),
 		Value:    "",
 		Path:     cookiePath(s.cfg.BasePath),
 		HttpOnly: true,

@@ -88,6 +88,9 @@ loopback port and a certificate from a test CA. The listener must:
   session cookie recorded as issued over HTTPS, and HTTP/1.1 to a client that asks only for it
   (`TestTLSServesHTTP2WithHSTSAndASecureCookie`), and the live stream over `wss`
   (`TestTLSWebSocket`);
+- keep a user signed in whatever `kula_session` another service on the host name has set, on
+  Kula's own TLS listener and behind a trusted proxy, with and without a base path
+  (`TestSessionCookieAnotherServiceCannotReplace`);
 - warn at a start with auth on that serves other hosts without HTTPS, and only then
   (`TestPasswordsOverPlainHTTPAreWarnedOf`);
 - send `Strict-Transport-Security` only with `web.tls.hsts` and security headers on, never by

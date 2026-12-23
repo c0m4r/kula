@@ -209,7 +209,7 @@ func runWSFloodCheck(s *Scanner) []Finding {
 				"auth is enabled and no session is available to open WebSocket connections: "+s.noSessionReason()+".")}
 		}
 		hdr = http.Header{}
-		hdr.Set("Cookie", "kula_session="+s.session)
+		hdr.Set("Cookie", s.session)
 	}
 
 	const attempts = 12 // default per-IP limit is 5

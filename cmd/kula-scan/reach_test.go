@@ -533,6 +533,8 @@ func TestBadExtraHeadersAreUsageErrors(t *testing.T) {
 		{"Cookie: kula_session=s3cret", "-H Cookie: it carries a kula_session cookie; the scanner's session comes from -username"},
 		{"Cookie: gw=s3cret;kula_session=s3cret", "kula_session"},
 		{"Cookie: gw=s3cret; kula_session = s3cret; other=1", "kula_session"},
+		{"Cookie: __Host-kula_session=s3cret", "it carries a __Host-kula_session cookie"},
+		{"Cookie: gw=1; __Secure-kula_session=s3cret", "it carries a __Secure-kula_session cookie"},
 	} {
 		code, stdout, stderr := runCaptured(t, "-H", "X-Fine: 1", "-H", c.header, "http://kula-scan.invalid")
 		if code != exitUsage || stdout != "" {

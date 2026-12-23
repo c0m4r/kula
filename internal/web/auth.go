@@ -36,6 +36,7 @@ type AuthManager struct {
 	Limiter     *RateLimiter
 	UserLimiter *RateLimiter
 	trustProxy  bool
+	basePath    string // web.base_path, which decides the session cookie's name
 	security    config.SecurityConfig
 	// secureOnly makes LoadSessions drop a session whose cookie was issued
 	// without the Secure flag. Set with web.tls on, where every new session
@@ -513,6 +514,64 @@ func (a *AuthManager) RevokeSession(token string) {
 	delete(a.sessions, hashedToken)
 }
 
+// Names of the session cookie. Cookies ignore scheme and port, so a page
+// served over http:// under Kula's host name, by another service on it or a
+// machine in the middle, can set one of the same name, which the browser may
+// send ahead of Kula's own. A browser takes a name with one of the prefixes
+// from https:// only, and __Host- also only for the whole host (Path=/),
+// which web.base_path is not.
+const (
+	sessionCookie       = "kula_session" // over plain HTTP
+	sessionCookieHost   = "__Host-" + sessionCookie
+	sessionCookieSecure = "__Secure-" + sessionCookie
+)
+
+// sessionCookieName returns the name of the session cookie issued to r.
+func (a *AuthManager) sessionCookieName(r *http.Request) string {
+	if !requestIsHTTPS(r, a.trustProxy) {
+		return sessionCookie
+	}
+	return a.protectedCookieName()
+}
+
+func (a *AuthManager) protectedCookieName() string {
+	if a.basePath == "" {
+		return sessionCookieHost
+	}
+	return sessionCookieSecure
+}
+
+// sessionCookies returns the values of the session cookies r carries. Over
+// HTTPS only those under the protected name count: one named kula_session may
+// be anybody's. A request not known to be over HTTPS may still carry a
+// protected one, first here, when a proxy sends X-Forwarded-Proto for some
+// paths and not for others. There can be several of one name, each set for
+// another path.
+func (a *AuthManager) sessionCookies(r *http.Request) []string {
+	cookies := r.CookiesNamed(a.protectedCookieName())
+	if !requestIsHTTPS(r, a.trustProxy) {
+		cookies = append(cookies, r.CookiesNamed(sessionCookie)...)
+	}
+	tokens := make([]string, len(cookies))
+	for i, c := range cookies {
+		tokens[i] = c.Value
+	}
+	return tokens
+}
+
+// cookieSessionToken returns the token of the session r's cookies
+// authenticate, or "" if none does. AuthMiddleware and CSRFMiddleware both go
+// by it: were they to look at different cookies, a request could pass as one
+// session without that session's CSRF token.
+func (a *AuthManager) cookieSessionToken(r *http.Request) string {
+	for _, token := range a.sessionCookies(r) {
+		if a.ValidateSession(token) {
+			return token
+		}
+	}
+	return ""
+}
+
 // authenticatedSessionToken returns the session token that authenticates r, or
 // "" if none does. The cookie is tried first and the Authorization bearer token
 // second, so a stale cookie alongside a valid header still authenticates.
@@ -522,8 +581,8 @@ func (a *AuthManager) RevokeSession(token string) {
 // side effect it has anywhere else: a successful check slides the session's idle
 // expiry forward, bounded by session_max_lifetime.
 func (a *AuthManager) authenticatedSessionToken(r *http.Request) string {
-	if cookie, err := r.Cookie("kula_session"); err == nil && a.ValidateSession(cookie.Value) {
-		return cookie.Value
+	if token := a.cookieSessionToken(r); token != "" {
+		return token
 	}
 	if token := bearerToken(r); token != "" && a.ValidateSession(token) {
 		return token
@@ -843,17 +902,13 @@ func (a *AuthManager) CSRFMiddleware(next http.Handler) http.Handler {
 
 			// 2. Synchronizer Token Validation (Only if Auth is enabled and request is authenticated)
 			if a.cfg.Enabled {
-				cookie, err := r.Cookie("kula_session")
-				if err == nil {
-					// We verify if this session requires CSRF token matching.
-					// We only enforce the token check if it's a valid session.
-					if a.ValidateSession(cookie.Value) {
-						expectedToken := a.GetCSRFToken(cookie.Value)
-						providedToken := r.Header.Get("X-CSRF-Token")
-						if expectedToken == "" || subtle.ConstantTimeCompare([]byte(expectedToken), []byte(providedToken)) != 1 {
-							jsonError(w, "invalid csrf token", http.StatusForbidden)
-							return
-						}
+				// Only a valid session of a cookie requires the CSRF token.
+				if token := a.cookieSessionToken(r); token != "" {
+					expectedToken := a.GetCSRFToken(token)
+					providedToken := r.Header.Get("X-CSRF-Token")
+					if expectedToken == "" || subtle.ConstantTimeCompare([]byte(expectedToken), []byte(providedToken)) != 1 {
+						jsonError(w, "invalid csrf token", http.StatusForbidden)
+						return
 					}
 				}
 			}

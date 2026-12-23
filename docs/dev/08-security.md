@@ -50,11 +50,21 @@ wire.
   cannot outlive its session.
 - **Bearer token** accepted in the `Authorization` header wherever the cookie is
   (`authenticatedSessionToken`, cookie first): protected routes, `/ws`, `/api/auth/status`;
-  `/api/logout` revokes both. CSRF tokens are checked only for cookie sessions.
+  `/api/logout` revokes both. CSRF tokens are checked only for cookie sessions, for the very
+  session the cookies authenticate (`cookieSessionToken`).
 - **Housekeeping** (`Server.housekeep`) purges expired sessions every 5 minutes.
 - **Cookie flags:** `HttpOnly`, `SameSite=Strict`, and `Secure` (conditional on TLS, i.e.
   [`web.tls`](#https-webtls), or trusted `X-Forwarded-Proto: https`). With `allowed_origins`,
   cookies switch to `SameSite=None; Secure`.
+- **Cookie name:** `kula_session` over plain HTTP; over HTTPS (`requestIsHTTPS`)
+  `__Host-kula_session`, or `__Secure-kula_session` with `base_path`, whose `Path` the first
+  does not allow. Cookies ignore scheme and port, so any `http://` page under the host name can
+  set a `kula_session`, and one with a longer `Path` is sent first. That shut a user out after a
+  login that succeeded, or, with a session of the attacker's, signed them in as somebody else.
+  Browsers take the prefixed names from `https://` only, and over HTTPS Kula reads no other
+  (`sessionCookies`). A request not known to be over HTTPS may carry either name, as a proxy may
+  send `X-Forwarded-Proto` for some paths only. Of several cookies of one name, the first valid
+  one counts (`TestSessionCookieAnotherServiceCannotReplace`).
 - **Auth without HTTPS** is logged as a `Security Warning` at startup when a listener is bound
   to more than loopback, with neither `web.tls` nor `trust_proxy`
   (`TestPasswordsOverPlainHTTPAreWarnedOf`).
@@ -187,8 +197,8 @@ settings.
   reason `writeJSON` does not log a write that failed: a `HEAD` over HTTP/2 fails one with
   every JSON answer past 4 KiB.
 - **Scheme-dependent behavior follows `r.TLS`** (`requestIsHTTPS`), as for a trusted
-  `X-Forwarded-Proto: https`: the cookie's `Secure` flag, and the `https` an `Origin` must have
-  ([CSRF](#csrf-protection)). With `allowed_origins`, the startup warning that cross-origin
+  `X-Forwarded-Proto: https`: the cookie's `Secure` flag and name, and the `https` an `Origin`
+  must have ([CSRF](#csrf-protection)). With `allowed_origins`, the startup warning that cross-origin
   cookies need HTTPS is not logged when `web.tls` is on.
 - **HSTS only when asked** (`web.tls.hsts`, default off; `sendsHSTS`). A browser that trusts
   the certificate and gets `Strict-Transport-Security: max-age=31536000; includeSubDomains`

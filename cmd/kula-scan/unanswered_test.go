@@ -40,7 +40,7 @@ func TestAPassNeedsEveryRequestAnswered(t *testing.T) {
 		{"AUTH-001", runAuthChecks, func(r *http.Request) bool {
 			return r.URL.Path == "/api/history" && r.Header.Get("Cookie") == ""
 		}, "/api/history"},
-		{"AUTH-002", runAuthChecks, func(r *http.Request) bool { return r.Header.Get("Cookie") == "kula_session=deadbeef" }, `"deadbeef"`},
+		{"AUTH-002", runAuthChecks, func(r *http.Request) bool { return r.Header.Get("Cookie") == forgedSession("deadbeef") }, `"deadbeef"`},
 		{"CSRF-002", runCSRFChecks, func(r *http.Request) bool {
 			return r.URL.Path == "/api/logout" && r.Header.Get("Referer") != ""
 		}, "Referer: https://evil.example/"},
@@ -90,7 +90,7 @@ func TestAuthRoutesNeedEveryAnswer(t *testing.T) {
 			_, _ = w.Write([]byte(`{"auth_required":true,"authenticated":false}`))
 		case r.URL.Path == "/api/current" && r.Header.Get("Cookie") == "":
 			w.WriteHeader(http.StatusUnauthorized)
-		case r.URL.Path == "/api/i18n" && r.Header.Get("Cookie") == "kula_session=deadbeef":
+		case r.URL.Path == "/api/i18n" && r.Header.Get("Cookie") == forgedSession("deadbeef"):
 			w.WriteHeader(http.StatusUnauthorized)
 		default:
 			dropConnection(w)

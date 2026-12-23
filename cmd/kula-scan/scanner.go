@@ -229,7 +229,7 @@ type Scanner struct {
 	hostRefused bool
 
 	// Populated by ensureSession() when credentials are supplied and valid.
-	session     string       // kula_session cookie value
+	session     string       // the session cookie as a Cookie header has it, name=value
 	csrf        string       // csrf_token returned by login
 	loginCookie *http.Cookie // the Set-Cookie issued at login, for attribute inspection
 	loggedIn    bool
@@ -638,7 +638,7 @@ func (s *Scanner) authedHeaders(csrf bool) map[string]string {
 	if s.session == "" {
 		return nil
 	}
-	h := map[string]string{"Cookie": "kula_session=" + s.session}
+	h := map[string]string{"Cookie": s.session}
 	if csrf && s.csrf != "" {
 		h["X-CSRF-Token"] = s.csrf
 	}
@@ -1270,6 +1270,22 @@ func describeResult(r httpResult) string {
 	return fmt.Sprintf("HTTP %d", r.status)
 }
 
+// sessionCookieNames are the names Kula gives its session cookie: the first
+// over plain HTTP, and over HTTPS the second, or the third under
+// web.base_path. A browser takes those two from https:// pages only.
+var sessionCookieNames = []string{"kula_session", "__Host-kula_session", "__Secure-kula_session"}
+
+// forgedSession returns a Cookie header with value as the session cookie
+// under each of its names: which of them the target reads depends on what it
+// knows of the connection.
+func forgedSession(value string) string {
+	pairs := make([]string, len(sessionCookieNames))
+	for i, name := range sessionCookieNames {
+		pairs[i] = name + "=" + value
+	}
+	return strings.Join(pairs, "; ")
+}
+
 // ensureSession logs in once (lazily) using the supplied credentials and caches
 // the resulting session cookie + CSRF token. It is a no-op without credentials
 // or when auth is disabled. Returns true when an authenticated session exists;
@@ -1308,8 +1324,8 @@ func (s *Scanner) ensureSession() bool {
 		}
 	default:
 		for _, c := range (&http.Response{Header: r.header}).Cookies() {
-			if c.Name == "kula_session" {
-				s.session = c.Value
+			if slices.Contains(sessionCookieNames, c.Name) && c.Value != "" {
+				s.session = c.Name + "=" + c.Value
 				s.loginCookie = c
 			}
 		}
@@ -1605,19 +1621,19 @@ func (s *Scanner) closingContext() (context.Context, context.CancelFunc) {
 }
 
 // logout ends the session ensureSession opened, so a run leaves no session
-// behind on the target, and forgets it. It returns the session token it ended
+// behind on the target, and forgets it. It returns the session cookie it ended
 // and the answer; ok is false when no session was open (none was opened, or
 // a probe ended it: markSessionLost).
-func (s *Scanner) logout(ctx context.Context) (token string, r httpResult, ok bool) {
+func (s *Scanner) logout(ctx context.Context) (cookie string, r httpResult, ok bool) {
 	if !s.loggedIn {
 		return "", httpResult{}, false
 	}
 	headers := s.authedHeaders(true)
 	headers["Origin"] = s.base.Scheme + "://" + s.base.Host
-	token = s.session
+	cookie = s.session
 	r = s.doContext(ctx, http.MethodPost, "/api/logout", headers, "")
 	s.loggedIn, s.session, s.csrf = false, "", ""
-	return token, r, true
+	return cookie, r, true
 }
 
 // markSessionLost records that a probe ended the scan's session: the target

@@ -95,7 +95,8 @@ config: `up` restarts Kula when `config.yaml` changes.
 - `/api/current` with every application: nginx and Apache request rates, PostgreSQL
   connections, MariaDB queries, containers by name with a memory reading each, both custom
   groups; the history, config, system info and translation APIs; a live WebSocket frame;
-- through Caddy: health, then login, API and WebSocket, with a `Secure` cookie and HSTS;
+- through Caddy: health, then login, API and WebSocket, with a `Secure` cookie named
+  `__Secure-kula_session` and HSTS;
 - `/metrics` refusing a scrape without the token and serving every application's series
   with it, and Prometheus scraping it;
 - the logged-in user count, a backup run with all three tiers;
