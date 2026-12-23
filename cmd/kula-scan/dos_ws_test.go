@@ -351,19 +351,24 @@ func TestConnLimitJudgesTheLimitPerAddress(t *testing.T) {
 
 // unreadTarget serves a page of 64 KB over HTTP/2 to at most max requests at
 // once, as Kula does to one address, and answers one more 503 without a body.
-// With body false the page has none. With dies, it accepts no connection any
-// more once it has refused a request. /health is not counted.
-func unreadTarget(t *testing.T, max int64, body, dies bool) *httptest.Server {
+// With body false the page has none. after is what becomes of it once it has
+// refused a request: with "closed" it accepts no connection any more, and with
+// "leaks" it answers every request 503. /health is not counted.
+func unreadTarget(t *testing.T, max int64, body bool, after string) *httptest.Server {
 	t.Helper()
 	var ts *httptest.Server
 	var inProgress atomic.Int64
+	var leaked atomic.Bool
 	page := strings.Repeat("kula ", 64<<10/5)
 	ts = httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
+		case leaked.Load():
+			w.WriteHeader(http.StatusServiceUnavailable)
 		case r.URL.Path == "/health" || !body:
 		case inProgress.Add(1) > max:
 			inProgress.Add(-1)
-			if dies {
+			leaked.Store(after == "leaks")
+			if after == "closed" {
 				_ = ts.Listener.Close()
 			}
 			w.WriteHeader(http.StatusServiceUnavailable)
@@ -383,26 +388,29 @@ func unreadTarget(t *testing.T, max int64, body, dies bool) *httptest.Server {
 // TestUnreadJudgesTheLimitPerAddress: a server that ends the requests past a
 // limit whose answers nobody reads, and serves the address again once they
 // end, passes. One that has them all wait is a WARN, since a correct Kula
-// behind trust_proxy does; one that answers nothing after it FAILs; and where
-// every answer ends at once, no limit was seen. Without HTTP/2 a connection
+// behind trust_proxy does; one that answers nothing after it, or only that it
+// is at its limit, FAILs; and where every answer ends at once, no limit was
+// seen. Without HTTP/2 a connection
 // carries one request, which DOS-CONNLIMIT judges.
 func TestUnreadJudgesTheLimitPerAddress(t *testing.T) {
 	t.Parallel()
 	for _, c := range []struct {
-		name       string
-		max        int64
-		body, dies bool
-		want       Status
-		says       string
+		name  string
+		max   int64
+		body  bool
+		after string
+		want  Status
+		says  string
 	}{
-		{"a limit", 133, true, false, StatusPass, "serves it again when they end"},
-		{"no limit", 1000, true, false, StatusWarn, "had all 200 requests from one address wait"},
-		{"a limit after which nothing is served", 133, true, true, StatusFail, "does not serve that address again"},
-		{"answers without a body", 133, false, false, StatusError, "no limit could be observed"},
+		{"a limit", 133, true, "", StatusPass, "serves it again when they end"},
+		{"no limit", 1000, true, "", StatusWarn, "had all 200 requests from one address wait"},
+		{"a limit after which nothing is served", 133, true, "closed", StatusFail, "does not serve that address again"},
+		{"a limit that keeps ended requests", 133, true, "leaks", StatusFail, "does not serve that address again"},
+		{"answers without a body", 133, false, "", StatusError, "no limit could be observed"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
-			ts := unreadTarget(t, c.max, c.body, c.dies)
+			ts := unreadTarget(t, c.max, c.body, c.after)
 			f, _ := byID(runUnreadCheck(tlsScanner(t, ts.URL, Options{Insecure: true, Timeout: 2 * time.Second})), "DOS-UNREAD")
 			if f.Status != c.want || !strings.Contains(f.Detail, c.says) {
 				t.Errorf("DOS-UNREAD = %s %q | %q; want %s saying %q", f.Status, f.Detail, f.Evidence, c.want, c.says)

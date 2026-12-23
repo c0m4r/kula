@@ -122,6 +122,16 @@ func (s *Scanner) freshHealth() httpResult {
 	return s.logFreshHealth(result)
 }
 
+// servedHealth returns why r, freshHealth's result, is no answer of a target
+// that serves its clients, or nil: a 200, or the 404 of one without the
+// route. A target at a limit answers too, with a 503.
+func servedHealth(r httpResult) error {
+	if r.err == nil && r.status != http.StatusOK && r.status != http.StatusNotFound {
+		return fmt.Errorf("status %d", r.status)
+	}
+	return r.err
+}
+
 // logFreshHealth logs r, freshHealth's request, with -v as do logs its
 // requests, and returns it.
 func (s *Scanner) logFreshHealth(r httpResult) httpResult {
@@ -239,7 +249,7 @@ func runSlowlorisCheck(s *Scanner) []Finding {
 // request until its own header timeout, 60s for nginx and Caddy, which
 // that -dos-wait does not reach.
 func slowlorisFinding(s *Scanner, health httpResult, held, reaped int, elapsed time.Duration) Finding {
-	healthOK := health.err == nil && (health.status == http.StatusOK || health.status == http.StatusNotFound)
+	healthOK := servedHealth(health) == nil
 	switch {
 	case !healthOK:
 		return finding("DOS-SLOWLORIS", SevHigh, StatusFail,
@@ -463,7 +473,7 @@ func runConnFloodCheck(s *Scanner) []Finding {
 	}
 
 	health := s.freshHealth()
-	healthOK := health.err == nil && (health.status == http.StatusOK || health.status == http.StatusNotFound)
+	healthOK := servedHealth(health) == nil
 
 	if !healthOK {
 		return []Finding{finding("DOS-CONNFLOOD", SevHigh, StatusFail,
@@ -779,13 +789,13 @@ func h2Answers(conn interface {
 	return held, ended, silent, err
 }
 
-// servedAgain waits, up to -timeout, for the target to answer a request on a
+// servedAgain waits, up to -timeout, for the target to serve a request on a
 // new connection, which a target at its limit does only once it has seen the
-// others end. It returns the last error if none is answered.
+// others end. It returns why the last was not served if none is.
 func (s *Scanner) servedAgain() error {
 	deadline := time.Now().Add(s.timeout)
 	for {
-		err := s.freshHealth().err
+		err := servedHealth(s.freshHealth())
 		if err == nil || s.ctx.Err() != nil || time.Now().After(deadline) {
 			return err
 		}
@@ -879,7 +889,7 @@ func (s *Scanner) runHeldProbe(p heldProbe, prefix string) []Finding {
 // -dos-wait shorter than proxyDoSWait, is a WARN: the proxy's own timeouts
 // decide.
 func (s *Scanner) heldFinding(p heldProbe, health httpResult, held, reaped int, elapsed time.Duration) Finding {
-	healthOK := health.err == nil && (health.status == http.StatusOK || health.status == http.StatusNotFound)
+	healthOK := servedHealth(health) == nil
 	switch {
 	case !healthOK:
 		return finding(p.id, SevHigh, StatusFail,
