@@ -39,7 +39,7 @@ Types of changes: Added, Changed, Deprecated, Removed, Fixed, Security
 - Container rates no longer repeat or skip a sample
 - Containers stay in the samples while the runtime's API answers late
 - MySQL driver messages go to Kula's log
-- A flood of connections, idle or with unfinished requests, no longer gets Kula killed
+- A flood of connections, idle, with unfinished requests or with answers nobody reads, no longer gets Kula killed
 - Charts in one view tick their time axis in the same unit, whatever the card's width
 - TUI: History no longer shows a nearly empty chart for a moment while Kula records
 - AI assistant: an answer cut at `ollama.timeout` says so

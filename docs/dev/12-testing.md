@@ -157,6 +157,9 @@ and restores all of them without `web.tls`.
   a TLS handshake; another address is still served, and one that ends gives its place back.
 - `TestConnectionHoldsLittleOfARequest`: headers over 64 KB get a 431 over plain HTTP and HTTPS,
   and the server's HTTP/2 `SETTINGS` and window allow no more than its own limits.
+- `TestAnswersNobodyTakesAreLimited`: requests for the page over HTTP/2, on streams with a window
+  of 0, count against their address's limit; one more is answered 503 without a body, another
+  address is still served, and requests that end give their places back.
 - `TestPlainSideStopsOnItsOwn`: closing the plain side ends its `Accept` (which
   `http.Server.Close` waits for), drops plain connections after it, leaves the TLS side
   accepting with the first byte given back, and closing the listener ends both.
@@ -268,7 +271,7 @@ Go-native fuzz targets (each with a committed seed corpus that also runs under p
 | `web` | `FuzzValidateOrigin`, `FuzzGetClientIP`, `FuzzRedirectToHTTPS`, `FuzzMinifyJS`, `FuzzMinifyCSS` |
 | `collector` | `FuzzParseNginxStatus`, `FuzzParseApache2Status`, `FuzzParseUintBytes`, `FuzzCustomMessage`, `FuzzCollectProcessesStat` |
 | `storage` | `FuzzDecodeSample`, `FuzzReadRecord`, `FuzzExtractTimestamp`, `FuzzEncodeDecodeRoundTrip`, `FuzzSeekSidecar`, `FuzzOpenTier` |
-| `cmd/kula-scan` | `FuzzReadRawResponse`, `FuzzScanPageTags` (what the scanner reads from a target, which may be hostile) |
+| `cmd/kula-scan` | `FuzzReadRawResponse`, `FuzzScanPageTags`, `FuzzH2Answers` (what the scanner reads from a target, which may be hostile) |
 
 Run mutation-based fuzzing across all targets:
 
@@ -536,7 +539,7 @@ three levels:
   `web.tls` (Kula's own HTTPS listener, with a certificate from the test's CA) with
   `redirect_http` off and `hsts` on, under `-aggressive -fuzz` and
   `-expect tls,tls13,pq,hsts`, where `HDR-008`, `AUTH-009`, `TLS-001` to `TLS-008`, `CSRF-005`,
-  `WS-003`, `DOS-PLAINSLOW` and `DOS-PLAINBOMB` must PASS (`TLS-007` on the `400`); `web.tls`
+  `WS-003`, `DOS-UNREAD`, `DOS-PLAINSLOW` and `DOS-PLAINBOMB` must PASS (`TLS-007` on the `400`); `web.tls`
   with the redirect on and `hsts` off, as by default, under `-aggressive -fuzz`, where the same
   must PASS (`TLS-007` on the redirect) but `HDR-008`, which warns and, under `-expect hsts`,
   fails (exit 1), and where a scan of the port's `http://` URL ends on `DISC-001` (exit 2);

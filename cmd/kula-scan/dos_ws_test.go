@@ -349,6 +349,88 @@ func TestConnLimitJudgesTheLimitPerAddress(t *testing.T) {
 	wantStatus(t, runConnLimitCheck(s), "DOS-CONNLIMIT", StatusSkip)
 }
 
+// unreadTarget serves a page of 64 KB over HTTP/2 to at most max requests at
+// once, as Kula does to one address, and answers one more 503 without a body.
+// With body false the page has none. With dies, it accepts no connection any
+// more once it has refused a request. /health is not counted.
+func unreadTarget(t *testing.T, max int64, body, dies bool) *httptest.Server {
+	t.Helper()
+	var ts *httptest.Server
+	var inProgress atomic.Int64
+	page := strings.Repeat("kula ", 64<<10/5)
+	ts = httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.URL.Path == "/health" || !body:
+		case inProgress.Add(1) > max:
+			inProgress.Add(-1)
+			if dies {
+				_ = ts.Listener.Close()
+			}
+			w.WriteHeader(http.StatusServiceUnavailable)
+		default:
+			defer inProgress.Add(-1)
+			_, _ = io.WriteString(w, page)
+		}
+	}))
+	ts.EnableHTTP2 = true
+	ts.Config.HTTP2 = &http.HTTP2Config{MaxConcurrentStreams: 16}
+	ts.Config.ErrorLog = discardLog()
+	ts.StartTLS()
+	t.Cleanup(ts.Close)
+	return ts
+}
+
+// TestUnreadJudgesTheLimitPerAddress: a server that ends the requests past a
+// limit whose answers nobody reads, and serves the address again once they
+// end, passes. One that has them all wait is a WARN, since a correct Kula
+// behind trust_proxy does; one that answers nothing after it FAILs; and where
+// every answer ends at once, no limit was seen. Without HTTP/2 a connection
+// carries one request, which DOS-CONNLIMIT judges.
+func TestUnreadJudgesTheLimitPerAddress(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		name       string
+		max        int64
+		body, dies bool
+		want       Status
+		says       string
+	}{
+		{"a limit", 133, true, false, StatusPass, "serves it again when they end"},
+		{"no limit", 1000, true, false, StatusWarn, "had all 200 requests from one address wait"},
+		{"a limit after which nothing is served", 133, true, true, StatusFail, "does not serve that address again"},
+		{"answers without a body", 133, false, false, StatusError, "no limit could be observed"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			ts := unreadTarget(t, c.max, c.body, c.dies)
+			f, _ := byID(runUnreadCheck(tlsScanner(t, ts.URL, Options{Insecure: true, Timeout: 2 * time.Second})), "DOS-UNREAD")
+			if f.Status != c.want || !strings.Contains(f.Detail, c.says) {
+				t.Errorf("DOS-UNREAD = %s %q | %q; want %s saying %q", f.Status, f.Detail, f.Evidence, c.want, c.says)
+			}
+			if c.want == StatusPass && !strings.Contains(f.Evidence, "133 wait to send a body, 67 ended at once") {
+				t.Errorf("DOS-UNREAD saw another limit than the target's: %q", f.Evidence)
+			}
+		})
+	}
+	for name, target := range map[string]string{
+		"plain HTTP": healthTarget(t, nil).URL,
+		"no HTTP/2":  tlsTarget(t, nil).URL,
+	} {
+		if f, _ := byID(runUnreadCheck(tlsScanner(t, target, Options{Insecure: true, Timeout: time.Second})), "DOS-UNREAD"); f.Status != StatusSkip || !strings.Contains(f.Detail, "DOS-CONNLIMIT judges the connections") {
+			t.Errorf("%s: DOS-UNREAD = %s %q; want a SKIP that names DOS-CONNLIMIT", name, f.Status, f.Detail)
+		}
+	}
+	wantStatus(t, runUnreadCheck(tlsScanner(t, "https://"+closedAddress(t), Options{Insecure: true, Timeout: time.Second})), "DOS-UNREAD", StatusError)
+
+	// The request carries the -H headers and the base path, and a header
+	// about the connection is none of HTTP/2's.
+	s := tlsScanner(t, "https://kula.example.com/base", Options{Headers: []string{"X-Gateway: " + strings.Repeat("k", 200), "Keep-Alive: timeout=5"}})
+	want := "\x82\x87\x04\x06/base/\x01\x10kula.example.com\x00\x09x-gateway\x7f\x49" + strings.Repeat("k", 200)
+	if got := string(s.h2Get("/")); got != want {
+		t.Errorf("the HTTP/2 request is %q, want %q", got, want)
+	}
+}
+
 // TestSlowConnectionProbesEndWithTheRun: an interrupt ends the wait for
 // reaping at once, whatever -dos-wait is.
 func TestSlowConnectionProbesEndWithTheRun(t *testing.T) {

@@ -1,6 +1,9 @@
 package main
 
 import (
+	"context"
+	"crypto/tls"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"io"
@@ -25,6 +28,7 @@ import (
 //   - oversized request headers   → http.Server MaxHeaderBytes (64 KiB; Go default 1 MiB)
 //   - idle-connection resilience  → ReadTimeout/IdleTimeout reaping
 //   - connections from one client → connLimiter (internal/web/connlimit.go)
+//   - unread answers of one client → limitRequests (internal/web/connlimit.go)
 //   - oversized WebSocket message → conn.SetReadLimit(4096)
 //
 // The slow / idle probes wait up to Scanner.dosWait for the server to drop a
@@ -36,6 +40,7 @@ func dosChecks() []check {
 		{ids: []string{"DOS-HEADERBOMB"}, run: runHeaderBombCheck},
 		{ids: []string{"DOS-CONNFLOOD"}, run: runConnFloodCheck, hint: dosWaitHint},
 		{ids: []string{"DOS-CONNLIMIT"}, run: runConnLimitCheck},
+		{ids: []string{"DOS-UNREAD"}, run: runUnreadCheck},
 		{ids: []string{"DOS-SILENT"}, run: runSilentConnCheck, hint: dosWaitHint},
 		{ids: []string{"DOS-PLAINSLOW"}, run: runPlainSlowCheck, hint: dosWaitHint},
 		{ids: []string{"DOS-PLAINBOMB"}, run: runPlainBombCheck},
@@ -554,6 +559,224 @@ func runConnLimitCheck(s *Scanner) []Finding {
 			withEvidence("%d idle connections held, none closed within %s", open, limitWait).
 			withRemediation("Limit connections per address in the reverse proxy (nginx: limit_conn). Without one, update Kula: versions before 0.23.0 have no limit.")}
 	}
+}
+
+// unreadRequests is how many requests DOS-UNREAD has waiting at once: past
+// the 133 one address may have in progress with a Kula that has the default
+// WebSocket limits.
+const unreadRequests = 200
+
+// unreadConns is the most connections DOS-UNREAD makes them on: fewer than
+// Kula lets one address hold, which is what DOS-CONNLIMIT judges.
+const unreadConns = 100
+
+// unreadWait is how long DOS-UNREAD goes on reading a connection once each of
+// its requests has begun to be answered, for an answer that ends after its
+// headers after all.
+const unreadWait = time.Second
+
+// h2NoBodyPreface is the client preface with a SETTINGS frame that sets
+// SETTINGS_INITIAL_WINDOW_SIZE to 0: the server may send the headers of an
+// answer and no byte of its body. The frame after it acknowledges the
+// server's SETTINGS.
+const (
+	h2NoBodyPreface = h2Magic + "\x00\x00\x06\x04\x00\x00\x00\x00\x00" + "\x00\x04\x00\x00\x00\x00"
+	h2SettingsAck   = "\x00\x00\x00\x04\x01\x00\x00\x00\x00"
+)
+
+// runUnreadCheck is DOS-UNREAD: one address cannot have any number of
+// requests wait for it. An HTTP/2 connection carries many at once, and an
+// answer whose body the client does not take waits in the server's memory,
+// with what was made for it. The probe asks for the page unreadRequests
+// times, on streams with a window of 0, and tells the answers that end at
+// once, without a body, from those that wait to send theirs. Kula ends a
+// request past its limit with a 503.
+//
+// A target that has them all wait is a WARN, not a FAIL, as for
+// DOS-CONNLIMIT: a Kula with web.trust_proxy cannot tell its clients apart,
+// and one with a high web.max_websocket_conns_per_ip allows more than the
+// check asks for.
+func runUnreadCheck(s *Scanner) []Finding {
+	switch {
+	case s.network == "unix":
+		return []Finding{finding("DOS-UNREAD", SevInfo, StatusSkip,
+			"the target is a Unix socket, whose clients have no address to limit.")}
+	case !s.https:
+		return []Finding{finding("DOS-UNREAD", SevInfo, StatusSkip,
+			"target is plain HTTP, where a connection carries one request at a time; DOS-CONNLIMIT judges the connections.")}
+	}
+	get := s.h2Get("/")
+	if len(get) > h2MaxFrame {
+		return []Finding{finding("DOS-UNREAD", SevInfo, StatusError,
+			fmt.Sprintf("the request with its -H headers is %d bytes of HTTP/2 headers, more than one frame holds.", len(get)))}
+	}
+
+	var conns []*tls.Conn
+	closeAll := func() {
+		for _, c := range conns {
+			_ = c.Close()
+		}
+	}
+	defer closeAll()
+	ctx, cancel := context.WithTimeout(s.ctx, s.timeout)
+	defer cancel()
+	type answers struct {
+		held, ended, silent int
+		err                 error
+	}
+	results := make(chan answers, unreadConns)
+	asked := 0
+	var failed error // why not every request could be made
+	for asked < unreadRequests && len(conns) < unreadConns && failed == nil {
+		conn, settings, proto, err := s.h2Open(ctx, h2NoBodyPreface)
+		switch {
+		case err != nil:
+			failed = err
+			continue
+		case conn == nil && len(conns) == 0:
+			return []Finding{finding("DOS-UNREAD", SevInfo, StatusSkip,
+				"the server does not offer HTTP/2, so each of its connections carries one request at a time; DOS-CONNLIMIT judges the connections.").
+				withEvidence("ALPN offered h2 and http/1.1; the server chose %q", proto)}
+		case conn == nil:
+			failed = fmt.Errorf("the server offered HTTP/2 on %d connections and %q on the next", len(conns), proto)
+			continue
+		}
+		conns = append(conns, conn)
+		requests := unreadRequests - asked
+		if streams, ok := settings[h2MaxConcurrentStreams]; ok && uint64(streams) < uint64(requests) {
+			requests = int(streams)
+		}
+		if requests == 0 {
+			failed = errors.New("the server's HTTP/2 SETTINGS allow no request on a connection")
+			continue
+		}
+		frames := []byte(h2SettingsAck)
+		for i := range requests {
+			frames = append(frames, byte(len(get)>>16), byte(len(get)>>8), byte(len(get)), h2FrameHeaders, h2FlagEndStream|h2FlagEndHeaders)
+			frames = append(binary.BigEndian.AppendUint32(frames, uint32(2*i+1)), get...)
+		}
+		_ = conn.SetDeadline(time.Now().Add(s.timeout))
+		if _, err := conn.Write(frames); err != nil {
+			failed = fmt.Errorf("sending %d requests on an HTTP/2 connection failed: %w", requests, err)
+			continue
+		}
+		asked += requests
+		go func() {
+			var a answers
+			a.held, a.ended, a.silent, a.err = h2Answers(conn, requests, unreadWait)
+			results <- a
+		}()
+	}
+	// An interrupt ends the reading.
+	stop := context.AfterFunc(s.ctx, closeAll)
+	defer stop()
+	var held, ended, silent int
+	var readErr error
+	for sent := 0; sent < asked; {
+		a := <-results
+		sent += a.held + a.ended + a.silent
+		held, ended, silent = held+a.held, ended+a.ended, silent+a.silent
+		if a.err != nil && a.silent > 0 {
+			readErr = a.err
+		}
+	}
+	closeAll()
+	served := s.servedAgain()
+	evidence := fmt.Sprintf("%d requests for %s/ on %d HTTP/2 connections, their streams' windows 0: %d wait to send a body, %d ended at once", asked, s.base.Path, len(conns), held, ended)
+
+	switch {
+	case asked == 0:
+		return []Finding{finding("DOS-UNREAD", SevInfo, StatusError,
+			fmt.Sprintf("no request could be made over HTTP/2, so whether one address is limited is not known: %v", failed))}
+	case silent > 0:
+		return []Finding{finding("DOS-UNREAD", SevInfo, StatusError,
+			fmt.Sprintf("%d of %d requests were not answered within -timeout (%s), so whether one address is limited is not known: %v", silent, asked, s.timeout, readErr)).
+			withEvidence("%s", evidence)}
+	case held == 0:
+		return []Finding{finding("DOS-UNREAD", SevInfo, StatusError,
+			fmt.Sprintf("the target ended every one of %d requests at once, so no limit could be observed: its answer to %s/ may have no body, or other requests from this address may fill the limit.", asked, s.base.Path)).
+			withEvidence("%s", evidence)}
+	case ended == 0 && failed != nil:
+		return []Finding{finding("DOS-UNREAD", SevInfo, StatusError,
+			fmt.Sprintf("only %d of %d requests could be made, so whether one address is limited is not known: %v", asked, unreadRequests, failed)).
+			withEvidence("%s", evidence)}
+	case ended > 0 && served != nil:
+		return []Finding{finding("DOS-UNREAD", SevMedium, StatusFail,
+			fmt.Sprintf("the target ended requests past %d from one address whose answers were not read, but does not serve that address again after they ended.", held)).
+			withEvidence("%s; /health on a new connection: %v", evidence, served).
+			withRemediation("Give a request's place back when it ends, however it ends.")}
+	case ended > 0:
+		return []Finding{finding("DOS-UNREAD", SevMedium, StatusPass,
+			"the server limits how many requests of one address wait with answers that are not read, ending more at once, and serves it again when they end.").
+			withEvidence("%s", evidence)}
+	default:
+		return []Finding{finding("DOS-UNREAD", SevMedium, StatusWarn,
+			fmt.Sprintf("the server had all %d requests from one address wait whose answers were not read; no limit per address was observed. Kula applies none with web.trust_proxy on, and a reverse proxy in front has its own.", held)).
+			withEvidence("%s", evidence).
+			withRemediation("Limit the requests one address has in progress in the reverse proxy (nginx: limit_conn, which counts each HTTP/2 request), or serve HTTPS from Kula's own listener (web.tls) without web.trust_proxy.")}
+	}
+}
+
+// h2Answers reads the frames a server sends on an HTTP/2 connection on which
+// requests were made, on the odd streams from 1 on, until each has begun to
+// be answered and settle more has passed, or the reading fails. It returns
+// how many answers are held, begun with headers and not ended, how many
+// ended, with their headers, a later frame or a reset, and how many requests
+// are silent, without an answer; err is why the reading ended before all were
+// answered. Frames are told by their type, flags and stream alone, and no
+// header is decoded.
+func h2Answers(conn interface {
+	io.Reader
+	SetReadDeadline(time.Time) error
+}, requests int, settle time.Duration) (held, ended, silent int, err error) {
+	const begun, done = 1, 2
+	state := make([]byte, requests)
+	silent = requests
+	for {
+		length, kind, flags, stream, readErr := readH2FrameHead(conn)
+		if readErr == nil && length > h2MaxFrame {
+			readErr = fmt.Errorf("the server sent a frame of %d bytes, more than HTTP/2 allows it", length)
+		}
+		if readErr == nil {
+			_, readErr = io.CopyN(io.Discard, conn, int64(length))
+		}
+		if readErr == nil && kind == h2FrameGoAway {
+			readErr = errors.New("the server ended the connection with GOAWAY")
+		}
+		if readErr != nil {
+			if silent > 0 {
+				err = readErr
+			}
+			break
+		}
+		i := int(stream / 2)
+		if stream%2 == 0 || i >= requests || state[i] == done {
+			continue
+		}
+		first := state[i] == 0
+		switch {
+		case kind == h2FrameRSTStream, kind <= h2FrameHeaders && flags&h2FlagEndStream != 0:
+			state[i] = done // DATA is type 0
+		case kind == h2FrameHeaders:
+			state[i] = begun
+		default:
+			continue
+		}
+		if first {
+			if silent--; silent == 0 {
+				_ = conn.SetReadDeadline(time.Now().Add(settle))
+			}
+		}
+	}
+	for _, st := range state {
+		switch st {
+		case begun:
+			held++
+		case done:
+			ended++
+		}
+	}
+	return held, ended, silent, err
 }
 
 // servedAgain waits, up to -timeout, for the target to answer a request on a

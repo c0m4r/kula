@@ -18,7 +18,7 @@ a shared middleware chain.
 | [`history_response.go`](../../internal/web/history_response.go) | History query slots and the streamed history response |
 | [`system_info.go`](../../internal/web/system_info.go) | `/api/system-info` handler and hardware inventory response |
 | [`auth.go`](../../internal/web/auth.go) | Argon2id hashing, sessions, rate limiting, CSRF, Origin validation |
-| [`connlimit.go`](../../internal/web/connlimit.go) | The limit on open connections, in all and per client |
+| [`connlimit.go`](../../internal/web/connlimit.go) | The limits on open connections and on requests in progress, in all and per client |
 | [`websocket.go`](../../internal/web/websocket.go) | WebSocket upgrade, broadcast, pause/resume, connection limits |
 | [`prometheus.go`](../../internal/web/prometheus.go) | `/metrics` exposition + bearer auth |
 | [`ollama.go`](../../internal/web/ollama.go) | Ollama/OpenAI-compatible AI proxy with tool calling |
@@ -70,6 +70,34 @@ are 1 MB for each of these:
 | `http2MaxFrame` | 16 KB | One HTTP/2 frame, whose memory is set aside before its content arrives |
 | `http2MaxBody` | 64 KB | Request bodies an HTTP/2 connection sends before a handler reads them |
 
+### Requests in progress
+
+Over HTTP/1.1 a connection carries one request at a time, so the connection limit bounds the
+requests too. An HTTP/2 connection carries `http2MaxStreams` at once. A client that takes no
+byte of the answers, with a stream window of 0 or a socket it does not read, has each of them
+wait until `WriteTimeout`, with whatever was made for it. Three things bound that:
+
+- **`limitRequests`** (`connlimit.go`), the outermost handler `buildHandler` returns, counts the
+  requests whose handler runs with a second `connLimiter` (`newRequestLimiter`): as many per
+  client, and in all, as there may be connections, the WebSocket settings included, since a
+  WebSocket is a request that lasts. One too many is answered `503` with `Retry-After: 1` and no
+  body, which would wait for the client as well, before anything is made for it. Refusals are
+  logged at most once a minute. Over HTTP/1.1 it refuses nothing the connection limit admits.
+- **What a handler holds** is small or shared. Static files are read and compressed once per
+  process and answered from those bytes ([Templates, SRI & embedding](#templates-sri--embedding)): read for each
+  request, the chart library was a 180 KB copy for as long as the client waited. A compressor is
+  close to 1 MB and is kept until its answer is sent, so only `maxCompressing` (16) answers have
+  one, and the rest go out uncompressed. What is left is the page a handler rendered (about
+  64 KB) or the JSON it encoded; `/api/history` has two slots of its own.
+- **`http2MaxStreams`** is 16. A request is counted while its handler runs, but `net/http` sends
+  the last 4 KB of an answer after that, and an answer that short as a whole: it keeps about
+  14 KB for each (its buffer, the goroutine, the headers) until the client takes them. Nothing
+  in a handler can bound those, only the number of streams: 16 on each of the connections the
+  limit allows are about 250 MB, where 100 were 1.5 GB.
+
+`TestAnswersNobodyTakesAreLimited` asks for the page over HTTP/2 on streams with a window of 0;
+`TestConnectionHoldsLittleOfARequest` holds `http2MaxStreams` and `maxConns` to that budget.
+
 ### HTTPS (`web.tls`)
 
 With `web.tls.enabled`, [`tls.go`](../../internal/web/tls.go) makes the TCP listeners HTTPS
@@ -96,9 +124,10 @@ handlers run. Config loading refuses `web.tls` with `web.unix_socket` (`validate
   (`passphraseProtected`: a PKCS #8 `ENCRYPTED PRIVATE KEY` block, or the older `Proc-Type:
   4,ENCRYPTED` header) is refused by that name, where `crypto/tls` reports only the ASN.1 it
   could not parse.
-- **HTTP/2.** `httpSrv.HTTP2` caps concurrent streams per connection at 100
-  (`http2MaxStreams`; Go's default is 250). Only a TLS connection negotiates `h2`, so the plain
-  listener stays HTTP/1.1. Go's HTTP/2 server leaves extended CONNECT (RFC 8441) off unless
+- **HTTP/2.** `httpSrv.HTTP2` caps concurrent streams per connection at 16
+  (`http2MaxStreams`; Go's default is 250), because of what `net/http` keeps for each while a
+  client takes no answer: see [Requests in progress](#requests-in-progress). Only a TLS
+  connection negotiates `h2`, so the plain listener stays HTTP/1.1. Go's HTTP/2 server leaves extended CONNECT (RFC 8441) off unless
   `GODEBUG=http2xconnect=1`, so browsers open `/ws` on an HTTP/1.1 connection of their own,
   which gorilla/websocket needs. A response to `HEAD` ends at its headers there, and a handler's
   later write fails: `renderTemplate` renders a page whole before sending it, `writeJSON` does
@@ -285,7 +314,8 @@ through `corsMiddleware → AuthMiddleware`.
 
 ## Middleware chain
 
-gzip (if `enable_compression`) wraps `securityMiddleware` (headers), then the base-path mount,
+`limitRequests` is the outermost handler ([Requests in progress](#requests-in-progress)). Inside
+it, gzip (if `enable_compression`) wraps `securityMiddleware` (headers), then the base-path mount,
 then, while auth is disabled on a TCP listener, the `Host` check against DNS rebinding (every
 route but `/health` and `/status`; see [Security Model](08-security.md#dns-rebinding)); per
 route the chain is logging (`[API]`/`[WEB]` tagged) → CORS → auth → CSRF → handler, so the
@@ -604,6 +634,10 @@ copy that would serve the same nonce twice (`TestPagesAreNeverStored`). With
 `enable_compression`, responses that may be gzipped add `Vary: Accept-Encoding`; a 304 or 204 (or
 a handler that writes nothing) goes out unencoded, and `.woff2` fonts and the `/api/ollama/` stream
 (below any `base_path`) are never gzipped. Compressors come from a `sync.Pool` and are taken only
-for a body, since each holds about 1 MB of deflate state.
+for a body, since each holds about 1 MB of deflate state, and at most `maxCompressing` (16) answers
+have one at a time: one more goes out as it is. Static files need none. Each is read and
+compressed once per process (`servedStatic`, `gzippedStatic`), every request is answered from
+those bytes, and `handleStatic` names the encoding itself, which makes the middleware leave the
+body alone. Why: [Requests in progress](#requests-in-progress).
 
 Next: [Security Model](08-security.md).

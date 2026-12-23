@@ -51,13 +51,13 @@ var (
 	realTLSOnly = []string{"HDR-008", "TLS-001", "TLS-002", "TLS-003", "TLS-004", "TLS-005", "TLS-006", "TLS-007", "TLS-008",
 		"CSRF-005", "WS-003"}
 	// Of realAggressive, those skipped over plain HTTP too: the probes of the
-	// TLS port without TLS.
-	realTLSOnlyAggressive = []string{"DOS-SILENT", "DOS-PLAINSLOW", "DOS-PLAINBOMB"}
+	// TLS port without TLS, and the one that speaks HTTP/2.
+	realTLSOnlyAggressive = []string{"DOS-SILENT", "DOS-PLAINSLOW", "DOS-PLAINBOMB", "DOS-UNREAD"}
 	// Not reported over HTTPS: DISC-002 warns of plain HTTP only.
 	realPlainOnly = []string{"DISC-002"}
 	// Run with -aggressive only.
 	realAggressive = []string{"AUTH-006", "INPUT-AGG", "INPUT-CHAT", "WS-FLOOD", "WS-MSGBOMB", "RATE-OLLAMA",
-		"RATE-LOGIN", "RATE-CHAT", "DOS-SLOWLORIS", "DOS-HEADERBOMB", "DOS-CONNFLOOD", "DOS-CONNLIMIT", "DOS-SILENT", "DOS-PLAINSLOW",
+		"RATE-LOGIN", "RATE-CHAT", "DOS-SLOWLORIS", "DOS-HEADERBOMB", "DOS-CONNFLOOD", "DOS-CONNLIMIT", "DOS-UNREAD", "DOS-SILENT", "DOS-PLAINSLOW",
 		"DOS-PLAINBOMB", "DOS-HISTORY", "BYPASS-XFF"}
 	// The aggressive checks that wait out one of Kula's timeouts (slowScanEnv).
 	realSlow = []string{"DOS-SLOWLORIS", "DOS-CONNFLOOD", "DOS-SILENT"}

@@ -311,6 +311,11 @@ An IPv6 client is counted by its /64 network. With `trust_proxy` or a `unix_sock
 limit in all applies, since every connection is then the proxy's: limit its clients there
 (nginx: `limit_conn`).
 
+The same two limits apply to the requests in progress. They matter over HTTP/2, which
+[`web.tls`](17-https.md) speaks: there one connection carries up to 16 requests at once, and a
+client that reads no answers would have them all wait. A request past either limit is answered
+`503` at once, and the log says so the same way.
+
 A request may have 64 KB of headers, cookies included; one with more is answered `431`.
 
 ### `web.tls`

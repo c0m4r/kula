@@ -465,7 +465,9 @@ func TestChartDatasetsAreDroppedThroughTheHelper(t *testing.T) {
 }
 
 // Static assets revalidate with an ETag of the served bytes: a match is a 304
-// with no body (and no gzip framing), anything else is the full asset.
+// with no body (and no gzip framing), anything else is the full asset. Every
+// request for one is answered from the same bytes, compressed once: a copy or
+// a compressor for each is memory a client holds while it takes no answer.
 func TestStaticAssetsRevalidate(t *testing.T) {
 	paths := []string{"/js/app/main.js", "/style.css"}
 	if font := embeddedWOFF2(t); font != "" {
@@ -490,6 +492,9 @@ func TestStaticAssetsRevalidate(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			if again, _ := s.readStatic("static" + path); &again[0] != &served[0] {
+				t.Errorf("%s is read anew for each request", path)
+			}
 			sum := sha256.Sum256(served)
 			want := `W/"` + hex.EncodeToString(sum[:16]) + `"`
 
@@ -506,6 +511,9 @@ func TestStaticAssetsRevalidate(t *testing.T) {
 			}
 			body := rec.Body.Bytes()
 			if rec.Header().Get("Content-Encoding") == "gzip" {
+				if !bytes.Equal(body, s.gzipped["static"+path]) {
+					t.Errorf("%s was compressed for this request", path)
+				}
 				zr, err := gzip.NewReader(bytes.NewReader(body))
 				if err != nil {
 					t.Fatal(err)
@@ -572,6 +580,8 @@ func TestEtagMatches(t *testing.T) {
 // that never sent a header goes out unencoded, one whose header promised gzip
 // gets a valid empty stream, and flushes before and between writes keep the
 // stream decodable. Pooled writers must not leak one response into the next.
+// A body its handler encoded is left alone, and so is every body while
+// maxCompressing answers have a compressor: each keeps it until it is sent.
 func TestGzipMiddlewareResponses(t *testing.T) {
 	get := func(h http.HandlerFunc) *httptest.ResponseRecorder {
 		req := httptest.NewRequest(http.MethodGet, "/x", nil)
@@ -624,6 +634,34 @@ func TestGzipMiddlewareResponses(t *testing.T) {
 		if got := decode(t, rec); got != want {
 			t.Errorf("flushed response %d decoded to %q", i, got)
 		}
+	}
+
+	plain := func(encoding string) http.HandlerFunc {
+		return func(w http.ResponseWriter, _ *http.Request) {
+			if encoding != "" {
+				w.Header().Set("Content-Encoding", encoding)
+			}
+			w.Header().Set("Content-Length", "5")
+			_, _ = io.WriteString(w, "as is")
+		}
+	}
+	if rec = get(plain("br")); rec.Header().Get("Content-Encoding") != "br" || rec.Header().Get("Content-Length") != "5" || rec.Body.String() != "as is" {
+		t.Errorf("a body its handler encoded: headers %v, body %q", rec.Header(), rec.Body.Bytes())
+	}
+	if len(compressing) != 0 {
+		t.Fatalf("%d answers kept their compressor", len(compressing))
+	}
+	for range maxCompressing {
+		compressing <- struct{}{}
+	}
+	if rec = get(plain("")); rec.Header().Get("Content-Encoding") != "" || rec.Header().Get("Content-Length") != "5" || rec.Body.String() != "as is" {
+		t.Errorf("with every compressor in use: headers %v, body %q", rec.Header(), rec.Body.Bytes())
+	}
+	for range maxCompressing {
+		<-compressing
+	}
+	if rec = get(plain("")); decode(t, rec) != "as is" || rec.Header().Get("Content-Length") != "" {
+		t.Errorf("with a compressor free again: headers %v", rec.Header())
 	}
 }
 

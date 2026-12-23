@@ -141,7 +141,8 @@ Kula's own HTTPS listener ([`tls.go`](../../internal/web/tls.go); the plumbing i
   it against Go's defaults, and against `GODEBUG`: `tlsmlkem=0` and `tlssecpmlkem=0` in Kula's
   environment take the hybrids out of Go's default set only
   (`TestTLSKeyExchangesDoNotFollowGODEBUG`).
-- **ALPN** `h2` and `http/1.1`; HTTP/2 at most 100 concurrent streams per connection.
+- **ALPN** `h2` and `http/1.1`; HTTP/2 at most 16 concurrent streams per connection
+  ([why](#connections-and-timeouts)).
 
 None of this is configurable. The clients the dashboard and `/metrics` serve (browsers,
 Prometheus, curl) have spoken TLS 1.3 for years, so a setting for versions, suites or key
@@ -424,6 +425,16 @@ The limit counts connections, so what each can hold is limited as well: 64 KB of
 HTTP/2 frames of 16 KB and 64 KB of unread body. With Go's defaults of 1 MB, about a thousand
 connections with requests that never ended were enough
 (`TestConnectionHoldsLittleOfARequest`).
+
+Over HTTP/2 a connection carries several requests at once, and a client can leave every answer
+unread: each then waits up to `WriteTimeout`. One address that did so with 14 connections had
+Kula killed, without a login, as the dashboard's files are served before it. So the requests in
+progress are limited like the connections, per client and in all, and one too many is answered
+`503` without a body; static files are answered from one copy each, compressed once; at most 16
+answers have a compressor at a time; and a connection carries 16 requests at once, not 100
+([plumbing](07-web-server-api.md#requests-in-progress), `TestAnswersNobodyTakesAreLimited`). What
+remains is about 14 KB for each answer that waits, 250 MB if every connection the limit allows
+is filled with them.
 
 `ReadTimeout 30s`, `WriteTimeout 60s` and `IdleTimeout 120s` mitigate slowloris. With `web.tls`, a TLS handshake
 must finish within the shorter of `ReadTimeout` and `WriteTimeout`, 30 s. With

@@ -196,6 +196,13 @@ that the next check does not meet the limit it filled. `DOS-HEADERBOMB` sends a 
 header block, since the 2 MiB of the first are refused by Go's default limit too. Kula's limits on
 HTTP/2 frames and unread bodies are not probed: a proxy in front announces larger ones as a matter
 of course.
+`DOS-UNREAD` speaks HTTP/2 by hand (`h2Open`, `h2Get`): its `SETTINGS` give every stream a window
+of 0, so the server may send the headers of an answer and none of its body. It asks for the page,
+whose body is larger than the 4 KB `net/http` sends after a handler has returned, and tells the
+answers by their frames alone (`h2Answers`): `HEADERS` that end the stream, or a reset, is a
+request the target ended at once, `HEADERS` that do not is one that waits. No header is decoded,
+so it needs no HPACK table, and the request names entries of the static table and spells out
+the rest.
 WebSocket probes use `gorilla/websocket`, the server's own library. They upgrade through
 `wsDialRetry`, which tries once more 500 ms after a 429, and end a connection through `closeWS`:
 a close frame, then a wait of up to 2 s (or `-timeout`, if shorter) for the target to end it, by

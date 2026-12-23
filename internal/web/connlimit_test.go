@@ -2,6 +2,7 @@ package web
 
 import (
 	"bufio"
+	"bytes"
 	"crypto/tls"
 	"encoding/binary"
 	"fmt"
@@ -161,7 +162,8 @@ func TestConnLimiterCountsAllClients(t *testing.T) {
 // refused, over plain HTTP and HTTPS alike, and those a browser with many
 // cookies sends are not. An HTTP/2 connection is told the same limit, and
 // takes no frame and no unread body as large as Go's defaults allow, 1 MB:
-// what a client leaves unfinished stays in memory until a timeout.
+// what a client leaves unfinished stays in memory until a timeout. It is told
+// how few requests it may have in progress, too.
 func TestConnectionHoldsLittleOfARequest(t *testing.T) {
 	plain, https := startPlainServer(t, func(*config.WebConfig) {}), startTLSServer(t, nil).addr
 	// The certificate is not what is tested here.
@@ -199,15 +201,8 @@ func TestConnectionHoldsLittleOfARequest(t *testing.T) {
 		"\x00\x00\x08\x06\x00\x00\x00\x00\x00pingpong")
 	settings, window := map[uint16]uint32{}, uint32(65535)
 	for answered := false; !answered; {
-		var head [9]byte
-		if _, err := io.ReadFull(conn, head[:]); err != nil {
-			t.Fatal(err)
-		}
-		payload := make([]byte, int(head[0])<<16|int(head[1])<<8|int(head[2]))
-		if _, err := io.ReadFull(conn, payload); err != nil {
-			t.Fatal(err)
-		}
-		switch head[3] {
+		kind, _, payload := readH2Frame(t, conn)
+		switch kind {
 		case 4: // SETTINGS
 			for ; len(payload) >= 6; payload = payload[6:] {
 				settings[binary.BigEndian.Uint16(payload)] = binary.BigEndian.Uint32(payload[2:])
@@ -222,6 +217,7 @@ func TestConnectionHoldsLittleOfARequest(t *testing.T) {
 		what      string
 		got, most uint32
 	}{
+		{"SETTINGS_MAX_CONCURRENT_STREAMS", settings[3], http2MaxStreams},
 		{"SETTINGS_MAX_FRAME_SIZE", settings[5], http2MaxFrame},
 		{"SETTINGS_MAX_HEADER_LIST_SIZE", settings[6], maxHeaderBytes + 1<<10},
 		{"SETTINGS_INITIAL_WINDOW_SIZE", settings[4], http2MaxBody},
@@ -229,6 +225,109 @@ func TestConnectionHoldsLittleOfARequest(t *testing.T) {
 	} {
 		if s.got == 0 || s.got > s.most {
 			t.Errorf("over HTTP/2, %s is %d, want at most %d", s.what, s.got, s.most)
+		}
+	}
+	// net/http holds about 14 KB for a request whose answer nobody takes,
+	// and the limit on requests does not count one whose handler is done.
+	if held := maxConns * http2MaxStreams * 14 >> 10; held > 256 {
+		t.Errorf("%d connections of %d requests can hold %d MB that way, want at most 256", maxConns, http2MaxStreams, held)
+	}
+}
+
+// readH2Frame reads an HTTP/2 frame from conn.
+func readH2Frame(t *testing.T, conn net.Conn) (kind, flags byte, payload []byte) {
+	t.Helper()
+	var head [9]byte
+	if _, err := io.ReadFull(conn, head[:]); err != nil {
+		t.Fatal(err)
+	}
+	payload = make([]byte, int(head[0])<<16|int(head[1])<<8|int(head[2]))
+	if _, err := io.ReadFull(conn, payload); err != nil {
+		t.Fatal(err)
+	}
+	return head[3], head[4], payload
+}
+
+// askAndTakeNothing opens an HTTP/2 connection to the HTTPS listener at addr
+// from the local address src and asks for the page on it, requests times. Its
+// streams have a window of 0, so the server can send no byte of a body. It
+// returns how many requests are held, answered with headers and a body to
+// come, and how many were refused, 503 and ended at once.
+func askAndTakeNothing(t *testing.T, src, addr string, requests int) (conn net.Conn, held, refused int) {
+	t.Helper()
+	// The certificate is not what is tested here.
+	conn = tls.Client(openFrom(t, src, addr), &tls.Config{InsecureSkipVerify: true, NextProtos: []string{"h2"}})
+	_ = conn.SetDeadline(time.Now().Add(5 * time.Second))
+	// SETTINGS_INITIAL_WINDOW_SIZE of 0, then GET https://127.0.0.1/ on the
+	// odd streams: all but the address are entries of the HPACK static table.
+	ask := []byte("PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n\x00\x00\x06\x04\x00\x00\x00\x00\x00\x00\x04\x00\x00\x00\x00")
+	const get = "\x82\x87\x84\x41\x09127.0.0.1"
+	for i := range requests {
+		ask = append(ask, 0, 0, byte(len(get)), 1, 0x05) // HEADERS, END_STREAM|END_HEADERS
+		ask = binary.BigEndian.AppendUint32(ask, uint32(2*i+1))
+		ask = append(ask, get...)
+	}
+	if _, err := conn.Write(ask); err != nil {
+		t.Fatal(err)
+	}
+	for held+refused < requests {
+		kind, flags, payload := readH2Frame(t, conn)
+		switch {
+		case kind != 1: // not HEADERS: SETTINGS, WINDOW_UPDATE
+		case flags&1 == 0:
+			held++
+		default:
+			// The first 503 of a connection is spelled out, and those after
+			// it name that one.
+			if refused++; refused == 1 && !bytes.Contains(payload, []byte("\x03503")) {
+				t.Errorf("an answer that ended at once is not a 503: %q", payload)
+			}
+		}
+	}
+	return conn, held, refused
+}
+
+// TestAnswersNobodyTakesAreLimited: a client may ask over HTTP/2 for more
+// than it has connections, and take no byte of the answers, each of which
+// then waits with the page made for it. One address has as many of those as
+// it may have connections. Past that it is answered 503 without a body, while
+// another address is served, and a request that ends gives its place back.
+func TestAnswersNobodyTakesAreLimited(t *testing.T) {
+	const wsPerIP = 2
+	const limit = maxConnsPerClient + wsPerIP
+	logs := captureLog(t)
+	addr := startTLSServer(t, func(cfg *config.WebConfig) { cfg.MaxWebsocketConnsPerIP = wsPerIP }).addr
+
+	var first net.Conn
+	held := 0
+	for conns := 0; held < limit; conns++ {
+		if conns > limit/http2MaxStreams {
+			t.Fatalf("%d connections have %d requests held, want %d", conns, held, limit)
+		}
+		conn, h, refused := askAndTakeNothing(t, "127.0.0.1", addr, http2MaxStreams)
+		if held += h; h+refused != http2MaxStreams || (refused > 0 && held != limit) {
+			t.Fatalf("of %d requests %d are held and %d refused, with %d held in all and %d allowed", http2MaxStreams, h, refused, held, limit)
+		}
+		if first == nil {
+			first = conn
+		}
+	}
+	if _, h, refused := askAndTakeNothing(t, "127.0.0.1", addr, 3); h != 0 || refused != 3 {
+		t.Errorf("past the limit, %d of 3 requests are held and %d refused", h, refused)
+	}
+	if want := fmt.Sprintf("requests from 127.0.0.1 are refused: it has %d in progress", limit); strings.Count(logs.String(), "are refused") != 1 || !strings.Contains(logs.String(), want) {
+		t.Errorf("want %q logged once:\n%s", want, logs.String())
+	}
+	if _, h, _ := askAndTakeNothing(t, "127.0.0.2", addr, 1); h != 1 {
+		t.Error("another address was refused too")
+	}
+	_ = first.Close()
+	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+		if _, h, _ := askAndTakeNothing(t, "127.0.0.1", addr, 1); h == 1 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("requests that ended did not give their places back")
 		}
 	}
 }

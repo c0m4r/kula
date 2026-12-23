@@ -82,7 +82,7 @@ func TestHTTP2ConcurrentStreamsAreBounded(t *testing.T) {
 		severity Severity
 		says     string
 	}{
-		{"Kula's bound", h2Target(t, 100).URL, StatusPass, SevMedium, "allows at most 100 requests at once"},
+		{"Kula's bound", h2Target(t, 16).URL, StatusPass, SevMedium, "allows at most 16 requests at once"},
 		{"net/http's default", h2Target(t, 0).URL, StatusPass, SevMedium, "allows at most 250 requests at once"},
 		{"a bound far above", h2Target(t, 5000).URL, StatusWarn, SevLow, "allows 5000 requests at once"},
 		{"no bound", h2Frames(t, settingsFrame(0x4, 65535, 0x5, 16384)), StatusWarn, SevMedium,

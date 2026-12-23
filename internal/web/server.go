@@ -55,7 +55,8 @@ type Server struct {
 	templates       *template.Template
 	sriHashes       map[string]string
 	etags           map[string]string // validator of each served static file by embedded path
-	assets          map[string][]byte // minified static files by embedded path; see readStatic
+	assets          map[string][]byte // the static files as they are served, by embedded path; see readStatic
+	gzipped         map[string][]byte // their gzip, with web.enable_compression; see gzippedStatic
 	ollama          *ollamaClient
 	ollamaLimiter   *chatRateLimiter
 	ollamaMetaLim   *chatRateLimiter
@@ -142,8 +143,11 @@ func NewServer(cfg config.WebConfig, global config.GlobalConfig, c *collector.Co
 			srv.redirectSrv = newRedirectServer(cfg)
 		}
 	}
-	if cfg.UI && cfg.MinifyAssets {
-		srv.assets = minifiedStatic()
+	if cfg.UI {
+		srv.assets = servedStatic(cfg.MinifyAssets)
+		if cfg.EnableCompression {
+			srv.gzipped = gzippedStatic(cfg.MinifyAssets)
+		}
 	}
 	srv.initializeTemplates()
 	srv.calculateSRIs()
@@ -235,32 +239,59 @@ func loggingMiddleware(cfg config.WebConfig, tag string, next http.Handler) http
 	})
 }
 
-// gzipWriters recycles compressors: each holds several hundred KiB of
-// deflate state, too much to allocate per request.
+// gzipWriters recycles compressors: each holds close to 1 MB of deflate
+// state, too much to allocate per request.
 var gzipWriters = sync.Pool{New: func() any { return gzip.NewWriter(io.Discard) }}
 
-// gzipResponseWriter compresses the body. Its compressor is taken from the
-// pool on the first body byte (or flush), so a response without a body
-// (304, 204, an empty 200) never needs one.
+// maxCompressing is how many answers are compressed at once. An answer keeps
+// its compressor until it is sent, which a client that takes no byte of it
+// has last until WriteTimeout. One answer more goes out as it is, which every
+// client reads too.
+const maxCompressing = 16
+
+// compressing holds a token for each answer that has a compressor.
+var compressing = make(chan struct{}, maxCompressing)
+
+// compressedFormat reports whether the file at path is of a format that is
+// compressed already. WOFF2 is Brotli inside; gzip would save next to nothing.
+func compressedFormat(path string) bool {
+	return strings.HasSuffix(path, ".woff2")
+}
+
+// acceptsGzip reports whether the client of r reads a gzip body.
+func acceptsGzip(r *http.Request) bool {
+	return strings.Contains(r.Header.Get("Accept-Encoding"), "gzip")
+}
+
+// gzipResponseWriter compresses the body, when its first header is written
+// and finds one of the maxCompressing places free. The compressor itself is
+// taken from the pool on the first body byte (or flush).
 type gzipResponseWriter struct {
 	http.ResponseWriter
 	gz          *gzip.Writer
 	wroteHeader bool
-	noBody      bool
+	encoding    bool // the body is compressed, and a place in compressing is held
 }
 
 func (w *gzipResponseWriter) WriteHeader(status int) {
-	if !w.wroteHeader {
-		w.wroteHeader = true
-		w.ResponseWriter.Header().Del("Content-Length")
-		// A 304 or 204 carries no body, so there is nothing to encode and no
-		// gzip framing may follow it.
-		if status == http.StatusNotModified || status == http.StatusNoContent {
-			w.noBody = true
-			w.ResponseWriter.Header().Del("Content-Encoding")
-		}
-		w.ResponseWriter.WriteHeader(status)
+	if w.wroteHeader {
+		return
 	}
+	w.wroteHeader = true
+	header := w.Header()
+	// A 304 or 204 carries no body, so there is nothing to encode and no
+	// gzip framing may follow it. A handler that named an encoding sends a
+	// body it encoded itself, as handleStatic does.
+	if status != http.StatusNotModified && status != http.StatusNoContent && header.Get("Content-Encoding") == "" {
+		select {
+		case compressing <- struct{}{}:
+			w.encoding = true
+			header.Set("Content-Encoding", "gzip")
+			header.Del("Content-Length")
+		default:
+		}
+	}
+	w.ResponseWriter.WriteHeader(status)
 }
 
 func (w *gzipResponseWriter) compressor() *gzip.Writer {
@@ -275,8 +306,8 @@ func (w *gzipResponseWriter) Write(b []byte) (int, error) {
 	if !w.wroteHeader {
 		w.WriteHeader(http.StatusOK)
 	}
-	if w.noBody {
-		return w.ResponseWriter.Write(b) // net/http refuses it: ErrBodyNotAllowed
+	if !w.encoding {
+		return w.ResponseWriter.Write(b) // after a 304 or 204 net/http refuses it: ErrBodyNotAllowed
 	}
 	return w.compressor().Write(b)
 }
@@ -289,7 +320,7 @@ func (w *gzipResponseWriter) Flush() {
 	if !w.wroteHeader {
 		w.WriteHeader(http.StatusOK)
 	}
-	if !w.noBody {
+	if w.encoding {
 		_ = w.compressor().Flush()
 	}
 	if f, ok := w.ResponseWriter.(http.Flusher); ok {
@@ -301,20 +332,15 @@ func (w *gzipResponseWriter) Flush() {
 // header promised gzip but that wrote nothing still needs a valid (empty)
 // stream; one that sent no header at all simply goes out unencoded.
 func (w *gzipResponseWriter) finish() {
-	if w.noBody {
+	if !w.encoding {
 		return
 	}
-	if w.gz == nil {
-		if !w.wroteHeader {
-			w.ResponseWriter.Header().Del("Content-Encoding")
-			return
-		}
-		w.compressor()
-	}
-	_ = w.gz.Close()
-	w.gz.Reset(io.Discard) // drop the reference to this response
-	gzipWriters.Put(w.gz)
+	gz := w.compressor()
+	_ = gz.Close()
+	gz.Reset(io.Discard) // drop the reference to this response
+	gzipWriters.Put(gz)
 	w.gz = nil
+	<-compressing
 }
 
 // gzipMiddleware wraps the whole chain, outside the base-path mount, so it
@@ -324,19 +350,17 @@ func gzipMiddleware(next http.Handler, basePath string) http.Handler {
 		if strings.Contains(strings.ToLower(r.Header.Get("Connection")), "upgrade") ||
 			r.Header.Get("Accept") == "text/event-stream" ||
 			strings.HasPrefix(strings.TrimPrefix(r.URL.Path, basePath), "/api/ollama/") ||
-			// WOFF2 is Brotli-compressed already; gzip would only add bytes.
-			strings.HasSuffix(r.URL.Path, ".woff2") {
+			compressedFormat(r.URL.Path) {
 			next.ServeHTTP(w, r)
 			return
 		}
 		// The encoding depends on Accept-Encoding, so caches must key on it.
 		w.Header().Add("Vary", "Accept-Encoding")
-		if !strings.Contains(r.Header.Get("Accept-Encoding"), "gzip") {
+		if !acceptsGzip(r) {
 			next.ServeHTTP(w, r)
 			return
 		}
 
-		w.Header().Set("Content-Encoding", "gzip")
 		gzw := &gzipResponseWriter{ResponseWriter: w}
 		defer gzw.finish()
 		next.ServeHTTP(gzw, r)
@@ -668,7 +692,7 @@ func (s *Server) buildHandler() http.Handler {
 	if s.cfg.EnableCompression {
 		handler = gzipMiddleware(handler, s.cfg.BasePath)
 	}
-	return handler
+	return limitRequests(newRequestLimiter(s.cfg), handler)
 }
 
 // Start opens the listeners and serves on them until Shutdown: Listen, then
@@ -1532,7 +1556,7 @@ func (s *Server) calculateSRIs() {
 // staticETags hashes the bytes each static file is served as. The embedded
 // assets change only with the binary, so a browser can revalidate with
 // If-None-Match and get a 304 instead of the file. The tags are weak because
-// the gzip middleware may encode the body.
+// the body may go out compressed.
 func (s *Server) staticETags() map[string]string {
 	etags := make(map[string]string)
 	_ = fs.WalkDir(staticFS, "static", func(path string, d fs.DirEntry, err error) error {
@@ -1569,8 +1593,82 @@ func etagMatches(ifNoneMatch, etag string) bool {
 	return false
 }
 
-// readStatic returns the bytes served for an embedded static file: its
-// minified form when one was built, otherwise the embedded original.
+// servedStatic returns every embedded static file as it is served, by
+// embedded path: its minified form when minified is set and one was built,
+// otherwise the embedded original. They are read once per process, and every
+// request for a file is answered from these bytes. Read for each request
+// instead, a file was a copy in memory for as long as a client took no byte
+// of it, of the 180 KB chart library for one.
+func servedStatic(minified bool) map[string][]byte {
+	if minified {
+		return staticMinified()
+	}
+	return staticOriginal()
+}
+
+var (
+	staticOriginal = sync.OnceValue(func() map[string][]byte { return embeddedStatic(nil) })
+	staticMinified = sync.OnceValue(func() map[string][]byte { return embeddedStatic(minifiedStatic()) })
+)
+
+// embeddedStatic reads every embedded static file, and takes the form of it
+// that minified holds instead where there is one.
+func embeddedStatic(minified map[string][]byte) map[string][]byte {
+	files := make(map[string][]byte)
+	_ = fs.WalkDir(staticFS, "static", func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			log.Printf("Warning: static file walk error at %s: %v", path, err)
+			return nil
+		}
+		if d.IsDir() {
+			return nil
+		}
+		if data, ok := minified[path]; ok {
+			files[path] = data
+		} else if data, err := staticFS.ReadFile(path); err == nil {
+			files[path] = data
+		}
+		return nil
+	})
+	return files
+}
+
+// gzippedStatic returns the gzip of each file of servedStatic(minified) that
+// is smaller for it, compressed once per process as well: a compressor for
+// each request is close to 1 MB for as long as a client takes no byte of the
+// answer.
+func gzippedStatic(minified bool) map[string][]byte {
+	if minified {
+		return gzippedMinified()
+	}
+	return gzippedOriginal()
+}
+
+var (
+	gzippedOriginal = sync.OnceValue(func() map[string][]byte { return gzipEach(staticOriginal()) })
+	gzippedMinified = sync.OnceValue(func() map[string][]byte { return gzipEach(staticMinified()) })
+)
+
+func gzipEach(files map[string][]byte) map[string][]byte {
+	gzipped := make(map[string][]byte)
+	for path, data := range files {
+		if compressedFormat(path) {
+			continue
+		}
+		var buf bytes.Buffer
+		gz, _ := gzip.NewWriterLevel(&buf, gzip.BestCompression)
+		_, _ = gz.Write(data)
+		_ = gz.Close()
+		if buf.Len() < len(data) {
+			gzipped[path] = buf.Bytes()
+		}
+	}
+	return gzipped
+}
+
+// readStatic returns the bytes served for an embedded static file, which
+// requests share: see servedStatic. Without the UI no file is served, and a
+// Server that holds none reads the embedded original.
 func (s *Server) readStatic(path string) ([]byte, error) {
 	if data, ok := s.assets[path]; ok {
 		return data, nil
@@ -1700,6 +1798,13 @@ func (s *Server) handleStatic(w http.ResponseWriter, r *http.Request) {
 			w.WriteHeader(http.StatusNotModified)
 			return
 		}
+	}
+
+	// Compressed once, at the start: the gzip middleware leaves a body alone
+	// whose encoding is named.
+	if gzipped, ok := s.gzipped[fullPath]; ok && acceptsGzip(r) {
+		w.Header().Set("Content-Encoding", "gzip")
+		data = gzipped
 	}
 
 	// Serves a static asset with an explicit, non-HTML Content-Type; the XSS rule doesn't apply.

@@ -289,8 +289,9 @@ the root `kula` package, for its version).
   parses a status line of `000` as status 0 without an error, and a `1xx` is no final answer
   (`TestStatusCodesUnder100AreNoAnswer`, `TestInformationalAnswersAreReadPast`). Code that
   calls `http.ReadResponse` itself refuses a status under 100 too (`statusUnder100`). What a
-  target sends is hostile input: `FuzzReadRawResponse` and `FuzzScanPageTags` cover those
-  readers and the SRI page scanner, and a new parser of a target's bytes gets a target too.
+  target sends is hostile input: `FuzzReadRawResponse`, `FuzzScanPageTags` and `FuzzH2Answers`
+  cover those readers, the SRI page scanner and the reader of HTTP/2 frames, and a new parser
+  of a target's bytes gets a target too.
 - A fuzz anomaly is the target's own. A 502 or 504 without Kula's JSON error is the answer of a
   gateway in front (`gatewayAnswer`), counted apart and a WARN
   (`TestFuzzPathThroughAProxyWithSmallBuffers`). `FUZZ-LIVENESS` FAILs a target that no longer
@@ -330,6 +331,15 @@ the root `kula` package, for its version).
   (`TestIdleConnectionsAreLimited`). A wrapper around a connection passes on `CloseWrite`.
   What one connection can have Kula hold of a request is bounded there too, for HTTP/2 by sizes of
   its own that `MaxHeaderBytes` does not cover (`TestConnectionHoldsLittleOfARequest`).
+- An answer a client takes no byte of waits up to `WriteTimeout`, with what was made for it.
+  `limitRequests` is the outermost handler and counts the requests in progress as
+  `limitedListener` counts connections (`TestAnswersNobodyTakesAreLimited`). A static file is
+  answered from the one copy, and the one gzip of it, that `servedStatic` and `gzippedStatic`
+  hold, never read or compressed for a request (`TestStaticAssetsRevalidate`), and a compressor
+  is taken through `gzipResponseWriter` only, which has `maxCompressing` of them
+  (`TestGzipMiddlewareResponses`). `net/http` keeps about 14 KB for a request after its handler
+  has returned, where nothing counts it: `http2MaxStreams` and `maxConns` bound that together,
+  so neither is raised alone (`TestConnectionHoldsLittleOfARequest`).
 - Once the store is open, `runServe` returns a failure and never calls `log.Fatalf`, which
   skips the deferred `store.Close()`. What can keep the web server from starting goes in
   `Server.Listen`, which `kula serve` calls before it collects or says that it started
@@ -354,7 +364,7 @@ the root `kula` package, for its version).
 | Auth, sessions, CSRF | `internal/web/auth.go` |
 | HTTPS listener, TLS policy, certificate reload | `internal/web/tls.go` |
 | Self-signed certificate, plain-HTTP redirect on the HTTPS port | `internal/web/selfsigned.go`, `internal/web/redirect.go` |
-| Limit on open connections | `internal/web/connlimit.go` |
+| Limits on open connections and requests in progress | `internal/web/connlimit.go` |
 | AI proxy / Prometheus endpoint | `internal/web/ollama.go`, `internal/web/prometheus.go` |
 | Dashboard SPA | `internal/web/static/js/app/` |
 | Chart.js bundle contents, time-scale date adapter | `addons/chartjs/`, then `./addons/build-chartjs.sh` |

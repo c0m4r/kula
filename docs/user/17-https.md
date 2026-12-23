@@ -153,7 +153,7 @@ The protocol is fixed; no setting changes it:
   hybrid or sent its key share for it. X25519, P-256 and P-384 serve a client without any of
   them. A client that offers none of these is refused. The set is Kula's own, not Go's default
   one, which has no ML-KEM-1024, and Kula keeps it whatever `GODEBUG` says.
-- **HTTP/2**, with at most 100 concurrent streams per connection, and HTTP/1.1, which the
+- **HTTP/2**, with at most 16 concurrent streams per connection, and HTTP/1.1, which the
   dashboard's WebSocket uses. No HTTP/3.
 
 TLS 1.3 only means a client must speak TLS 1.3. Browsers have since 2018 and 2019 (Chrome 70,

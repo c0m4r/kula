@@ -14,6 +14,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net"
 	"net/http"
 	"slices"
@@ -1112,13 +1113,20 @@ func plainHTTPFinding(s *Scanner) Finding {
 	}
 }
 
-// HTTP/2 as TLS-008 speaks it (RFC 9113): the client connection preface,
-// followed by an empty SETTINGS frame, and what it reads of the server's.
+// HTTP/2 as TLS-008 and DOS-UNREAD speak it (RFC 9113): the client
+// connection preface, followed by an empty SETTINGS frame, and what they read
+// of the server's.
 const (
-	h2Preface = "PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n" + "\x00\x00\x00\x04\x00\x00\x00\x00\x00"
+	h2Magic   = "PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n"
+	h2Preface = h2Magic + "\x00\x00\x00\x04\x00\x00\x00\x00\x00"
 
-	h2FrameSettings = 0x4
-	h2FlagAck       = 0x1
+	h2FrameHeaders   = 0x1
+	h2FrameRSTStream = 0x3
+	h2FrameSettings  = 0x4
+	h2FrameGoAway    = 0x7
+	h2FlagAck        = 0x1
+	h2FlagEndStream  = 0x1
+	h2FlagEndHeaders = 0x4
 	// h2MaxConcurrentStreams is SETTINGS_MAX_CONCURRENT_STREAMS.
 	h2MaxConcurrentStreams = 0x3
 	// h2MaxFrame is the largest frame a client takes until it says
@@ -1127,7 +1135,7 @@ const (
 )
 
 // maxH2Streams is the most concurrent streams on one HTTP/2 connection
-// TLS-008 passes. Kula allows 100 (http2MaxStreams in internal/web/tls.go),
+// TLS-008 passes. Kula allows 16 (http2MaxStreams in internal/web/tls.go),
 // nginx 128 and Go's net/http 250 by default.
 const maxH2Streams = 1000
 
@@ -1135,7 +1143,7 @@ const maxH2Streams = 1000
 // requests one connection carries at once, with SETTINGS_MAX_CONCURRENT_STREAMS
 // in the SETTINGS frame it begins the connection with. Without it a
 // connection may carry any number at once, each holding the server's memory
-// and a worker until it is done. Kula's own listener always says 100, so no
+// and a worker until it is done. Kula's own listener always says 16, so no
 // bound, like one above maxH2Streams, is what a proxy in front does: a WARN,
 // the heavier of the two, and no FAIL of a Kula that is correct behind it. A
 // server that does not offer HTTP/2 has no streams to bound, a SKIP. The probe sends the preface
@@ -1162,7 +1170,7 @@ func runHTTP2StreamsCheck(s *Scanner) []Finding {
 	}
 	streams, ok := settings[h2MaxConcurrentStreams]
 	evidence := fmt.Sprintf("ALPN h2; SETTINGS_MAX_CONCURRENT_STREAMS %d", streams)
-	const remediation = "Serve HTTPS from Kula's own listener (web.tls), which allows 100 requests at once on one HTTP/2 connection; or bound them on the proxy in front (nginx: http2_max_concurrent_streams, 128 by default)."
+	const remediation = "Serve HTTPS from Kula's own listener (web.tls), which allows 16 requests at once on one HTTP/2 connection; or bound them on the proxy in front (nginx: http2_max_concurrent_streams, 128 by default)."
 	switch {
 	case !ok:
 		return []Finding{finding("TLS-008", SevMedium, StatusWarn,
@@ -1199,60 +1207,126 @@ func h2SettingsText(settings map[uint16]uint32) string {
 	return strings.Join(parts, ", ")
 }
 
-// http2Settings opens a TLS connection through dial that offers HTTP/2 by
-// ALPN, verifying the certificate unless -insecure, as the modern handshake
-// does. When the server chooses h2 it sends the client preface and an empty
-// SETTINGS frame, and reads the server's first frame, which HTTP/2 requires
-// to be its SETTINGS. It returns those settings by identifier, the protocol
-// the server chose ("" for none), and err when the handshake or the exchange
-// failed. -timeout bounds it, and an interrupt ends it.
+// http2Settings opens an HTTP/2 connection as h2Open does, with an empty
+// SETTINGS frame of its own, and closes it. It returns the server's settings
+// by identifier, the protocol the server chose ("" for none), and err when
+// the handshake or the exchange failed. -timeout bounds it, and an interrupt
+// ends it.
 func (s *Scanner) http2Settings() (map[uint16]uint32, string, error) {
 	ctx, cancel := context.WithTimeout(s.ctx, s.timeout)
 	defer cancel()
+	conn, settings, proto, err := s.h2Open(ctx, h2Preface)
+	if conn != nil {
+		_ = conn.Close()
+	}
+	return settings, proto, err
+}
+
+// h2Open opens a TLS connection through dial that offers HTTP/2 by ALPN,
+// verifying the certificate unless -insecure, as the modern handshake does.
+// When the server chooses h2 it sends preface, the client preface and a
+// SETTINGS frame, and reads the server's first frame, which HTTP/2 requires
+// to be its SETTINGS. It returns the connection, for the caller to close,
+// those settings by identifier and the protocol the server chose ("" for
+// none); the connection is nil when the server chose another protocol or err
+// says that the handshake or the exchange failed. ctx bounds all of it, and
+// is the deadline of the connection returned.
+func (s *Scanner) h2Open(ctx context.Context, preface string) (*tls.Conn, map[uint16]uint32, string, error) {
 	raw, err := s.dial(ctx)
 	if err != nil {
-		return nil, "", err
+		return nil, nil, "", err
 	}
 	cfg := s.tlsConfig().Clone()
 	cfg.NextProtos = []string{"h2", "http/1.1"}
 	conn := tls.Client(raw, cfg)
-	defer func() { _ = conn.Close() }()
 	if err := conn.HandshakeContext(ctx); err != nil {
-		return nil, "", fmt.Errorf("the TLS handshake failed: %w", err)
+		_ = conn.Close()
+		return nil, nil, "", fmt.Errorf("the TLS handshake failed: %w", err)
 	}
 	proto := conn.ConnectionState().NegotiatedProtocol
 	if proto != "h2" {
-		return nil, proto, nil
+		_ = conn.Close()
+		return nil, nil, proto, nil
 	}
 	stop := context.AfterFunc(ctx, func() { _ = conn.Close() })
 	defer stop()
 	deadline, _ := ctx.Deadline()
 	_ = conn.SetDeadline(deadline)
 
-	if _, err := io.WriteString(conn, h2Preface); err != nil {
-		return nil, proto, fmt.Errorf("sending the HTTP/2 preface failed: %w", err)
+	fail := func(err error) (*tls.Conn, map[uint16]uint32, string, error) {
+		_ = conn.Close()
+		return nil, nil, proto, err
 	}
-	var head [9]byte
-	if _, err := io.ReadFull(conn, head[:]); err != nil {
-		return nil, proto, fmt.Errorf("the server sent no HTTP/2 frame within -timeout (%s): %w", s.timeout, err)
+	if _, err := io.WriteString(conn, preface); err != nil {
+		return fail(fmt.Errorf("sending the HTTP/2 preface failed: %w", err))
 	}
-	length := int(head[0])<<16 | int(head[1])<<8 | int(head[2])
-	kind, flags := head[3], head[4]
-	stream := binary.BigEndian.Uint32(head[5:]) & 0x7fffffff
+	length, kind, flags, stream, err := readH2FrameHead(conn)
 	switch {
+	case err != nil:
+		return fail(fmt.Errorf("the server sent no HTTP/2 frame within -timeout (%s): %w", s.timeout, err))
 	case kind != h2FrameSettings || flags&h2FlagAck != 0 || stream != 0:
-		return nil, proto, fmt.Errorf("the server's first HTTP/2 frame is not its SETTINGS (type %d, flags 0x%02x, stream %d), which HTTP/2 requires", kind, flags, stream)
+		return fail(fmt.Errorf("the server's first HTTP/2 frame is not its SETTINGS (type %d, flags 0x%02x, stream %d), which HTTP/2 requires", kind, flags, stream))
 	case length%6 != 0 || length > h2MaxFrame:
-		return nil, proto, fmt.Errorf("the server's SETTINGS frame is %d bytes long, which is no list of settings", length)
+		return fail(fmt.Errorf("the server's SETTINGS frame is %d bytes long, which is no list of settings", length))
 	}
 	payload := make([]byte, length)
 	if _, err := io.ReadFull(conn, payload); err != nil {
-		return nil, proto, fmt.Errorf("reading the server's SETTINGS frame failed: %w", err)
+		return fail(fmt.Errorf("reading the server's SETTINGS frame failed: %w", err))
 	}
 	settings := make(map[uint16]uint32, length/6)
 	for i := 0; i < length; i += 6 {
 		// A setting named twice takes its last value (RFC 9113, 6.5).
 		settings[binary.BigEndian.Uint16(payload[i:])] = binary.BigEndian.Uint32(payload[i+2:])
 	}
-	return settings, proto, nil
+	return conn, settings, proto, nil
+}
+
+// readH2FrameHead reads the nine bytes an HTTP/2 frame begins with from r:
+// the length of its payload, which follows, its type, its flags and its
+// stream.
+func readH2FrameHead(r io.Reader) (length int, kind, flags byte, stream uint32, err error) {
+	var head [9]byte
+	if _, err := io.ReadFull(r, head[:]); err != nil {
+		return 0, 0, 0, 0, err
+	}
+	return int(head[0])<<16 | int(head[1])<<8 | int(head[2]), head[3], head[4], binary.BigEndian.Uint32(head[5:]) & 0x7fffffff, nil
+}
+
+// appendHPACKString appends s to b as an HPACK string literal that is not
+// Huffman-coded (RFC 7541, 5.2): its length, an integer with a prefix of 7
+// bits, then its bytes.
+func appendHPACKString(b []byte, s string) []byte {
+	if n := len(s); n < 127 {
+		b = append(b, byte(n))
+	} else {
+		b = append(b, 127)
+		for n -= 127; n >= 128; n >>= 7 {
+			b = append(b, byte(n&0x7f|0x80))
+		}
+		b = append(b, byte(n))
+	}
+	return append(b, s...)
+}
+
+// h2Get returns the header block of a GET for path of the target, with the
+// -H headers, as HPACK that names entries of the static table and spells out
+// the rest, so that it reads the same on every connection.
+func (s *Scanner) h2Get(path string) []byte {
+	block := []byte{0x82, 0x87, 0x04} // :method GET, :scheme https, :path
+	block = appendHPACKString(block, s.base.Path+path)
+	block = appendHPACKString(append(block, 0x01), s.base.Host) // :authority
+	extra := http.Header{}
+	s.addExtraHeaders(extra)
+	for _, name := range slices.Sorted(maps.Keys(extra)) {
+		lower := strings.ToLower(name)
+		// HTTP/2 has no headers about the connection (RFC 9113, 8.2.2), and
+		// -H takes no other of them (reservedHeader).
+		if lower == "keep-alive" || lower == "proxy-connection" {
+			continue
+		}
+		for _, value := range extra[name] {
+			block = appendHPACKString(appendHPACKString(append(block, 0x00), lower), value)
+		}
+	}
+	return block
 }

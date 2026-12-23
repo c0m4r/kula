@@ -13,9 +13,10 @@ import (
 )
 
 // Fuzz coverage for what the scanner reads from a target, which may be
-// hostile: the answer on a raw connection, and the UI page the integrity
-// checks take apart. Neither may panic, hang or hold more than its bound, and
-// neither may hand a check something it is documented never to return.
+// hostile: the answer on a raw connection, the UI page the integrity checks
+// take apart, and the HTTP/2 frames DOS-UNREAD counts. None may panic, hang
+// or hold more than its bound, and none may hand a check something it is
+// documented never to return.
 
 // answerConn is a connection whose peer sent answer and closed.
 type answerConn struct {
@@ -175,6 +176,35 @@ func FuzzScanPageTags(f *testing.F) {
 			if alg != "" && digestOf(alg, nil) == nil {
 				t.Fatalf("strongestHashes(%q) names %q, which is no supported algorithm", ref.integrity, alg)
 			}
+		}
+	})
+}
+
+// FuzzH2Answers feeds h2Answers, DOS-UNREAD's reader, whatever a target
+// writes on an HTTP/2 connection. Every request is held, ended or silent,
+// once each, and only a connection that left requests silent is an error.
+func FuzzH2Answers(f *testing.F) {
+	for _, seed := range []string{
+		"\x00\x00\x00\x04\x00\x00\x00\x00\x00" + "\x00\x00\x01\x01\x04\x00\x00\x00\x01\x88" + "\x00\x00\x01\x01\x05\x00\x00\x00\x03\x88",
+		"\x00\x00\x01\x01\x04\x00\x00\x00\x01\x88" + "\x00\x00\x00\x00\x01\x00\x00\x00\x01",
+		"\x00\x00\x04\x03\x00\x00\x00\x00\x05\x00\x00\x00\x02",
+		"\x00\x00\x08\x07\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00",
+		"\xff\xff\xff\x01\x05\x00\x00\x00\x01",
+		"\x00\x00\x01\x01\x05\xff\xff\xff\xff\x88",
+		"\x00\x00\x09\x01\x05\x00\x00\x00\x01short",
+		"",
+	} {
+		f.Add([]byte(seed), 4)
+	}
+	f.Fuzz(func(t *testing.T, frames []byte, requests int) {
+		requests = max(0, requests%64)
+		held, ended, silent, err := h2Answers(answerConn{Reader: strings.NewReader(string(frames))}, requests, time.Second)
+		switch {
+		case held < 0 || ended < 0 || silent < 0 || held+ended+silent != requests:
+			t.Fatalf("of %d requests h2Answers(%q) found %d held, %d ended and %d silent", requests, frames, held, ended, silent)
+		case (err != nil) != (silent > 0):
+			// The peer closed, so the reading ended with every answer or an error.
+			t.Fatalf("h2Answers(%q) left %d of %d requests silent with the error %v", frames, silent, requests, err)
 		}
 	})
 }

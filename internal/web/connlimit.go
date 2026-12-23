@@ -4,6 +4,8 @@ import (
 	"log"
 	"math"
 	"net"
+	"net/http"
+	"net/netip"
 	"sync"
 	"time"
 
@@ -49,10 +51,12 @@ const (
 const connRefusalLogEvery = time.Minute
 
 // connLimiter counts the open connections of all listeners of a Server, in
-// all and by client, as loginClientKey tells clients apart.
+// all and by client, as loginClientKey tells clients apart. A second one
+// counts the requests in progress: see limitRequests.
 type connLimiter struct {
-	total     int
-	perClient int // 0: clients are not told apart
+	what, state string // what is counted, for the log: "connections" that are "open"
+	total       int
+	perClient   int // 0: clients are not told apart
 
 	mu       sync.Mutex
 	open     int
@@ -63,6 +67,8 @@ type connLimiter struct {
 func newConnLimiter(cfg config.WebConfig) *connLimiter {
 	// Bounded, so that a huge setting does not overflow into no connections.
 	l := &connLimiter{
+		what:      "connections",
+		state:     "open",
 		total:     maxConns + min(cfg.MaxWebsocketConns, math.MaxInt32),
 		perClient: maxConnsPerClient + min(cfg.MaxWebsocketConnsPerIP, math.MaxInt32),
 		byClient:  make(map[string]int),
@@ -84,12 +90,12 @@ func (l *connLimiter) admit(client string) bool {
 	switch {
 	case perClient && l.byClient[client] >= l.perClient:
 		if l.logRefusal() {
-			log.Printf("Warning: connections from %s are refused: it has %d open, the most one address may. web.max_websocket_conns_per_ip raises the limit.", client, l.perClient)
+			log.Printf("Warning: %s from %s are refused: it has %d %s, the most one address may. web.max_websocket_conns_per_ip raises the limit.", l.what, client, l.perClient, l.state)
 		}
 		return false
 	case l.open >= l.total:
 		if l.logRefusal() {
-			log.Printf("Warning: connections are refused: %d are open, the most Kula holds. web.max_websocket_conns raises the limit.", l.total)
+			log.Printf("Warning: %s are refused: %d are %s, the most Kula holds. web.max_websocket_conns raises the limit.", l.what, l.total, l.state)
 		}
 		return false
 	}
@@ -134,15 +140,22 @@ func (l limitedListener) Accept() (net.Conn, error) {
 		if err != nil {
 			return nil, err
 		}
-		client := ""
-		if addr, ok := conn.RemoteAddr().(*net.TCPAddr); ok {
-			client = loginClientKey(addr.AddrPort().Addr().String())
-		}
+		client := connClient(conn.RemoteAddr().String())
 		if l.limits.admit(client) {
 			return &limitedConn{Conn: conn, release: func() { l.limits.release(client) }}, nil
 		}
 		_ = conn.Close()
 	}
+}
+
+// connClient returns the client a connection from addr counts for, or ""
+// where a connection has no address, on a Unix socket.
+func connClient(addr string) string {
+	peer, err := netip.ParseAddrPort(addr)
+	if err != nil {
+		return ""
+	}
+	return loginClientKey(peer.Addr().String())
 }
 
 // limitedConn is a connection that gives its place back when it is closed.
@@ -166,4 +179,45 @@ func (c *limitedConn) CloseWrite() error {
 		return half.CloseWrite()
 	}
 	return nil
+}
+
+// The limit on requests in progress.
+//
+// Over HTTP/1.1 a connection carries one request at a time, so the limit on
+// connections is one on requests too. An HTTP/2 connection carries
+// http2MaxStreams, and a request whose answer the client does not take stays
+// in progress until WriteTimeout, with all that its handler holds: the page
+// it rendered, the JSON it encoded. One address that took no answers had Kula
+// killed at the MemoryMax of the systemd unit from 14 connections, without a
+// login.
+//
+// A request is counted while its handler runs. The end of an answer, up to
+// 4 KB, waits for the client in net/http after that, and so does an answer
+// that short as a whole: http2MaxStreams is what bounds those.
+
+// newRequestLimiter returns the limiter of the requests in progress. They
+// are as many as the connections newConnLimiter allows, so a client is
+// allowed over HTTP/2 what it is allowed over HTTP/1.1, and the WebSockets of
+// web.max_websocket_conns, each a request that lasts, have their places.
+func newRequestLimiter(cfg config.WebConfig) *connLimiter {
+	l := newConnLimiter(cfg)
+	l.what, l.state = "requests", "in progress"
+	return l
+}
+
+// limitRequests has next answer the requests limits admits. One too many is
+// answered 503 at once and without a body, which would have to wait for the
+// client as well. It is the outermost handler: a request counts before
+// anything is made for it.
+func limitRequests(limits *connLimiter, next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		client := connClient(r.RemoteAddr)
+		if !limits.admit(client) {
+			w.Header().Set("Retry-After", "1")
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		defer limits.release(client)
+		next.ServeHTTP(w, r)
+	})
 }

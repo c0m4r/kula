@@ -49,8 +49,12 @@ var tlsKeyExchanges = []tls.CurveID{
 }
 
 // http2MaxStreams bounds the requests one HTTP/2 connection has in progress.
-// The dashboard loads a few dozen modules at once; Go's own default is 250.
-const http2MaxStreams = 100
+// net/http keeps about 14 KB for each while a client takes no byte of its
+// answer, also once its handler has returned, where limitRequests no longer
+// counts it. With 100, the connections newConnLimiter allows held 1.5 GB that
+// way. The dashboard asks for a few dozen files when it opens and for little
+// after that, and over HTTP/1.1 a browser has six requests in progress.
+const http2MaxStreams = 16
 
 // newTLSConfig returns the configuration of the HTTPS listener, which
 // presents the certificate certs holds.

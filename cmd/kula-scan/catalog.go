@@ -194,7 +194,7 @@ var catalog = []catalogEntry{
 	{"TLS-007", "tls", ModeDefault, "Nothing in the clear on the TLS port",
 		"Plain HTTP requests for /health and the page, sent to the HTTPS port, are refused or redirected to https:// on the host they name, as Kula's own listener (web.tls) does; a 2xx, or a redirect to http:// or another host, fails, and a request carrying credentials, or a POST, that is redirected, not refused, warns."},
 	{"TLS-008", "tls", ModeDefault, "HTTP/2 concurrent streams bounded",
-		"Over HTTP/2, the server's SETTINGS bound the requests one connection carries at once (SETTINGS_MAX_CONCURRENT_STREAMS; Kula's own listener allows 100); none, or more than 1000, warns."},
+		"Over HTTP/2, the server's SETTINGS bound the requests one connection carries at once (SETTINGS_MAX_CONCURRENT_STREAMS; Kula's own listener allows 16); none, or more than 1000, warns."},
 
 	{"RATE-OLLAMA", "rate", ModeAggressive, "Ollama rate limiting",
 		"A burst of Ollama requests starts answering 429."},
@@ -211,6 +211,8 @@ var catalog = []catalogEntry{
 		"The server keeps answering under a flood of idle connections and drops them within -dos-wait."},
 	{"DOS-CONNLIMIT", "dos", ModeAggressive, "Connections from one address limited",
 		"Of 200 connections opened from one address and left idle, those past a limit are closed at once, and the address is served again once they end."},
+	{"DOS-UNREAD", "dos", ModeAggressive, "Unread answers of one address limited",
+		"Over HTTP/2, of 200 requests for the page from one address that take no byte of its body, those past a limit are ended at once, without a body, and the address is served again once they end."},
 	{"DOS-SILENT", "dos", ModeAggressive, "Silent connections to the TLS port dropped",
 		"Over HTTPS, connections that never send a byte, not even a ClientHello, are dropped within -dos-wait while the server keeps answering."},
 	{"DOS-PLAINSLOW", "dos", ModeAggressive, "Slow plain HTTP on the TLS port dropped",
