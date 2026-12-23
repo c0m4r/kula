@@ -18,6 +18,7 @@ a shared middleware chain.
 | [`history_response.go`](../../internal/web/history_response.go) | History query slots and the streamed history response |
 | [`system_info.go`](../../internal/web/system_info.go) | `/api/system-info` handler and hardware inventory response |
 | [`auth.go`](../../internal/web/auth.go) | Argon2id hashing, sessions, rate limiting, CSRF, Origin validation |
+| [`connlimit.go`](../../internal/web/connlimit.go) | The limit on open connections, in all and per client |
 | [`websocket.go`](../../internal/web/websocket.go) | WebSocket upgrade, broadcast, pause/resume, connection limits |
 | [`prometheus.go`](../../internal/web/prometheus.go) | `/metrics` exposition + bearer auth |
 | [`ollama.go`](../../internal/web/ollama.go) | Ollama/OpenAI-compatible AI proxy with tool calling |
@@ -43,6 +44,22 @@ in a goroutine, and an error from it ends Kula through its ordinary shutdown.
 `Server.Shutdown(ctx)` saves sessions to disk, closes the redirect server of
 `web.tls.redirect_http` at once, and gracefully stops the HTTP server (called with a 5-second
 timeout on `SIGINT`/`SIGTERM`).
+
+### Connection limit
+
+`Listen` wraps every listener `createListeners` opens in a `limitedListener`
+([`connlimit.go`](../../internal/web/connlimit.go)), below TLS and below the split of the plain
+side: a connection counts from the moment it is accepted, so those that never send a byte or
+finish a handshake count too. One `connLimiter` counts them for all listeners: `maxConns` (1024)
+plus `web.max_websocket_conns` in all, and `maxConnsPerClient` (128) plus
+`web.max_websocket_conns_per_ip` per client, whom `loginClientKey` names as it does for the login
+limits. With `trust_proxy`, and on a Unix socket, only the first applies. The WebSocket settings
+are added so that raising them is enough: a WebSocket never runs into this limit before its own.
+
+A connection too many is closed in `Accept`, not left in the kernel's queue, where it would hold
+up every client behind it. Refusals are logged at most once a minute. `limitedConn` gives the
+place back when it is closed, and passes on `CloseWrite`, without which `net/http` could lose
+the answer to a request it did not read to its end.
 
 ### HTTPS (`web.tls`)
 

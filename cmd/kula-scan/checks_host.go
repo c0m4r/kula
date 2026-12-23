@@ -68,7 +68,7 @@ func runsUnderRefusedHost(c check) bool {
 	case "headers", "auth", "tls", "host":
 		return true
 	}
-	for _, id := range []string{"DOS-SLOWLORIS", "DOS-CONNFLOOD", "DOS-SILENT", "DOS-PLAINSLOW", "DOS-PLAINBOMB"} {
+	for _, id := range []string{"DOS-SLOWLORIS", "DOS-CONNFLOOD", "DOS-CONNLIMIT", "DOS-SILENT", "DOS-PLAINSLOW", "DOS-PLAINBOMB"} {
 		if slices.Contains(c.ids, id) {
 			return true
 		}

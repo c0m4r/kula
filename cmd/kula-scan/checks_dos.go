@@ -24,6 +24,7 @@ import (
 //   - slow-request reaping        → http.Server.ReadTimeout (30s)
 //   - oversized request headers   → http.Server MaxHeaderBytes (Go default 1 MiB)
 //   - idle-connection resilience  → ReadTimeout/IdleTimeout reaping
+//   - connections from one client → connLimiter (internal/web/connlimit.go)
 //   - oversized WebSocket message → conn.SetReadLimit(4096)
 //
 // The slow / idle probes wait up to Scanner.dosWait for the server to drop a
@@ -34,6 +35,7 @@ func dosChecks() []check {
 		{ids: []string{"DOS-SLOWLORIS"}, run: runSlowlorisCheck, hint: dosWaitHint},
 		{ids: []string{"DOS-HEADERBOMB"}, run: runHeaderBombCheck},
 		{ids: []string{"DOS-CONNFLOOD"}, run: runConnFloodCheck, hint: dosWaitHint},
+		{ids: []string{"DOS-CONNLIMIT"}, run: runConnLimitCheck},
 		{ids: []string{"DOS-SILENT"}, run: runSilentConnCheck, hint: dosWaitHint},
 		{ids: []string{"DOS-PLAINSLOW"}, run: runPlainSlowCheck, hint: dosWaitHint},
 		{ids: []string{"DOS-PLAINBOMB"}, run: runPlainBombCheck},
@@ -428,6 +430,93 @@ func runConnFloodCheck(s *Scanner) []Finding {
 		fmt.Sprintf("the server stayed responsive, but %d/%d idle connections were still open after %s.", len(opened)-reaped, len(opened), s.dosWait)+s.proxyHint(health.header)).
 		withEvidence("%d/%d idle sockets reaped", reaped, len(opened)).
 		withRemediation("Ensure http.Server.IdleTimeout/ReadTimeout are set so idle sockets cannot accumulate.")}
+}
+
+// limitConns is how many connections DOS-CONNLIMIT opens: past the 133 one
+// address may have open to a Kula with the default WebSocket limits.
+const limitConns = 200
+
+// limitWait is how long DOS-CONNLIMIT waits for the target to close the
+// connections past its limit, which Kula does as it accepts them. It is well
+// under the 10s after which Kula drops a silent connection to its TLS port,
+// limit or none.
+const limitWait = 2 * time.Second
+
+// runConnLimitCheck is DOS-CONNLIMIT: one address cannot hold any number of
+// connections open. Each costs the server memory before it has sent a byte,
+// so without a limit a client that only connects can exhaust it. The
+// connections are made without TLS whatever the scheme: Kula counts one from
+// the moment it is accepted.
+//
+// A target that closes none is a WARN, not a FAIL: a Kula with
+// web.trust_proxy cannot tell its clients' connections apart, and one with a
+// high web.max_websocket_conns_per_ip allows more than the check opens.
+func runConnLimitCheck(s *Scanner) []Finding {
+	if s.network == "unix" {
+		return []Finding{finding("DOS-CONNLIMIT", SevInfo, StatusSkip,
+			"the target is a Unix socket, whose clients have no address to limit.")}
+	}
+	var held []net.Conn
+	refused := 0
+	var failed error // why a connection could not be opened, but by a refusal
+	for range limitConns {
+		c, err := s.dialPlain()
+		switch {
+		case err == nil:
+			held = append(held, c)
+		case isHangUp(err):
+			refused++
+		default:
+			failed = err
+		}
+		if failed != nil {
+			break
+		}
+	}
+	closed := awaitReaping(held, limitWait)
+	for _, c := range held {
+		_ = c.Close()
+	}
+	refused += closed
+	open := len(held) - closed
+	served := s.servedAgain()
+
+	switch {
+	case failed != nil && refused == 0:
+		return []Finding{finding("DOS-CONNLIMIT", SevInfo, StatusError,
+			fmt.Sprintf("only %d of %d connections could be opened, so whether one address is limited is not known: %v", len(held), limitConns, failed))}
+	case refused > 0 && open == 0:
+		return []Finding{finding("DOS-CONNLIMIT", SevInfo, StatusError,
+			"the target closed every connection at once, so no limit could be observed: other connections from this address may fill it.")}
+	case refused > 0 && served != nil:
+		return []Finding{finding("DOS-CONNLIMIT", SevMedium, StatusFail,
+			fmt.Sprintf("the target closed connections past %d from one address, but does not serve that address again after they ended.", open)).
+			withEvidence("/health on a new connection: %v", served).
+			withRemediation("Give a connection's place back when it is closed, however it ends.")}
+	case refused > 0:
+		return []Finding{finding("DOS-CONNLIMIT", SevMedium, StatusPass,
+			"the server limits how many connections one address holds open, closing more at once, and serves it again when they end.").
+			withEvidence("%d idle connections held, %d closed at once", open, refused)}
+	default:
+		return []Finding{finding("DOS-CONNLIMIT", SevMedium, StatusWarn,
+			fmt.Sprintf("the server held all %d connections opened from one address; no limit per address was observed. Kula applies none with web.trust_proxy on, and a reverse proxy in front has its own.", open)).
+			withEvidence("%d idle connections held, none closed within %s", open, limitWait).
+			withRemediation("Limit connections per address in the reverse proxy (nginx: limit_conn). Without one, update Kula: versions before 0.23.0 have no limit.")}
+	}
+}
+
+// servedAgain waits, up to -timeout, for the target to answer a request on a
+// new connection, which a target at its limit does only once it has seen the
+// others end. It returns the last error if none is answered.
+func (s *Scanner) servedAgain() error {
+	deadline := time.Now().Add(s.timeout)
+	for {
+		err := s.freshHealth().err
+		if err == nil || s.ctx.Err() != nil || time.Now().After(deadline) {
+			return err
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
 }
 
 // The probes of the TLS port below speak to it without TLS: every one of

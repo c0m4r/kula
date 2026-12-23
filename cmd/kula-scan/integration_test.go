@@ -57,7 +57,7 @@ var (
 	realPlainOnly = []string{"DISC-002"}
 	// Run with -aggressive only.
 	realAggressive = []string{"AUTH-006", "INPUT-AGG", "INPUT-CHAT", "WS-FLOOD", "WS-MSGBOMB", "RATE-OLLAMA",
-		"RATE-LOGIN", "RATE-CHAT", "DOS-SLOWLORIS", "DOS-HEADERBOMB", "DOS-CONNFLOOD", "DOS-SILENT", "DOS-PLAINSLOW",
+		"RATE-LOGIN", "RATE-CHAT", "DOS-SLOWLORIS", "DOS-HEADERBOMB", "DOS-CONNFLOOD", "DOS-CONNLIMIT", "DOS-SILENT", "DOS-PLAINSLOW",
 		"DOS-PLAINBOMB", "DOS-HISTORY", "BYPASS-XFF"}
 	// The aggressive checks that wait out one of Kula's timeouts (slowScanEnv).
 	realSlow = []string{"DOS-SLOWLORIS", "DOS-CONNFLOOD", "DOS-SILENT"}
@@ -495,11 +495,11 @@ func realPostures(slow bool) []realPosture {
 			scans: []realScan{{
 				name: "-aggressive",
 				args: func(_ *testing.T, k *realKula) []string {
-					return []string{"-aggressive", "-only", "BYPASS-XFF", k.url}
+					return []string{"-aggressive", "-only", "BYPASS-XFF,DOS-CONNLIMIT", k.url}
 				},
 				want: realScanWant{
-					warn:   []string{"BYPASS-XFF"},
-					silent: allIDsBut("DISC-001", "BYPASS-XFF"),
+					warn:   []string{"BYPASS-XFF", "DOS-CONNLIMIT"},
+					silent: allIDsBut("DISC-001", "BYPASS-XFF", "DOS-CONNLIMIT"),
 				},
 			}, {
 				name: "-expect untrusted-xff",

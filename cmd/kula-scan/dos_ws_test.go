@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -268,6 +269,84 @@ func TestFloodsProbeHealthOnANewConnection(t *testing.T) {
 		wantStatus(t, c.run(dosScanner(t, open.URL, 5*time.Second, 3*time.Second)), c.id, StatusPass)
 		open.Close()
 	}
+}
+
+// limitingListener holds at most max connections at once, closing more as it
+// accepts them. With keep, one that ends does not give its place back.
+type limitingListener struct {
+	net.Listener
+	max  int64
+	keep bool
+	open atomic.Int64
+}
+
+type limitingConn struct {
+	net.Conn
+	once sync.Once
+	l    *limitingListener
+}
+
+func (c *limitingConn) Close() error {
+	c.once.Do(func() {
+		if !c.l.keep {
+			c.l.open.Add(-1)
+		}
+	})
+	return c.Conn.Close()
+}
+
+func (l *limitingListener) Accept() (net.Conn, error) {
+	for {
+		conn, err := l.Listener.Accept()
+		if err != nil {
+			return nil, err
+		}
+		if l.open.Add(1) <= l.max {
+			return &limitingConn{Conn: conn, l: l}, nil
+		}
+		l.open.Add(-1)
+		_ = conn.Close()
+	}
+}
+
+// TestConnLimitJudgesTheLimitPerAddress: a server that closes connections
+// past a limit and serves the address again once they end passes. One that
+// takes them all is a WARN, since a correct Kula behind trust_proxy does;
+// one that never gives a place back FAILs; and where every connection is
+// closed, no limit was seen.
+func TestConnLimitJudgesTheLimitPerAddress(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		name string
+		max  int64
+		keep bool
+		want Status
+		says string
+	}{
+		{"a limit", 133, false, StatusPass, "serves it again when they end"},
+		{"no limit", 1000, false, StatusWarn, "held all 200 connections"},
+		{"a limit that keeps ended connections", 133, true, StatusFail, "does not serve that address again"},
+		{"every connection closed", 0, false, StatusError, "no limit could be observed"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			ts := httptest.NewUnstartedServer(http.NotFoundHandler())
+			ts.Listener = &limitingListener{Listener: ts.Listener, max: c.max, keep: c.keep}
+			ts.Start()
+			defer ts.Close()
+			f, _ := byID(runConnLimitCheck(dosScanner(t, ts.URL, time.Second, time.Second)), "DOS-CONNLIMIT")
+			if f.Status != c.want || !strings.Contains(f.Detail, c.says) {
+				t.Errorf("DOS-CONNLIMIT = %s %q | %q; want %s saying %q", f.Status, f.Detail, f.Evidence, c.want, c.says)
+			}
+		})
+	}
+	wantStatus(t, runConnLimitCheck(dosScanner(t, "http://"+closedAddress(t), time.Second, time.Second)), "DOS-CONNLIMIT", StatusError)
+
+	s, err := NewScanner(Options{Target: "http://localhost/", Unix: "/nonexistent.sock", Timeout: time.Second, DoSWait: time.Second, Seed: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantStatus(t, runConnLimitCheck(s), "DOS-CONNLIMIT", StatusSkip)
 }
 
 // TestSlowConnectionProbesEndWithTheRun: an interrupt ends the wait for

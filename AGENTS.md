@@ -325,6 +325,9 @@ the root `kula` package, for its version).
 - An API route is mounted through `logged()` (`buildHandler`): the access log is its outermost
   layer, so a request that CORS, auth or CSRF refuses has its line
   (`TestAccessLogShowsRefusedRequests`).
+- Every listener is served through `limitedListener` (`internal/web/connlimit.go`), below TLS and
+  the first-byte split, so that a connection counts from `Accept` on
+  (`TestIdleConnectionsAreLimited`). A wrapper around a connection passes on `CloseWrite`.
 - Once the store is open, `runServe` returns a failure and never calls `log.Fatalf`, which
   skips the deferred `store.Close()`. What can keep the web server from starting goes in
   `Server.Listen`, which `kula serve` calls before it collects or says that it started
@@ -349,6 +352,7 @@ the root `kula` package, for its version).
 | Auth, sessions, CSRF | `internal/web/auth.go` |
 | HTTPS listener, TLS policy, certificate reload | `internal/web/tls.go` |
 | Self-signed certificate, plain-HTTP redirect on the HTTPS port | `internal/web/selfsigned.go`, `internal/web/redirect.go` |
+| Limit on open connections | `internal/web/connlimit.go` |
 | AI proxy / Prometheus endpoint | `internal/web/ollama.go`, `internal/web/prometheus.go` |
 | Dashboard SPA | `internal/web/static/js/app/` |
 | Chart.js bundle contents, time-scale date adapter | `addons/chartjs/`, then `./addons/build-chartjs.sh` |

@@ -41,7 +41,8 @@ sandbox**:
   below 1024; to serve on 443, see [Port 443](17-https.md#port-443).
 - Address families limited to `AF_UNIX AF_INET AF_INET6 AF_NETLINK`.
 - `RuntimeDirectory=kula` creates/cleans `/run/kula` for the optional Unix socket.
-- `LimitNOFILE=65536`.
+- `LimitNOFILE=8192`, a backstop behind
+  [Kula's own limit on connections](04-configuration.md#open-connections).
 - `MemoryMax=1G` and `GOMEMLIMIT=512MiB` (see [Memory limit](#memory-limit)).
 
 > Note: `/proc`-hiding (`ProtectProc`/`ProcSubset`) and syscall filtering are intentionally

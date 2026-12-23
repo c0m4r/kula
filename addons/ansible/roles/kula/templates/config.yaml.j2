@@ -167,6 +167,8 @@ web:
   # Resource limits for WebSocket connections
   # max_websocket_conns: Global limit (default: 100, at least 1)
   # max_websocket_conns_per_ip: Per-IP limit (default: 5, at least 1)
+  # Connections of every kind are limited too: to 1024 more than the first in
+  # all, and to 128 more than the second from one address.
   max_websocket_conns: 100
   max_websocket_conns_per_ip: 5
 

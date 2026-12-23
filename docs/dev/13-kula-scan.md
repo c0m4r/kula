@@ -190,6 +190,9 @@ smuggling, `HOST-001`, `INPUT-CHAT` and the DoS probes write their requests by h
 TCP or TLS connection, so nothing normalises the path or the framing; `rawHeaderLines` adds the
 `-H` headers to them. `DOS-SLOWLORIS` and `DOS-CONNFLOOD` ask for `/health` the same way
 (`freshHealth`), since a pooled connection from before the flood says nothing of a new client.
+`DOS-CONNLIMIT` opens its connections without TLS whatever the scheme (`dialPlain`), since Kula
+counts one before its handshake, and ends only once a new one is answered (`servedAgain`), so
+that the next check does not meet the limit it filled.
 WebSocket probes use `gorilla/websocket`, the server's own library. They upgrade through
 `wsDialRetry`, which tries once more 500 ms after a 429, and end a connection through `closeWS`:
 a close frame, then a wait of up to 2 s (or `-timeout`, if shorter) for the target to end it, by

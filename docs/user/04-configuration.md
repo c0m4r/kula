@@ -280,7 +280,8 @@ Key points:
   permissions cannot be set to `unix_socket_mode`, Kula removes it and does not start. Its path
   can be at most 107 bytes long.
 - **`max_websocket_conns`** and **`max_websocket_conns_per_ip`** cap live dashboard
-  connections; each must be at least 1 while the web server is enabled.
+  connections; each must be at least 1 while the web server is enabled. They also raise the
+  limit on [open connections](#open-connections).
 - **`trust_proxy`** believes two headers from a reverse proxy: `X-Forwarded-Proto: https`
   (sets the `Secure` cookie flag and, without `web.tls`,
   [HSTS](17-https.md#hsts)) and the rightmost `X-Forwarded-For` address (of the
@@ -294,6 +295,21 @@ Key points:
   scripts once at startup, cutting their transfer size by about a third (a quarter on top of
   `enable_compression`). Set it to `false` to serve the readable sources, e.g. to debug the
   dashboard in browser developer tools.
+
+### Open connections
+
+Kula limits how many connections it holds open, whatever they carry, so that a client that only
+opens them cannot exhaust its memory:
+
+| | Limit | By default |
+|---|---|---|
+| From one address | `max_websocket_conns_per_ip` + 128 | 133 |
+| In all | `max_websocket_conns` + 1024 | 1124 |
+
+A connection past either limit is closed at once, and the log says so, at most once a minute.
+An IPv6 client is counted by its /64 network. With `trust_proxy` or a `unix_socket` only the
+limit in all applies, since every connection is then the proxy's: limit its clients there
+(nginx: `limit_conn`).
 
 ### `web.tls`
 

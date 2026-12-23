@@ -57,6 +57,10 @@ syscall filter denies a Landlock call. Kula keeps running without the sandbox. A
   `allowed_origins`.
 - Per-IP WebSocket connections are capped (default 5). Close stale tabs or raise
   `max_websocket_conns_per_ip`.
+- `Warning: connections from <address> are refused` in the log: that address has as many
+  [connections open](04-configuration.md#open-connections) as one may. When many people reach
+  Kula through it (NAT, a proxy without `trust_proxy`, Docker's port forwarding), raise
+  `max_websocket_conns_per_ip`, or set `trust_proxy` behind a proxy.
 
 ## Can't log in / locked out
 

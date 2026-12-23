@@ -1141,7 +1141,7 @@ func runsWithoutAPI(c check) bool {
 	}
 	for _, id := range c.ids {
 		switch id {
-		case "REDIR-001", "DOS-SLOWLORIS", "DOS-HEADERBOMB", "DOS-CONNFLOOD",
+		case "REDIR-001", "DOS-SLOWLORIS", "DOS-HEADERBOMB", "DOS-CONNFLOOD", "DOS-CONNLIMIT",
 			"DOS-SILENT", "DOS-PLAINSLOW", "DOS-PLAINBOMB", "FUZZ-PATH", "FUZZ-LIVENESS":
 			return true
 		}

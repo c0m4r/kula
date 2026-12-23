@@ -734,6 +734,12 @@ func (s *Server) Listen() error {
 	if err != nil {
 		return err
 	}
+	// Below TLS and the split of the plain side: a connection counts from the
+	// moment it is accepted, whatever it sends, or nothing.
+	limits := newConnLimiter(s.cfg)
+	for i, ln := range listeners {
+		listeners[i] = limitedListener{Listener: ln, limits: limits}
+	}
 	s.scheme = "http"
 	if certs != nil {
 		s.scheme = "https"

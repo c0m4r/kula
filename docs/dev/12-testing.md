@@ -152,6 +152,9 @@ and restores all of them without `web.tls`.
   connection's address, not the `X-Forwarded-For` a plain request carries.
 - `TestSilentConnectionsDoNotHoldUpTheListener`: twenty connections that send nothing do not
   delay a TLS handshake or a plain request, and are closed after `firstByteTimeout`.
+- `TestIdleConnectionsAreLimited` ([`connlimit_test.go`](../../internal/web/connlimit_test.go)):
+  connections that send nothing count against their address's limit, over plain HTTP and before
+  a TLS handshake; another address is still served, and one that ends gives its place back.
 - `TestPlainSideStopsOnItsOwn`: closing the plain side ends its `Accept` (which
   `http.Server.Close` waits for), drops plain connections after it, leaves the TLS side
   accepting with the first byte given back, and closing the listener ends both.

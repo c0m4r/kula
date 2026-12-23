@@ -410,7 +410,15 @@ Optional bearer token on `/metrics`, constant-time compared.
   upgrade: the secrets in it reach root and the `kula` group only, and the daemon cannot rewrite
   its own config. OpenRC and the packages keep `/var/lib/kula` at `0750`.
 
-## Server timeouts
+## Connections and timeouts
+
+An open connection costs about 20 KB over plain HTTP and 40 KB over HTTPS before it has sent
+anything, and the timeouts below end it only after seconds. So Kula also limits how many are
+open, in all and per client ([plumbing](07-web-server-api.md#connection-limit)): without that, one
+machine that only connected had it killed at the unit's `MemoryMax`, with no login
+(`TestIdleConnectionsAreLimited`, `TestConnLimiterCountsAllClients`). The limit does not keep
+Kula reachable for new clients under a flood from nine addresses or more, which together fill
+the limit in all. The unit's `LimitNOFILE` is a backstop behind it.
 
 `ReadTimeout 30s`, `WriteTimeout 60s`, `IdleTimeout 120s`, plus Go's default 1 MiB
 `MaxHeaderBytes` — mitigating slowloris and header-bomb DoS. With `web.tls`, a TLS handshake

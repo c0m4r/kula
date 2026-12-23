@@ -50,7 +50,9 @@ SystemCallArchitectures=native
 UMask=0077
 
 # Resource limits
-LimitNOFILE=65536
+# Far more than Kula opens: it limits its connections itself, to about 1100.
+# As many as this still fit into MemoryMax below.
+LimitNOFILE=8192
 # A backstop, not a budget: should Kula's memory ever run away, the kernel
 # kills Kula, and Restart= brings it back, rather than something else on the
 # host. Kula answers at most two history queries at once. Floods of three-day

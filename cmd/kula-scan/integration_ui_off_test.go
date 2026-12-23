@@ -30,7 +30,7 @@ func TestScanJudgesAKulaWithoutTheUI(t *testing.T) {
 	// FUZZ-PATH and FUZZ-LIVENESS. Never reported: DISC-002 and DISC-003,
 	// which need the auth posture and a refused Host name.
 	runsWithoutUI := []string{"DISC-001", "REDIR-001", "PROM-001", "PROM-002", "PROM-003",
-		"DOS-SLOWLORIS", "DOS-HEADERBOMB", "DOS-CONNFLOOD", "FUZZ-PATH", "FUZZ-LIVENESS"}
+		"DOS-SLOWLORIS", "DOS-HEADERBOMB", "DOS-CONNFLOOD", "DOS-CONNLIMIT", "FUZZ-PATH", "FUZZ-LIVENESS"}
 	never := []string{"DISC-002", "DISC-003"}
 	slow := os.Getenv(slowScanEnv) == "1"
 	var slowSkip, slowSilent []string
@@ -56,7 +56,7 @@ func TestScanJudgesAKulaWithoutTheUI(t *testing.T) {
 			want: realScanWant{
 				// /metrics is off: PROM-001 and PROM-003 skip, PROM-002 is
 				// not reported.
-				skip:   idsOf(skipped(), []string{"PROM-001", "PROM-003", "DOS-SLOWLORIS", "DOS-HEADERBOMB", "DOS-CONNFLOOD", "FUZZ-PATH", "FUZZ-LIVENESS"}),
+				skip:   idsOf(skipped(), []string{"PROM-001", "PROM-003", "DOS-SLOWLORIS", "DOS-HEADERBOMB", "DOS-CONNFLOOD", "DOS-CONNLIMIT", "FUZZ-PATH", "FUZZ-LIVENESS"}),
 				silent: idsOf(never, []string{"PROM-002"}),
 			},
 		}},
@@ -78,7 +78,7 @@ func TestScanJudgesAKulaWithoutTheUI(t *testing.T) {
 			want: realScanWant{
 				exit:   exitInconclusive,
 				errors: []string{"AUTH-000"},
-				skip:   idsOf(skipped([]string{"AUTH-000"}), []string{"DOS-SLOWLORIS", "DOS-HEADERBOMB", "DOS-CONNFLOOD", "FUZZ-PATH", "FUZZ-LIVENESS"}),
+				skip:   idsOf(skipped([]string{"AUTH-000"}), []string{"DOS-SLOWLORIS", "DOS-HEADERBOMB", "DOS-CONNFLOOD", "DOS-CONNLIMIT", "FUZZ-PATH", "FUZZ-LIVENESS"}),
 				silent: never,
 			},
 		}},

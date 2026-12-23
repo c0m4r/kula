@@ -209,6 +209,8 @@ var catalog = []catalogEntry{
 		"A 2 MiB request header block is refused with 431 (400 or 413 from a proxy) or a closed connection; any other answer means it was read."},
 	{"DOS-CONNFLOOD", "dos", ModeAggressive, "Idle-connection flood resilience",
 		"The server keeps answering under a flood of idle connections and drops them within -dos-wait."},
+	{"DOS-CONNLIMIT", "dos", ModeAggressive, "Connections from one address limited",
+		"Of 200 connections opened from one address and left idle, those past a limit are closed at once, and the address is served again once they end."},
 	{"DOS-SILENT", "dos", ModeAggressive, "Silent connections to the TLS port dropped",
 		"Over HTTPS, connections that never send a byte, not even a ClientHello, are dropped within -dos-wait while the server keeps answering."},
 	{"DOS-PLAINSLOW", "dos", ModeAggressive, "Slow plain HTTP on the TLS port dropped",
