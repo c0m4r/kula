@@ -191,9 +191,11 @@ func (c *limitedConn) CloseWrite() error {
 // killed at the MemoryMax of the systemd unit from 14 connections, without a
 // login.
 //
-// A request is counted while its handler runs. The end of an answer, up to
-// 4 KB, waits for the client in net/http after that, and so does an answer
-// that short as a whole: http2MaxStreams is what bounds those.
+// A request is counted until its answer is with the client's socket, not only
+// while its handler runs. net/http sends the end of an answer, up to 4 KB,
+// after that, and an answer that short as a whole, and keeps the request
+// meanwhile: about 14 KB and its headers, which are up to 180 KB in memory
+// where maxHeaderBytes of them are many small ones.
 
 // newRequestLimiter returns the limiter of the requests in progress. They
 // are as many as the connections newConnLimiter allows, so a client is
@@ -206,18 +208,28 @@ func newRequestLimiter(cfg config.WebConfig) *connLimiter {
 }
 
 // limitRequests has next answer the requests limits admits. One too many is
-// answered 503 at once and without a body, which would have to wait for the
-// client as well. It is the outermost handler: a request counts before
-// anything is made for it.
+// ended at once: over HTTP/1.1 with a 503, over HTTP/2 with a reset of its
+// stream, since an answer, even one without a body, would have net/http keep
+// the request until the client's socket takes it, and nothing count it. It is
+// the outermost handler: a request counts before anything is made for it.
 func limitRequests(limits *connLimiter, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		client := connClient(r.RemoteAddr)
 		if !limits.admit(client) {
+			if r.ProtoMajor == 2 {
+				panic(http.ErrAbortHandler) // resets the stream, and is not logged
+			}
 			w.Header().Set("Retry-After", "1")
 			w.WriteHeader(http.StatusServiceUnavailable)
 			return
 		}
 		defer limits.release(client)
 		next.ServeHTTP(w, r)
+		if r.ProtoMajor == 2 {
+			// Returns once the client has taken the answer, or WriteTimeout or
+			// the end of the connection has ended it: all but the empty frame
+			// that ends the stream.
+			_ = http.NewResponseController(w).Flush()
+		}
 	})
 }

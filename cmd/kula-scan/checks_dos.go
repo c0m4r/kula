@@ -589,8 +589,8 @@ const (
 // answer whose body the client does not take waits in the server's memory,
 // with what was made for it. The probe asks for the page unreadRequests
 // times, on streams with a window of 0, and tells the answers that end at
-// once, without a body, from those that wait to send theirs. Kula ends a
-// request past its limit with a 503.
+// once, without a body, from those that wait to send theirs. Kula resets the
+// stream of a request past its limit.
 //
 // A target that has them all wait is a WARN, not a FAIL, as for
 // DOS-CONNLIMIT: a Kula with web.trust_proxy cannot tell its clients apart,

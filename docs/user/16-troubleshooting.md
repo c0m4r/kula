@@ -61,9 +61,9 @@ syscall filter denies a Landlock call. Kula keeps running without the sandbox. A
   [connections open](04-configuration.md#open-connections) as one may. When many people reach
   Kula through it (NAT, a proxy without `trust_proxy`, Docker's port forwarding), raise
   `max_websocket_conns_per_ip`, or set `trust_proxy` behind a proxy.
-- `Warning: requests from <address> are refused`, and `503` answers in the browser: that address
-  has as many requests in progress as it may have connections. The same settings raise that
-  limit.
+- `Warning: requests from <address> are refused`, and requests that fail in the browser
+  (`ERR_HTTP2_PROTOCOL_ERROR` in Chromium, or a `503`): that address has as many requests in
+  progress as it may have connections. The same settings raise that limit.
 
 ## Can't log in / locked out
 

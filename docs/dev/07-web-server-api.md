@@ -78,25 +78,29 @@ byte of the answers, with a stream window of 0 or a socket it does not read, has
 wait until `WriteTimeout`, with whatever was made for it. Three things bound that:
 
 - **`limitRequests`** (`connlimit.go`), the outermost handler `buildHandler` returns, counts the
-  requests whose handler runs with a second `connLimiter` (`newRequestLimiter`): as many per
+  requests in progress with a second `connLimiter` (`newRequestLimiter`): as many per
   client, and in all, as there may be connections, the WebSocket settings included, since a
-  WebSocket is a request that lasts. One too many is answered `503` with `Retry-After: 1` and no
-  body, which would wait for the client as well, before anything is made for it. Refusals are
-  logged at most once a minute. Over HTTP/1.1 it refuses nothing the connection limit admits.
+  WebSocket is a request that lasts. Over HTTP/2 it flushes the answer before it gives the place
+  back: `net/http` sends the last 4 KB of an answer, and an answer that short as a whole, after
+  the handler has returned, and keeps the request until the client takes them. That is about
+  14 KB (its buffer, the goroutine) and the headers, which are up to 180 KB in memory where 64 KB
+  of them are many small ones. One request too many is ended before anything is made for it, and
+  without an answer, which would have `net/http` keep the request too: over HTTP/2 its stream is
+  reset. Over HTTP/1.1 it gets a `503` with `Retry-After: 1`, as one connection holds one request;
+  there the limit is met only beside HTTP/2 connections. Refusals are logged at most once a
+  minute.
 - **What a handler holds** is small or shared. Static files are read and compressed once per
   process and answered from those bytes ([Templates, SRI & embedding](#templates-sri--embedding)): read for each
   request, the chart library was a 180 KB copy for as long as the client waited. A compressor is
   close to 1 MB and is kept until its answer is sent, so only `maxCompressing` (16) answers have
   one, and the rest go out uncompressed. What is left is the page a handler rendered (about
   64 KB) or the JSON it encoded; `/api/history` has two slots of its own.
-- **`http2MaxStreams`** is 16. A request is counted while its handler runs, but `net/http` sends
-  the last 4 KB of an answer after that, and an answer that short as a whole: it keeps about
-  14 KB for each (its buffer, the goroutine, the headers) until the client takes them. Nothing
-  in a handler can bound those, only the number of streams: 16 on each of the connections the
-  limit allows are about 250 MB, where 100 were 1.5 GB.
+- **`http2MaxStreams`** is 16, so that one connection does not take every place its address has.
+  It also bounds what no handler can count: the streams whose last, empty frame waits for the
+  client's socket.
 
-`TestAnswersNobodyTakesAreLimited` asks for the page over HTTP/2 on streams with a window of 0;
-`TestConnectionHoldsLittleOfARequest` holds `http2MaxStreams` and `maxConns` to that budget.
+`TestAnswersNobodyTakesAreLimited` asks for the page and for `/health`, whose answer is short, over
+HTTP/2 on streams with a window of 0.
 
 ### HTTPS (`web.tls`)
 
@@ -125,8 +129,8 @@ handlers run. Config loading refuses `web.tls` with `web.unix_socket` (`validate
   4,ENCRYPTED` header) is refused by that name, where `crypto/tls` reports only the ASN.1 it
   could not parse.
 - **HTTP/2.** `httpSrv.HTTP2` caps concurrent streams per connection at 16
-  (`http2MaxStreams`; Go's default is 250), because of what `net/http` keeps for each while a
-  client takes no answer: see [Requests in progress](#requests-in-progress). Only a TLS
+  (`http2MaxStreams`; Go's default is 250): see
+  [Requests in progress](#requests-in-progress). Only a TLS
   connection negotiates `h2`, so the plain listener stays HTTP/1.1. Go's HTTP/2 server leaves extended CONNECT (RFC 8441) off unless
   `GODEBUG=http2xconnect=1`, so browsers open `/ws` on an HTTP/1.1 connection of their own,
   which gorilla/websocket needs. A response to `HEAD` ends at its headers there, and a handler's

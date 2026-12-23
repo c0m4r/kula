@@ -333,13 +333,14 @@ the root `kula` package, for its version).
   its own that `MaxHeaderBytes` does not cover (`TestConnectionHoldsLittleOfARequest`).
 - An answer a client takes no byte of waits up to `WriteTimeout`, with what was made for it.
   `limitRequests` is the outermost handler and counts the requests in progress as
-  `limitedListener` counts connections (`TestAnswersNobodyTakesAreLimited`). A static file is
+  `limitedListener` counts connections. `net/http` keeps a request, headers and all, until its
+  answer is sent, also once its handler has returned: so the place is given back only after a
+  flush, and a request refused over HTTP/2 is reset, never answered
+  (`TestAnswersNobodyTakesAreLimited`). A static file is
   answered from the one copy, and the one gzip of it, that `servedStatic` and `gzippedStatic`
   hold, never read or compressed for a request (`TestStaticAssetsRevalidate`), and a compressor
   is taken through `gzipResponseWriter` only, which has `maxCompressing` of them
-  (`TestGzipMiddlewareResponses`). `net/http` keeps about 14 KB for a request after its handler
-  has returned, where nothing counts it: `http2MaxStreams` and `maxConns` bound that together,
-  so neither is raised alone (`TestConnectionHoldsLittleOfARequest`).
+  (`TestGzipMiddlewareResponses`).
 - Once the store is open, `runServe` returns a failure and never calls `log.Fatalf`, which
   skips the deferred `store.Close()`. What can keep the web server from starting goes in
   `Server.Listen`, which `kula serve` calls before it collects or says that it started

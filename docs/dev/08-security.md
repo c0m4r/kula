@@ -429,12 +429,11 @@ connections with requests that never ended were enough
 Over HTTP/2 a connection carries several requests at once, and a client can leave every answer
 unread: each then waits up to `WriteTimeout`. One address that did so with 14 connections had
 Kula killed, without a login, as the dashboard's files are served before it. So the requests in
-progress are limited like the connections, per client and in all, and one too many is answered
-`503` without a body; static files are answered from one copy each, compressed once; at most 16
-answers have a compressor at a time; and a connection carries 16 requests at once, not 100
-([plumbing](07-web-server-api.md#requests-in-progress), `TestAnswersNobodyTakesAreLimited`). What
-remains is about 14 KB for each answer that waits, 250 MB if every connection the limit allows
-is filled with them.
+progress are limited like the connections, per client and in all, and one too many is ended
+without an answer; a request counts until the client has taken its answer; static files are
+answered from one copy each, compressed once; at most 16 answers have a compressor at a time; and
+a connection carries 16 requests at once, not 100
+([plumbing](07-web-server-api.md#requests-in-progress), `TestAnswersNobodyTakesAreLimited`).
 
 `ReadTimeout 30s`, `WriteTimeout 60s` and `IdleTimeout 120s` mitigate slowloris. With `web.tls`, a TLS handshake
 must finish within the shorter of `ReadTimeout` and `WriteTimeout`, 30 s. With

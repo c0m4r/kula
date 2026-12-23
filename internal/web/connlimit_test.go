@@ -2,7 +2,6 @@ package web
 
 import (
 	"bufio"
-	"bytes"
 	"crypto/tls"
 	"encoding/binary"
 	"fmt"
@@ -227,11 +226,6 @@ func TestConnectionHoldsLittleOfARequest(t *testing.T) {
 			t.Errorf("over HTTP/2, %s is %d, want at most %d", s.what, s.got, s.most)
 		}
 	}
-	// net/http holds about 14 KB for a request whose answer nobody takes,
-	// and the limit on requests does not count one whose handler is done.
-	if held := maxConns * http2MaxStreams * 14 >> 10; held > 256 {
-		t.Errorf("%d connections of %d requests can hold %d MB that way, want at most 256", maxConns, http2MaxStreams, held)
-	}
 }
 
 // readH2Frame reads an HTTP/2 frame from conn.
@@ -249,20 +243,22 @@ func readH2Frame(t *testing.T, conn net.Conn) (kind, flags byte, payload []byte)
 }
 
 // askAndTakeNothing opens an HTTP/2 connection to the HTTPS listener at addr
-// from the local address src and asks for the page on it, requests times. Its
-// streams have a window of 0, so the server can send no byte of a body. It
-// returns how many requests are held, answered with headers and a body to
-// come, and how many were refused, 503 and ended at once.
+// from the local address src and makes requests on it, for the page and for
+// /health in turn: an answer that waits in its handler, and one so short that
+// its handler is done with it. Its streams have a window of 0, so the server
+// can send no byte of a body. It returns how many requests are held, answered
+// with headers and a body to come, and how many were refused, reset at once.
 func askAndTakeNothing(t *testing.T, src, addr string, requests int) (conn net.Conn, held, refused int) {
 	t.Helper()
 	// The certificate is not what is tested here.
 	conn = tls.Client(openFrom(t, src, addr), &tls.Config{InsecureSkipVerify: true, NextProtos: []string{"h2"}})
 	_ = conn.SetDeadline(time.Now().Add(5 * time.Second))
-	// SETTINGS_INITIAL_WINDOW_SIZE of 0, then GET https://127.0.0.1/ on the
-	// odd streams: all but the address are entries of the HPACK static table.
+	// SETTINGS_INITIAL_WINDOW_SIZE of 0, then the requests on the odd streams:
+	// all but the address and /health are entries of the HPACK static table.
 	ask := []byte("PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n\x00\x00\x06\x04\x00\x00\x00\x00\x00\x00\x04\x00\x00\x00\x00")
-	const get = "\x82\x87\x84\x41\x09127.0.0.1"
+	gets := [2]string{"\x82\x87\x84\x41\x09127.0.0.1", "\x82\x87\x04\x07/health\x41\x09127.0.0.1"}
 	for i := range requests {
+		get := gets[i%2]
 		ask = append(ask, 0, 0, byte(len(get)), 1, 0x05) // HEADERS, END_STREAM|END_HEADERS
 		ask = binary.BigEndian.AppendUint32(ask, uint32(2*i+1))
 		ask = append(ask, get...)
@@ -271,17 +267,13 @@ func askAndTakeNothing(t *testing.T, src, addr string, requests int) (conn net.C
 		t.Fatal(err)
 	}
 	for held+refused < requests {
-		kind, flags, payload := readH2Frame(t, conn)
-		switch {
-		case kind != 1: // not HEADERS: SETTINGS, WINDOW_UPDATE
-		case flags&1 == 0:
+		switch kind, flags, payload := readH2Frame(t, conn); {
+		case kind == 3: // RST_STREAM
+			refused++
+		case kind == 1 && flags&1 != 0: // HEADERS with END_STREAM
+			t.Fatalf("a request was answered without a body: %q", payload)
+		case kind == 1:
 			held++
-		default:
-			// The first 503 of a connection is spelled out, and those after
-			// it name that one.
-			if refused++; refused == 1 && !bytes.Contains(payload, []byte("\x03503")) {
-				t.Errorf("an answer that ended at once is not a 503: %q", payload)
-			}
 		}
 	}
 	return conn, held, refused
@@ -289,9 +281,10 @@ func askAndTakeNothing(t *testing.T, src, addr string, requests int) (conn net.C
 
 // TestAnswersNobodyTakesAreLimited: a client may ask over HTTP/2 for more
 // than it has connections, and take no byte of the answers, each of which
-// then waits with the page made for it. One address has as many of those as
-// it may have connections. Past that it is answered 503 without a body, while
-// another address is served, and a request that ends gives its place back.
+// then waits with what was made for it, or, once its handler is done, with
+// the request. One address has as many of those as it may have connections.
+// Past that its requests are reset, while another address is served, and a
+// request that ends gives its place back.
 func TestAnswersNobodyTakesAreLimited(t *testing.T) {
 	const wsPerIP = 2
 	const limit = maxConnsPerClient + wsPerIP

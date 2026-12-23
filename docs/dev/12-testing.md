@@ -157,9 +157,9 @@ and restores all of them without `web.tls`.
   a TLS handshake; another address is still served, and one that ends gives its place back.
 - `TestConnectionHoldsLittleOfARequest`: headers over 64 KB get a 431 over plain HTTP and HTTPS,
   and the server's HTTP/2 `SETTINGS` and window allow no more than its own limits.
-- `TestAnswersNobodyTakesAreLimited`: requests for the page over HTTP/2, on streams with a window
-  of 0, count against their address's limit; one more is answered 503 without a body, another
-  address is still served, and requests that end give their places back.
+- `TestAnswersNobodyTakesAreLimited`: requests for the page and for `/health` over HTTP/2, on
+  streams with a window of 0, count against their address's limit until their answers are taken;
+  one more is reset, another address is still served, and requests that end give their places back.
 - `TestPlainSideStopsOnItsOwn`: closing the plain side ends its `Accept` (which
   `http.Server.Close` waits for), drops plain connections after it, leaves the TLS side
   accepting with the first byte given back, and closing the listener ends both.
