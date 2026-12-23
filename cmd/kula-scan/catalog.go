@@ -102,7 +102,7 @@ var catalog = []catalogEntry{
 	{"AUTH-005", "auth", ModeDefault, "Login with supplied credentials",
 		"The supplied -username/-password open a session with a cookie and a CSRF token."},
 	{"AUTH-006", "auth", ModeAggressive, "Username enumeration resistance",
-		"A wrong password answers the same for a known and an unknown username."},
+		"A wrong password answers the same, and takes about as long, for a known and an unknown username."},
 	{"AUTH-007", "auth", ModeDefault, "Session cookie HttpOnly",
 		"The session cookie is HttpOnly."},
 	{"AUTH-008", "auth", ModeDefault, "Session cookie SameSite",

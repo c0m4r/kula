@@ -563,6 +563,10 @@ type httpResult struct {
 	// write it on, so the target saw none of it.
 	method, path string
 	unsent       bool
+
+	// took is the time from when the request had its connection to the first
+	// byte of the answer: what the target spent on it, and one round trip.
+	took time.Duration
 }
 
 // do issues an HTTP request to path with optional headers and body, returning a
@@ -581,8 +585,14 @@ func (s *Scanner) doContext(parent context.Context, method, path string, headers
 	result := httpResult{method: method, path: path}
 
 	// wrote turns true once the whole request is written to a connection.
+	// connected and answered are when it got one and when the answer began,
+	// since start: the client's goroutines set them.
 	var wrote atomic.Bool
+	var connected, answered atomic.Int64
+	start := time.Now()
 	ctx = httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{
+		GotConn:              func(httptrace.GotConnInfo) { connected.Store(int64(time.Since(start))) },
+		GotFirstResponseByte: func() { answered.Store(int64(time.Since(start))) },
 		WroteRequest: func(info httptrace.WroteRequestInfo) {
 			if info.Err == nil {
 				wrote.Store(true)
@@ -615,6 +625,7 @@ func (s *Scanner) doContext(parent context.Context, method, path string, headers
 		return result
 	}
 	defer func() { _ = resp.Body.Close() }()
+	result.took = time.Duration(answered.Load() - connected.Load())
 	if resp.StatusCode < 100 {
 		// No HTTP answer: an error, as readResponse makes it, never a status.
 		result.err = statusUnder100(resp)
@@ -1405,6 +1416,7 @@ func allChecks() []check {
 	//
 	//	the scan's login, by the first check that needs a session   1
 	//	AUTH-006: a wrong password, known and unknown username       2
+	//	  (a third, when the two took very different times)
 	//	INPUT-AGG: an 8 KiB body, refused by the 4 KiB cap           1
 	//	FUZZ-BODY: malformed bodies, stopping at a 429            <= 6
 	//	                                                            10 of 15

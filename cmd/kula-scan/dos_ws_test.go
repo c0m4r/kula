@@ -780,6 +780,53 @@ func TestLoginRateJudgesBothLimiters(t *testing.T) {
 	}
 }
 
+// TestLoginTimingTellsNoUsername: AUTH-006 warns when a wrong password for an
+// unknown name is answered without the time a password check takes, and tries
+// the known name once more before it does.
+func TestLoginTimingTellsNoUsername(t *testing.T) {
+	const slow = 200 * time.Millisecond
+	for name, c := range map[string]struct {
+		known    []time.Duration // for each login of the known name in turn
+		unknown  time.Duration
+		want     Status
+		detail   string
+		attempts int64 // 0: a slow moment of the test's machine may add one
+	}{
+		"both hashed":        {[]time.Duration{slow}, slow, StatusPass, "in a similar time", 2},
+		"unknown not hashed": {[]time.Duration{slow, slow}, 0, StatusWarn, "answered much sooner", 3},
+		"known late once":    {[]time.Duration{slow, 0}, 0, StatusPass, "", 3},
+		"fast hash":          {[]time.Duration{0}, 0, StatusPass, "", 0},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			var logins, known atomic.Int64
+			ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Method != http.MethodPost {
+					kmJSONError(w, "method not allowed", http.StatusMethodNotAllowed)
+					return
+				}
+				logins.Add(1)
+				var creds struct{ Username string }
+				_ = json.NewDecoder(r.Body).Decode(&creds)
+				wait := c.unknown
+				if creds.Username == mockUser {
+					wait = c.known[min(int(known.Add(1)), len(c.known))-1]
+				}
+				time.Sleep(wait)
+				kmJSONError(w, "invalid credentials", http.StatusUnauthorized)
+			}))
+			defer ts.Close()
+			s := authScanner(t, ts.URL)
+			s.username = mockUser
+			f := enumerationFinding(s)
+			if f.Status != c.want || !strings.Contains(f.Detail, c.detail) || c.attempts != 0 && logins.Load() != c.attempts {
+				t.Errorf("AUTH-006 = %s %q | %q after %d logins, want %s saying %q after %d",
+					f.Status, f.Detail, f.Evidence, logins.Load(), c.want, c.detail, c.attempts)
+			}
+		})
+	}
+}
+
 // TestLoginBodyCapIsJudgedByTheStatus: a login body over the cap whose
 // credentials were checked was read whole, a FAIL; an answer that may be a
 // proxy's or the origin check's is a WARN.

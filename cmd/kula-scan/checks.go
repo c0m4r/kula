@@ -878,9 +878,24 @@ func (s *Scanner) noSessionReason() string {
 	}
 }
 
+// Kula hashes a password for an unknown username too, so that the time a login
+// takes does not tell which names exist. Under minHashTime a hash is lost in
+// the noise of a network. An unknown name answered in less than a hashTimeRatio-th of what a
+// known one takes was not hashed for.
+const (
+	minHashTime   = 10 * time.Millisecond
+	hashTimeRatio = 4
+)
+
 // enumerationFinding probes the login timing/enumeration fix: a wrong password
-// for a real username and for a random username must be indistinguishable. It
-// runs only with -aggressive (AUTH-006 in authChecks).
+// for a real username and for a random username must be indistinguishable, by
+// the answer and by how long it takes. It runs only with -aggressive (AUTH-006
+// in authChecks).
+//
+// The two times are one sample each, as the login budget allows no more. Noise
+// only ever adds to one, so an unknown name answered too soon is no accident,
+// but a known one answered late may be: before it says so, the check tries the
+// known name once more and takes the shorter time.
 func enumerationFinding(s *Scanner) Finding {
 	if !s.authEnabled {
 		// Without auth every login answers the same 404, which would read as
@@ -892,8 +907,9 @@ func enumerationFinding(s *Scanner) Finding {
 		return finding("AUTH-006", SevInfo, StatusSkip,
 			"no -username supplied; cannot compare a known user against an unknown one.")
 	}
-	existing := s.loginRaw(s.username, "definitely-the-wrong-password-xyz")
-	missing := s.loginRaw("no-such-user-"+randToken(6), "definitely-the-wrong-password-xyz")
+	const wrong = "definitely-the-wrong-password-xyz"
+	existing := s.loginRaw(s.username, wrong)
+	missing := s.loginRaw("no-such-user-"+randToken(6), wrong)
 
 	if existing.err != nil || missing.err != nil {
 		return finding("AUTH-006", SevInfo, StatusError,
@@ -904,14 +920,64 @@ func enumerationFinding(s *Scanner) Finding {
 		return finding("AUTH-006", SevInfo, StatusSkip,
 			"login rate limiter engaged during the probe; re-run later for a clean comparison.")
 	}
-	if existing.status == missing.status && existing.body == missing.body {
-		return finding("AUTH-006", SevMedium, StatusPass,
-			"a wrong password yields an identical response for known and unknown usernames (no enumeration oracle).")
+	if existing.status != missing.status || existing.body != missing.body {
+		return finding("AUTH-006", SevMedium, StatusFail,
+			"the login response differs between a known and an unknown username, leaking which accounts exist.").
+			withEvidence("known: %d %q | unknown: %d %q", existing.status, truncate(existing.body, 80), missing.status, truncate(missing.body, 80)).
+			withRemediation("Equalise the response (status + body + timing) for valid and invalid usernames.")
 	}
-	return finding("AUTH-006", SevMedium, StatusFail,
-		"the login response differs between a known and an unknown username, leaking which accounts exist.").
-		withEvidence("known: %d %q | unknown: %d %q", existing.status, truncate(existing.body, 80), missing.status, truncate(missing.body, 80)).
-		withRemediation("Equalise the response (status + body + timing) for valid and invalid usernames.")
+
+	idle, ok := s.idleLoginTime()
+	if !ok {
+		return finding("AUTH-006", SevInfo, StatusError,
+			"a wrong password yields an identical response for known and unknown usernames, but GET /api/login, which shows how long an answer takes without a password check, got no answer: the times were not compared.")
+	}
+	known, unknown := existing.took-idle, missing.took-idle
+	tooSoon := func() bool { return known >= minHashTime && unknown < known/hashTimeRatio }
+	if tooSoon() {
+		again := s.loginRaw(s.username, wrong)
+		if again.err != nil || again.status != existing.status {
+			return finding("AUTH-006", SevInfo, StatusError,
+				fmt.Sprintf("a wrong password yields an identical response for known and unknown usernames, but not in the same time, and the login that should confirm it was not answered alike (%s).", describeResult(again))).
+				withEvidence("%s", hashTimes(known, unknown))
+		}
+		known = min(known, again.took-idle)
+	}
+	switch {
+	case tooSoon():
+		return finding("AUTH-006", SevMedium, StatusWarn,
+			"a wrong password yields an identical response for known and unknown usernames, but an unknown one is answered much sooner: the time a login takes tells which accounts exist.").
+			withEvidence("%s", hashTimes(known, unknown)).
+			withRemediation("Hash the password for an unknown username too, as Kula does (ValidateCredentials), so that both take the same time.")
+	case known < minHashTime:
+		return finding("AUTH-006", SevMedium, StatusPass,
+			fmt.Sprintf("a wrong password yields an identical response for known and unknown usernames (no enumeration oracle). Checking one takes under %s here, too little to compare the times.", minHashTime)).
+			withEvidence("%s", hashTimes(known, unknown))
+	default:
+		return finding("AUTH-006", SevMedium, StatusPass,
+			"a wrong password yields an identical response, in a similar time, for known and unknown usernames (no enumeration oracle).").
+			withEvidence("%s", hashTimes(known, unknown))
+	}
+}
+
+// idleLoginTime returns how long the login route takes to answer when it
+// checks no password: the shortest of five GETs, which Kula refuses with 405
+// and no limiter counts. It is false when none was answered.
+func (s *Scanner) idleLoginTime() (shortest time.Duration, ok bool) {
+	for range 5 {
+		r := s.do(http.MethodGet, "/api/login", nil, "")
+		if r.err == nil && (!ok || r.took < shortest) {
+			shortest, ok = r.took, true
+		}
+	}
+	return shortest, ok
+}
+
+// hashTimes says what checking a password took, over an answer that checks
+// none, for a known username and an unknown one.
+func hashTimes(known, unknown time.Duration) string {
+	ms := func(d time.Duration) float64 { return max(0, float64(d)/float64(time.Millisecond)) }
+	return fmt.Sprintf("time spent on the password: known username %.1f ms, unknown %.1f ms", ms(known), ms(unknown))
 }
 
 // loginRaw posts credentials with a same-origin header (so CSRF admits it)
