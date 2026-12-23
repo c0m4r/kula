@@ -1043,33 +1043,76 @@ func runCSRFChecks(s *Scanner) []Finding {
 
 // foreignOriginFinding judges CSRF-002: a state change from a foreign site is
 // refused, whether the browser names it in Origin or, without one, in
-// Referer. The Referer probe goes to the logout with no session: it ends
-// nothing, and with origin validation off it counts against no login limit.
+// Referer; from an origin that looks like the target's own (lookalikeOrigins);
+// and at the AI chat, the one other route that changes state. The probes but
+// the first go to the logout with no session, or to the chat with a body that
+// never decodes: they end nothing, start nothing and count against no login
+// limit, with origin validation off too.
+//
+// With origin validation off the foreign site itself is admitted, the
+// operator's choice and a WARN. Refused there and admitted elsewhere, the
+// validation is on and has a hole: a FAIL.
 func foreignOriginFinding(s *Scanner) Finding {
-	probes := []struct {
+	type probe struct {
 		name, path, body string
 		headers          map[string]string
-	}{
-		{"Origin: https://evil.example", "/api/login", `{"username":"x","password":"y"}`,
-			map[string]string{"Content-Type": "application/json", "Origin": "https://evil.example"}},
-		{"no Origin, Referer: https://evil.example/", "/api/logout", "",
-			map[string]string{"Referer": "https://evil.example/page"}},
 	}
-	var admitted, unreached []string
-	for _, p := range probes {
+	probes := []probe{
+		{"Origin: " + foreignOrigin, "/api/login", `{"username":"x","password":"y"}`,
+			map[string]string{"Content-Type": "application/json", "Origin": foreignOrigin}},
+		{"no Origin, Referer: " + foreignOrigin + "/", "/api/logout", "",
+			map[string]string{"Referer": foreignOrigin + "/page"}},
+	}
+	site := len(probes) // the probes that show whether origin validation is on
+	for _, origin := range s.lookalikeOrigins() {
+		probes = append(probes, probe{"Origin: " + origin, "/api/logout", "", map[string]string{"Origin": origin}})
+	}
+	// Behind auth the chat refuses a request without a session before it
+	// looks at the origin.
+	notProbed := ""
+	if !s.authEnabled || s.ensureSession() {
+		headers := map[string]string{"Content-Type": "application/json", "Origin": foreignOrigin}
+		if s.authEnabled {
+			headers["Cookie"], headers["X-CSRF-Token"] = s.session, s.csrf
+		}
+		probes = append(probes, probe{"Origin: " + foreignOrigin, chatPath, chatBadBody, headers})
+	} else {
+		notProbed = " The AI chat was not probed: " + s.noSessionReason() + "."
+	}
+
+	validates := true // the foreign site itself is refused
+	var admitted, unclear, unreached []string
+	for i, p := range probes {
 		r := s.do(http.MethodPost, p.path, p.headers, p.body)
+		answer := fmt.Sprintf("%s to %s (HTTP %d)", p.name, p.path, r.status)
 		switch {
 		case r.err != nil:
-			unreached = append(unreached, p.name)
-		case r.status != http.StatusForbidden:
-			admitted = append(admitted, fmt.Sprintf("%s to %s (HTTP %d)", p.name, p.path, r.status))
+			unreached = append(unreached, p.name+" to "+p.path)
+		case r.status == http.StatusForbidden:
+			continue
+		case p.path == chatPath && r.status == http.StatusNotFound:
+			// A proxy that does not forward it, or a Kula from before it.
+			notProbed = " The AI chat is not served at this address (HTTP 404)."
+			continue
+		case i < site || pastTheOriginCheck(p.path, r):
+			admitted = append(admitted, answer)
+		default:
+			unclear = append(unclear, answer)
+		}
+		if i < site {
+			validates = false
 		}
 	}
 	switch {
-	case len(admitted) > 0:
+	case len(admitted) > 0 && !validates:
 		return finding("CSRF-002", SevHigh, StatusWarn,
 			"a POST from a foreign site was not rejected with 403: "+strings.Join(admitted, ", ")+unreachedNote(unreached)).
 			withRemediation("Enable web.security.origin_validation.").
+			expecting("origin-validation")
+	case len(admitted) > 0:
+		return finding("CSRF-002", SevHigh, StatusFail,
+			"origin validation is on, as a POST from "+foreignOrigin+" is rejected with 403, but it let a foreign origin through: "+strings.Join(admitted, ", ")+unreachedNote(unreached)).
+			withRemediation("Compare the Origin's whole host and port with the request's, refuse null, and keep every state-changing route behind CSRFMiddleware.").
 			expecting("origin-validation")
 	case len(unreached) == len(probes):
 		return finding("CSRF-002", SevInfo, StatusError,
@@ -1077,11 +1120,29 @@ func foreignOriginFinding(s *Scanner) Finding {
 	case len(unreached) > 0:
 		return finding("CSRF-002", SevInfo, StatusError,
 			unansweredDetail(unreached, len(probes), "POSTs from a foreign site")+
-				"; every answer was 403, which says nothing of them.")
+				"; no answer shows one let through, which says nothing of them.")
+	case len(unclear) > 0:
+		return finding("CSRF-002", SevInfo, StatusError,
+			"neither refused with 403 nor answered by Kula's route behind the origin check: "+strings.Join(unclear, ", ")+"; the other POSTs from a foreign site were rejected with 403.")
 	default:
 		return finding("CSRF-002", SevHigh, StatusPass,
-			"a POST from a foreign Origin, or with no Origin and a foreign Referer, is rejected with 403.")
+			"a POST from a foreign Origin, null and look-alikes of the target's own included, or with no Origin and a foreign Referer, is rejected with 403."+notProbed)
 	}
+}
+
+// pastTheOriginCheck reports whether r, the answer to a POST to path, is the
+// route's own, given behind the origin check: the logout's 200, or what the
+// chat says to a body that does not decode, or before it reads one (disabled,
+// rate-limited). Another answer, a proxy's 404 or the 401 of a session that
+// ended, shows neither that nor a refusal.
+func pastTheOriginCheck(path string, r httpResult) bool {
+	switch r.status {
+	case http.StatusOK:
+		return true
+	case http.StatusBadRequest, http.StatusTooManyRequests, http.StatusServiceUnavailable:
+		return path == chatPath && kulaJSONError(r.body)
+	}
+	return false
 }
 
 // csrfTokenFinding sends an authenticated, same-origin POST /api/logout with
@@ -1208,6 +1269,29 @@ func runCORSChecks(s *Scanner) []Finding {
 	return out
 }
 
+// lookalikeOrigins returns origins of other sites that a sloppy comparison
+// takes for the target's own or for none: the literal "null", which a
+// sandboxed frame on any site sends, and the target's host with a trailing
+// dot and inside look-alike names. Only a web.security.allowed_origins entry
+// that names one admits it. The target's host with credentials is not among
+// them: no browser sends any in an Origin, and without them it is the
+// target's own origin.
+func (s *Scanner) lookalikeOrigins() []string {
+	hostname, port := s.base.Hostname(), s.base.Port()
+	origin := func(host string) string {
+		if port != "" {
+			host = net.JoinHostPort(host, port)
+		}
+		return s.base.Scheme + "://" + host
+	}
+	return []string{
+		"null",
+		origin(hostname + "."),             // trailing dot
+		origin(hostname + ".evil.example"), // look-alike suffix
+		origin("evil-" + hostname),         // look-alike prefix
+	}
+}
+
 // corsEdgeCaseFinding probes Origins that commonly slip past sloppy allow-list
 // matching: the literal "null" origin, the target's host with a trailing dot,
 // with embedded credentials, and inside look-alike names. None of them must be
@@ -1216,20 +1300,7 @@ func runCORSChecks(s *Scanner) []Finding {
 // names are case-insensitive, so it is the same origin, and Kula rightly
 // matches it.
 func corsEdgeCaseFinding(s *Scanner) Finding {
-	scheme, hostname, port := s.base.Scheme, s.base.Hostname(), s.base.Port()
-	origin := func(host string) string {
-		if port != "" {
-			host = net.JoinHostPort(host, port)
-		}
-		return scheme + "://" + host
-	}
-	edge := []string{
-		"null",
-		origin(hostname + "."),                 // trailing dot
-		scheme + "://user:pass@" + s.base.Host, // userinfo
-		origin(hostname + ".evil.example"),     // look-alike suffix
-		origin("evil-" + hostname),             // look-alike prefix
-	}
+	edge := append(s.lookalikeOrigins(), s.base.Scheme+"://user:pass@"+s.base.Host) // userinfo
 	var reflected, unreached []string
 	for _, o := range edge {
 		r := s.do(http.MethodGet, "/api/config", map[string]string{"Origin": o}, "")

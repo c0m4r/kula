@@ -44,6 +44,10 @@ func TestAPassNeedsEveryRequestAnswered(t *testing.T) {
 		{"CSRF-002", runCSRFChecks, func(r *http.Request) bool {
 			return r.URL.Path == "/api/logout" && r.Header.Get("Referer") != ""
 		}, "Referer: https://evil.example/"},
+		{"CSRF-002", runCSRFChecks, func(r *http.Request) bool { return r.URL.Path == chatPath }, "https://evil.example to " + chatPath},
+		{"WS-002", runWSChecks, func(r *http.Request) bool {
+			return r.URL.Path == "/ws" && r.Header.Get("Origin") == "null"
+		}, "null"},
 		{"CORS-003", runCORSChecks, func(r *http.Request) bool { return r.Header.Get("Origin") == "null" }, "null"},
 		{"INPUT-001", runInputChecks, func(r *http.Request) bool { return r.URL.Query().Get("tier") == "-1" }, "negative tier"},
 		{"INPUT-003", runInputChecks, func(r *http.Request) bool { return r.URL.Query().Get("lang") == "zz" }, "zz"},

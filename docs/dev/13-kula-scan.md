@@ -161,7 +161,9 @@ What makes the scanner usable as a gate is that its statuses mean the same thing
   lazily, and never retries. Besides that login, `AUTH-006`, `INPUT-AGG`, `FUZZ-BODY`,
   `RATE-LOGIN` and `BYPASS-XFF` post to `/api/login` on purpose; `CSRF-001`, `CSRF-002` and
   `FUZZ-SMUGGLE` send it requests that the CSRF gate or `net/http` refuse, and that reach the
-  limiter only with origin validation off. A probe that ends the session (a CSRF token gate that
+  limiter only with origin validation off. A further probe of the origin check posts to
+  `/api/logout` without a session, or a body that never decodes to the chat
+  (`foreignOriginFinding`), which no login limiter counts. A probe that ends the session (a CSRF token gate that
   accepts a logout) calls `markSessionLost`, so later checks skip instead of misreporting.
 - **No chat starts.** Nothing posts a body that decodes to `/api/ollama/chat`: one that decodes
   takes a chat slot and calls the model. The chat probes send JSON that never decodes. Whether

@@ -31,6 +31,11 @@ type kulaMock struct {
 	// noOriginCheck drops the CSRF gate's Origin check, as
 	// web.security.origin_validation: false does; the token check stays.
 	noOriginCheck bool
+	// admits, when set, lets a foreign Origin through the CSRF gate and the
+	// WebSocket's origin check, as a sloppy comparison would. openChat takes
+	// the CSRF gate off the AI chat.
+	admits   func(origin, host string) bool
+	openChat bool
 	// loginLimit and chatLimit are the per-address limits (Kula: 15 logins
 	// in five minutes, 10 chats a minute); a test sets fewer to begin
 	// partly spent.
@@ -131,6 +136,10 @@ func kmSameOrigin(r *http.Request) bool {
 	return origin != "" && err == nil && strings.EqualFold(u.Host, r.Host)
 }
 
+func (m *kulaMock) originAllowed(r *http.Request) bool {
+	return kmSameOrigin(r) || m.admits != nil && m.admits(r.Header.Get("Origin"), r.Host)
+}
+
 func (m *kulaMock) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	m.mu.Lock()
 	m.seen = append(m.seen, kulaMockRequest{r.Method, r.URL.Path, r.URL.RawQuery, r.Header.Clone()})
@@ -163,11 +172,12 @@ func (m *kulaMock) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if r.Method != http.MethodGet && r.Method != http.MethodHead && r.Method != http.MethodOptions {
-			if !m.noOriginCheck && !kmSameOrigin(r) {
+			open := m.openChat && path == "/api/ollama/chat"
+			if !m.noOriginCheck && !open && !m.originAllowed(r) {
 				kmJSONError(w, "invalid origin", http.StatusForbidden)
 				return
 			}
-			if m.auth && m.validSession(r) && r.Header.Get("X-CSRF-Token") != kmCSRF {
+			if m.auth && !open && m.validSession(r) && r.Header.Get("X-CSRF-Token") != kmCSRF {
 				kmJSONError(w, "invalid csrf token", http.StatusForbidden)
 				return
 			}
@@ -196,7 +206,7 @@ func (m *kulaMock) websocket(w http.ResponseWriter, r *http.Request) {
 		kmJSONError(w, "unauthorized", http.StatusUnauthorized)
 		return
 	}
-	up := websocket.Upgrader{CheckOrigin: kmSameOrigin}
+	up := websocket.Upgrader{CheckOrigin: m.originAllowed}
 	c, err := up.Upgrade(w, r, nil)
 	if err != nil {
 		return

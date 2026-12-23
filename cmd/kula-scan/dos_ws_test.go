@@ -981,6 +981,58 @@ func TestWSUpgradesWithoutAnAnswerAreErrors(t *testing.T) {
 	}
 }
 
+// TestHolesInTheOriginCheckFail: a Kula that refuses a foreign site, but not
+// null, a look-alike of its own name or a chat request, has origin validation
+// on and broken.
+func TestHolesInTheOriginCheckFail(t *testing.T) {
+	admitsNull := func(origin, _ string) bool { return origin == "null" }
+	admitsPrefix := func(origin, host string) bool {
+		name, _, _ := net.SplitHostPort(host)
+		return strings.HasPrefix(origin, "http://"+name+".evil")
+	}
+	for _, c := range []struct {
+		name     string
+		mock     func(m *kulaMock)
+		csrf, ws Status
+		names    string // what a FAIL names
+	}{
+		{"sound", func(*kulaMock) {}, StatusPass, StatusPass, ""},
+		{"null", func(m *kulaMock) { m.admits = admitsNull }, StatusFail, StatusFail, "null"},
+		{"look-alike", func(m *kulaMock) { m.admits = admitsPrefix }, StatusFail, StatusFail, ".evil.example"},
+		{"chat without the CSRF gate", func(m *kulaMock) { m.openChat = true }, StatusFail, StatusPass, chatPath},
+		{"chat not forwarded", func(m *kulaMock) {
+			m.openChat = true
+			m.override = func(w http.ResponseWriter, r *http.Request) bool {
+				if r.URL.Path == chatPath {
+					http.NotFound(w, r)
+				}
+				return r.URL.Path == chatPath
+			}
+		}, StatusPass, StatusPass, ""},
+	} {
+		for _, auth := range []bool{true, false} {
+			m := newKulaMock(auth, true)
+			c.mock(m)
+			s, _ := m.serve(t, Options{Username: kmUser, Password: kmPass})
+			findings := append(runCSRFChecks(s), runWSChecks(s)...)
+			for id, want := range map[string]Status{"CSRF-002": c.csrf, "WS-002": c.ws} {
+				if f, _ := byID(findings, id); f.Status != want || want == StatusFail && !strings.Contains(f.Detail, c.names) {
+					t.Errorf("%s, auth %v: %s = %s %q, want %s naming %q", c.name, auth, id, f.Status, f.Detail, want, c.names)
+				}
+			}
+			if len(m.chatDecoded) != 0 {
+				t.Errorf("%s, auth %v: a chat request that decodes was sent", c.name, auth)
+			}
+		}
+	}
+
+	// Without a session the chat is behind auth, which CSRF-002 says.
+	s, _ := newKulaMock(true, true).serve(t, Options{})
+	if f, _ := byID(runCSRFChecks(s), "CSRF-002"); f.Status != StatusPass || !strings.Contains(f.Detail, "The AI chat was not probed") {
+		t.Errorf("CSRF-002 without a session = %s %q, want a PASS saying the chat was not probed", f.Status, f.Detail)
+	}
+}
+
 // sameSiteTarget is Kula with origin validation off: /api/login issues the
 // session cookie with sameSite, and /ws upgrades any Origin, with that
 // session when auth is on.

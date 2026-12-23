@@ -48,6 +48,19 @@ func secureMock() http.Handler {
 	var revoked atomic.Bool
 	valid := func(r *http.Request) bool { return hasValidSession(r) && !revoked.Load() }
 
+	// csrf answers 403 to a state change CSRFMiddleware refuses.
+	csrf := func(w http.ResponseWriter, r *http.Request) bool {
+		if !sameOriginPost(r) {
+			http.Error(w, `{"error":"invalid origin"}`, http.StatusForbidden)
+			return false
+		}
+		if valid(r) && r.Header.Get("X-CSRF-Token") != "csrftok" {
+			http.Error(w, `{"error":"invalid csrf token"}`, http.StatusForbidden)
+			return false
+		}
+		return true
+	}
+
 	mux.HandleFunc("/health", func(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write([]byte("kula is healthy"))
 	})
@@ -88,24 +101,14 @@ func secureMock() http.Handler {
 			http.Error(w, `{"error":"unauthorized"}`, http.StatusUnauthorized)
 			return
 		}
+		if r.Method != http.MethodGet && r.Method != http.MethodHead && r.Method != http.MethodOptions && !csrf(w, r) {
+			return
+		}
 		if !kulaMethodAllowed(w, r) {
 			return
 		}
 		api.ServeHTTP(w, r)
 	})
-
-	// csrf answers 403 to a state change CSRFMiddleware refuses.
-	csrf := func(w http.ResponseWriter, r *http.Request) bool {
-		if !sameOriginPost(r) {
-			http.Error(w, `{"error":"invalid origin"}`, http.StatusForbidden)
-			return false
-		}
-		if valid(r) && r.Header.Get("X-CSRF-Token") != "csrftok" {
-			http.Error(w, `{"error":"invalid csrf token"}`, http.StatusForbidden)
-			return false
-		}
-		return true
-	}
 
 	mux.HandleFunc("/api/login", func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost {

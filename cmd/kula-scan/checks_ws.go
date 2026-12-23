@@ -3,6 +3,7 @@ package main
 import (
 	"errors"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/gorilla/websocket"
@@ -139,25 +140,7 @@ func runWSChecks(s *Scanner) []Finding {
 		return out
 	}
 
-	foreign := cloneHeader(hdr)
-	foreign.Set("Origin", foreignOrigin)
-	conn, resp, err := s.wsDialRetry("/ws", foreign)
-	if conn != nil {
-		s.closeWS(conn)
-	}
-	switch {
-	case err == nil:
-		out = append(out, crossOriginUpgradeFinding(s))
-	case resp == nil:
-		out = append(out, finding("WS-002", SevInfo, StatusError,
-			"could not attempt a cross-origin WebSocket upgrade: "+err.Error()))
-	case resp.StatusCode == http.StatusForbidden:
-		out = append(out, finding("WS-002", SevHigh, StatusPass,
-			"a cross-origin WebSocket upgrade is rejected with 403."))
-	default:
-		out = append(out, finding("WS-002", SevMedium, StatusWarn,
-			"the cross-origin upgrade was rejected, but not with 403.").withEvidence("status=%s", statusOf(resp)))
-	}
+	out = append(out, foreignUpgradeFinding(s, hdr))
 
 	out = append(out, plainOriginUpgradeFinding(s, hdr))
 
@@ -183,6 +166,59 @@ func runWSChecks(s *Scanner) []Finding {
 	}
 
 	return out
+}
+
+// foreignUpgradeFinding is WS-002: an upgrade from another site is refused
+// with 403, and so is one from an origin that looks like the target's own
+// (lookalikeOrigins). hdr carries the session when auth is on. One that
+// succeeds from the foreign site itself is judged by
+// crossOriginUpgradeFinding. Refused there and let through for a look-alike,
+// origin validation is on and has a hole: a FAIL.
+func foreignUpgradeFinding(s *Scanner, hdr http.Header) Finding {
+	origins := append([]string{foreignOrigin}, s.lookalikeOrigins()...)
+	var admitted, unclear, unreached []string
+	for i, origin := range origins {
+		headers := cloneHeader(hdr)
+		headers.Set("Origin", origin)
+		conn, resp, err := s.wsDialRetry("/ws", headers)
+		if conn != nil {
+			s.closeWS(conn)
+		}
+		switch {
+		case err == nil && i == 0:
+			return crossOriginUpgradeFinding(s)
+		case err == nil:
+			admitted = append(admitted, origin)
+		case resp == nil && i == 0:
+			return finding("WS-002", SevInfo, StatusError,
+				"could not attempt a cross-origin WebSocket upgrade: "+err.Error())
+		case resp == nil:
+			unreached = append(unreached, origin)
+		case resp.StatusCode != http.StatusForbidden:
+			unclear = append(unclear, origin+": "+statusOf(resp))
+		}
+	}
+	switch {
+	case len(admitted) > 0:
+		severity := SevHigh
+		if _, sent := s.sessionCookieCrossSite(); s.authEnabled && !sent {
+			severity = SevMedium // the cookie still keeps other sites out of the session
+		}
+		return finding("WS-002", severity, StatusFail,
+			"a WebSocket upgrade from "+foreignOrigin+" is rejected, but one from another foreign origin succeeded: "+strings.Join(admitted, ", ")+unreachedNote(unreached)+".").
+			withRemediation("Compare the Origin's whole host and port with the request's in CheckOrigin, and refuse null.").
+			expecting("origin-validation")
+	case len(unreached) > 0:
+		return finding("WS-002", SevInfo, StatusError,
+			unansweredDetail(unreached, len(origins), "cross-origin WebSocket upgrades")+
+				"; none of the others succeeded, which says nothing of them.")
+	case len(unclear) > 0:
+		return finding("WS-002", SevMedium, StatusWarn,
+			"the cross-origin upgrade was rejected, but not with 403.").withEvidence("status=%s", strings.Join(unclear, " | "))
+	default:
+		return finding("WS-002", SevHigh, StatusPass,
+			"a cross-origin WebSocket upgrade is rejected with 403, from null and look-alikes of the target's own origin too.")
+	}
 }
 
 // plainOriginUpgradeSkip is WS-003 over plain HTTP, where an http:// origin
@@ -230,6 +266,17 @@ func plainOriginUpgradeFinding(s *Scanner, hdr http.Header) Finding {
 	}
 }
 
+// sessionCookieCrossSite reports whether a browser may send Kula's session
+// cookie with a request from another site, by the SameSite attribute the login
+// gave it, which it names: not with Strict or Lax.
+func (s *Scanner) sessionCookieCrossSite() (attribute string, sent bool) {
+	sameSite := http.SameSiteDefaultMode
+	if s.loginCookie != nil {
+		sameSite = s.loginCookie.SameSite
+	}
+	return sameSiteAttribute(sameSite), sameSite != http.SameSiteStrictMode && sameSite != http.SameSiteLaxMode
+}
+
 // crossOriginUpgradeFinding judges a cross-origin upgrade that succeeded by
 // what a page on another site can do with it. With auth off, any page opens
 // the stream through its visitor's browser. With auth on, the probe got past
@@ -245,12 +292,8 @@ func crossOriginUpgradeFinding(s *Scanner) Finding {
 			"a cross-origin WebSocket upgrade from "+foreignOrigin+" succeeded with auth off; any website a visitor opens can read the live stream through their browser.").
 			withRemediation("Keep web.security.origin_validation enabled so CheckOrigin rejects foreign origins.")
 	}
-	sameSite := http.SameSiteDefaultMode
-	if s.loginCookie != nil {
-		sameSite = s.loginCookie.SameSite
-	}
-	attribute := sameSiteAttribute(sameSite)
-	if sameSite == http.SameSiteStrictMode || sameSite == http.SameSiteLaxMode {
+	attribute, sent := s.sessionCookieCrossSite()
+	if !sent {
 		return finding("WS-002", SevMedium, StatusWarn,
 			"a cross-origin WebSocket upgrade from "+foreignOrigin+" succeeded with a session cookie: origin validation is off, and only the cookie's "+attribute+" keeps other sites from opening the live stream with a visitor's session.").
 			withEvidence("session cookie: %s", attribute).

@@ -1427,7 +1427,8 @@ func allChecks() []check {
 	// another server. That is 13 attempts, 15 at most, before RATE-LOGIN:
 	// FUZZ-BODY's six still reach the parser (attempts 7 to 12), AUTH-006 and
 	// INPUT-AGG are not throttled, RATE-LOGIN still meets its two 429s, and
-	// BYPASS-XFF's 12 are all still refused.
+	// BYPASS-XFF's 12 are all still refused. Its other foreign origins go to
+	// /api/logout, which no limiter counts.
 	checks = append(checks, fuzzChecks()...)
 	// RATE-CHAT exhausts the AI chat limiter, so it runs after FUZZ-BODY,
 	// which sends the chat a few bodies of its own.
