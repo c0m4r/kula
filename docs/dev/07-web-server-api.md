@@ -66,7 +66,7 @@ are 1 MB for each of these:
 
 | Constant | Size | Bounds |
 |---|---|---|
-| `maxHeaderBytes` | 64 KB | The headers of a request, on HTTP/1.1 (`net/http` reads 4 KB more before its 431) and HTTP/2 |
+| `maxHeaderBytes` | 32 KB | The headers of a request, on HTTP/1.1 (`net/http` reads 4 KB more before its 431) and HTTP/2 |
 | `http2MaxFrame` | 16 KB | One HTTP/2 frame, whose memory is set aside before its content arrives |
 | `http2MaxBody` | 64 KB | Request bodies an HTTP/2 connection sends before a handler reads them |
 | `http2WriteStall` | 30 s | How long an HTTP/2 connection may take no byte of what is written to it |
@@ -86,7 +86,7 @@ closes the connection, as the reset would wait behind the write that is stuck
   WebSocket is a request that lasts. Over HTTP/2 it flushes the answer before it gives the place
   back: `net/http` sends the last 4 KB of an answer, and an answer that short as a whole, after
   the handler has returned, and keeps the request until the client takes them. That is about
-  14 KB (its buffer, the goroutine) and the headers, which are up to 180 KB in memory where 64 KB
+  14 KB (its buffer, the goroutine) and the headers, which are up to 75 KB in memory where 32 KB
   of them are many small ones. One request too many is ended before anything is made for it, and
   without an answer, which would have `net/http` keep the request too: over HTTP/2 its stream is
   reset. Over HTTP/1.1 it gets a `503` with `Retry-After: 1`, as one connection holds one request;

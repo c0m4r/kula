@@ -421,8 +421,8 @@ machine that only connected had it killed at the unit's `MemoryMax`, with no log
 Kula reachable for new clients under a flood from nine addresses or more, which together fill
 the limit in all. The unit's `LimitNOFILE` is a backstop behind it.
 
-The limit counts connections, so what each can hold is limited as well: 64 KB of headers, and over
-HTTP/2 frames of 16 KB and 64 KB of unread body. With Go's defaults of 1 MB, about a thousand
+The limit counts connections, so what each can hold is limited as well: 32 KB of headers, which are
+up to 440 KB in memory where they are many small ones, and over HTTP/2 frames of 16 KB and 64 KB of unread body. With Go's defaults of 1 MB, about a thousand
 connections with requests that never ended were enough
 (`TestConnectionHoldsLittleOfARequest`).
 

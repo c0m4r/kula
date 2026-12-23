@@ -25,7 +25,7 @@ import (
 // assert that Kula's protocol-level safeguards actually fire:
 //
 //   - slow-request reaping        → http.Server.ReadTimeout (30s)
-//   - oversized request headers   → http.Server MaxHeaderBytes (64 KiB; Go default 1 MiB)
+//   - oversized request headers   → http.Server MaxHeaderBytes (32 KiB; Go default 1 MiB)
 //   - idle-connection resilience  → ReadTimeout/IdleTimeout reaping
 //   - connections from one client → connLimiter (internal/web/connlimit.go)
 //   - unread answers of one client → limitRequests (internal/web/connlimit.go)
@@ -307,7 +307,7 @@ func runHeaderBombCheck(s *Scanner) []Finding {
 
 // smallHeaderBombFinding sends a header block of 128 KiB to a server that
 // refused one of 2 MiB, which passed is the finding of. Kula refuses that too:
-// it reads 64 KiB (maxHeaderBytes in internal/web/connlimit.go), and proxies
+// it reads 32 KiB (maxHeaderBytes in internal/web/connlimit.go), and proxies
 // commonly 8 to 64. A server that reads more, as Go's default of 1 MiB does,
 // is a WARN: the connections it holds open at once, each with headers that
 // never end, together take that much memory.
@@ -337,7 +337,7 @@ func smallHeaderBombFinding(s *Scanner, passed Finding) Finding {
 		return finding("DOS-HEADERBOMB", SevMedium, StatusWarn,
 			fmt.Sprintf("a 2 MiB header block is refused, but one of 128 KiB was read and the request answered %d; many connections with headers that never end can exhaust the server's memory.", code)).
 			withEvidence("status=%d", code).
-			withRemediation("Update Kula: since 0.23.0 it reads at most 64 KiB of headers. Or have a proxy in front refuse more (nginx: large_client_header_buffers, 32 KiB by default).")
+			withRemediation("Update Kula: since 0.23.0 it reads at most 32 KiB of headers. Or have a proxy in front refuse more (nginx: large_client_header_buffers, 32 KiB by default).")
 	}
 }
 

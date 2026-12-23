@@ -155,7 +155,7 @@ and restores all of them without `web.tls`.
 - `TestIdleConnectionsAreLimited` ([`connlimit_test.go`](../../internal/web/connlimit_test.go)):
   connections that send nothing count against their address's limit, over plain HTTP and before
   a TLS handshake; another address is still served, and one that ends gives its place back.
-- `TestConnectionHoldsLittleOfARequest`: headers over 64 KB get a 431 over plain HTTP and HTTPS,
+- `TestConnectionHoldsLittleOfARequest`: headers over 32 KB get a 431 over plain HTTP and HTTPS,
   and the server's HTTP/2 `SETTINGS` and window allow no more than its own limits.
 - `TestAnswersNobodyTakesAreLimited`: requests for the page and for `/health` over HTTP/2, on
   streams with a window of 0, count against their address's limit until their answers are taken;

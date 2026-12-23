@@ -35,8 +35,10 @@ const (
 const (
 	// maxHeaderBytes is the most of a request's headers Kula reads. A
 	// browser sends about 1 KB, plus every cookie of the host name, whatever
-	// service on it set them; nginx takes 32 KB.
-	maxHeaderBytes = 64 << 10
+	// service on it set them; nginx takes 32 KB too. In memory, 32 KB of many
+	// small headers are up to 440 KB, so that twice as much on each of the
+	// connections above would be close to that MemoryMax.
+	maxHeaderBytes = 32 << 10
 	// http2MaxFrame is the largest HTTP/2 frame Kula takes, the least the
 	// protocol allows. The memory for a frame is set aside once its header is
 	// read, whatever follows, and maxHeaderBytes does not apply to it.
@@ -200,8 +202,8 @@ func (c *limitedConn) CloseWrite() error {
 // A request is counted until its answer is with the client's socket, not only
 // while its handler runs. net/http sends the end of an answer, up to 4 KB,
 // after that, and an answer that short as a whole, and keeps the request
-// meanwhile: about 14 KB and its headers, which are up to 180 KB in memory
-// where maxHeaderBytes of them are many small ones.
+// meanwhile: about 14 KB and its headers, which are up to 75 KB in memory
+// where maxHeaderBytes of them, as HTTP/2 counts, are many small ones.
 
 // newRequestLimiter returns the limiter of the requests in progress. They
 // are as many as the connections newConnLimiter allows, so a client is

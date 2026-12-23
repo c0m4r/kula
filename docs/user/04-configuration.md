@@ -317,7 +317,7 @@ client that reads no answers would have them all wait. A request past either lim
 once, over HTTP/2 without an answer and over HTTP/1.1 with a `503`, and the log says so the same
 way.
 
-A request may have 64 KB of headers, cookies included; one with more is answered `431`.
+A request may have 32 KB of headers, cookies included; one with more is answered `431`.
 
 ### `web.tls`
 
