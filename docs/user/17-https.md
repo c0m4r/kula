@@ -373,9 +373,10 @@ everywhere.
 
 [`scripts/kula-cert.sh`](../../scripts/kula-cert.sh) runs the `openssl` commands of the three
 sections that follow, which explain each choice it makes. It is in the release tarball, under
-`scripts/`, and in the repository, and needs `bash` and `openssl`. It needs no root and
-installs nothing: it writes the files in the directory you name and prints the commands that
-install them.
+`scripts/`, and in the repository, and needs `bash`, `openssl` and the usual commands of a
+Unix system: it looks for all of them before it starts, and names those that are missing. It
+needs no root and installs nothing: it writes the files in the directory you name and prints
+the commands that install them.
 
 | To make | Run |
 |---|---|
@@ -386,9 +387,18 @@ install them.
 | A certificate for a request, signed by your CA | `kula-cert.sh sign kula/kula.csr -c ~/kula-ca` |
 | A key alone | `kula-cert.sh key -t p256 -o kula` |
 
-`kula-cert.sh check kula` says of a certificate and key what Kula says at startup: whether it
-serves the pair, and what browsers make of its key and signatures. `kula-cert.sh types` lists
-the key types, and the script without arguments its usage.
+`kula-cert.sh check kula` says of a certificate and key whether Kula serves the pair, and what
+browsers make of its key and signatures. It also warns of what Kula serves without a word:
+
+- an intermediate that is missing (when the certificate says where to find it) or is not the
+  one that signed the certificate;
+- a certificate without a host name in `subjectAltName`, one that is not for a server, one whose
+  key may not sign, and one that demands OCSP stapling (must-staple);
+- a certificate that is a CA's: a device that trusts it believes everything its key signs;
+- a key file that every user of the host can read;
+- an end that is near: a fifth of the lifetime left, and 14 days at most.
+
+`kula-cert.sh types` lists the key types, and the script without arguments its usage.
 
 - **`-n`** names a DNS name or an IP address Kula is reached by, once for each: they all go
   into `subjectAltName`.
@@ -404,13 +414,21 @@ the key types, and the script without arguments its usage.
   that is set, and `--no-passphrase` leaves the key without one.
 - **`--permit`**, with `ca`, limits what the CA is believed for (`nameConstraints`): a domain
   such as `lan`, or a network such as `192.0.2.0/24`, once for each. A certificate for any
-  other name is not signed, since no client would accept it.
+  other name or address is not signed, since no client would accept it. With domains alone the
+  CA is believed for no address, and with networks alone for no DNS name: give both when you
+  reach Kula by both.
+- **`--dry-run`**, with any command, writes nothing and prints what the command would do: the
+  files it would write or replace, the certificate's names and end, or the reason it would
+  refuse. It does not use the CA's key or ask for its passphrase.
 - **`sign`** signs for the names the request asks for, or for those given with `-n`, and
   copies nothing else from the request: one that asks to be a CA gets a server's certificate.
 - **Files that exist are kept.** `--reuse-key` keeps `privkey.pem` and makes the certificate
   or the request again; `--force` replaces what is there, as `sign … --force` does at a
   renewal. Each file is renamed into place, so a running Kula that reads the directory
   presents the new pair [without a restart](#renewal-without-a-restart).
+- **The directory must be safe for a key**: the script refuses one that another user can change,
+  or that lies below such a directory, because that user could read the key while it is made.
+  As root, that includes any directory that belongs to somebody else.
 - A server's certificate is valid for 825 days and a CA's for ten years; `--days` changes it.
 
 ## Making your own self-signed certificate
@@ -539,6 +557,11 @@ machine or on removable storage, with a passphrase.
    for every site, which is all the more reason to guard the key; leave it out only when your
    names share no domain.
 
+   **Limit both kinds of name.** An entry limits only its own kind: with `permitted;DNS:lan`
+   alone, the CA is still believed for every address, and with a network alone for every site
+   that has a name. Close the kind you do not use: without a network, add
+   `excluded;IP:0.0.0.0/0.0.0.0,excluded;IP:::/::`, and without a domain, `permitted;DNS:invalid`.
+
 2. **A key and a request for each Kula**, with the [key](#key-types) made as for a self-signed
    certificate. Made on the Kula host itself, the key never leaves it, and only `kula1.csr`
    travels to the CA:
@@ -550,7 +573,9 @@ machine or on removable storage, with a passphrase.
 
 3. **Sign it** with the CA, for 825 days at most. The names and the limits come from the file,
    not from the request, so the CA signs only what you wrote there: every name and address
-   that Kula is reached by, not a CA, for a TLS server only.
+   that Kula is reached by, not a CA, for a TLS server only. For addresses alone, make the
+   request in step 2 with `-subj "/O=Kula"`: some clients (OpenSSL 1.1.1 to 3.5, GnuTLS) take a
+   common name for a DNS name when `subjectAltName` has none, and the CA is not believed for it.
 
    ```bash
    cat > kula1.ext <<'EOF'

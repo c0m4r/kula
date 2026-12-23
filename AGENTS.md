@@ -134,7 +134,9 @@ per-application reducer branches.
   (`TestCertificateBrowsersRefuseIsServedWithAWarning`,
   `TestMLDSACertificateIsServedWithAWarning`). `scripts/kula-cert.sh` makes every key type
   with `openssl` and warns of the same ones: a type added or judged differently changes it
-  too (`TestCertScriptMakesWhatKulaPresents`).
+  too (`TestCertScriptMakesWhatKulaPresents`). A command it runs is in its `TOOLS`, and what it
+  writes goes through `stage` and `publish`, or `--dry-run` writes
+  (`TestCertScriptDryRunWritesNothing`).
 - Without `cert` and `key`, Kula presents a self-signed certificate it keeps in
   `<storage>/tls`. Anyone who reaches the port reads it before any login, so it names
   `kula.local` and `localhost` and nothing of the host: no host name, no address, nothing from

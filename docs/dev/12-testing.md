@@ -104,9 +104,13 @@ loopback port and a certificate from a test CA. The listener must:
   port either way (`TestTLSListenerServesNothingInTheClear`);
 - load what [`scripts/kula-cert.sh`](../../scripts/kula-cert.sh) makes with `openssl`, for
   every key type it offers, self-signed and signed by its CA, and warn of the same types as
-  the script does; its `check` refuses the pairs Kula refuses, and its CA signs nothing a
-  request asks for beyond its key (`cert_script_test.go`, skipped without `bash` and
-  `openssl`; the ML-DSA cases need OpenSSL 3.5);
+  the script does; its `check` refuses the pairs Kula refuses and warns of those clients
+  refuse, its CA signs nothing a request asks for beyond its key, and one limited with
+  `--permit` is believed for nothing else, also when its key is used without the script. A dry
+  run writes nothing and names what the same command then writes. The script runs with only the
+  commands it looks for in its `PATH`, so one missing from its list `TOOLS` fails every test
+  (`cert_script_test.go`, skipped without `bash` and `openssl`; the ML-DSA cases need
+  OpenSSL 3.5);
 - not start, with the port left closed, on a missing certificate or key, a key of another
   certificate, a file that is no certificate, a 1024-bit RSA key, a file over 1 MiB, a FIFO or
   a directory in place of a file, a key protected by a passphrase (named as that, in both PEM

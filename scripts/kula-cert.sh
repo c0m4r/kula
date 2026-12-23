@@ -32,6 +32,19 @@ misuse() { printf '%s: %s\nRun %s without arguments for the usage.\n' "$PROG" "$
 cannot() { printf '%s: %s\n' "$PROG" "$*" >&2; exit 3; }
 warn()   { printf 'Warning: %s\n' "$*" >&2; }
 
+# Every command the script runs, looked for before the first one is.
+TOOLS=(awk cat chmod cut date dirname find grep head id mkdir mktemp mv openssl rm rmdir sed tr wc)
+
+# require COMMAND...: all of them are installed, or the script ends here and
+# names each one that is not.
+require() {
+    local tool missing=""
+    for tool in "$@"; do
+        command -v "$tool" >/dev/null 2>&1 || missing+="${missing:+, }$tool"
+    done
+    [ -z "$missing" ] || die "not installed, or not in PATH: $missing"
+}
+
 usage() {
     cat <<EOF
 Usage: $PROG COMMAND [OPTIONS]
@@ -60,9 +73,14 @@ Options
       --cn NAME       the common name (default: the first name; "Kula CA" for a CA)
       --permit X      ca: a domain (lan) or a network (192.0.2.0/24) the CA is
                       believed for, and for nothing else; repeat it for each one
+                      (with domains alone it is believed for no address, and
+                      with networks alone for no DNS name)
       --no-passphrase ca: do not protect the CA's key with a passphrase
       --reuse-key     keep the $KEY_FILE that exists, and make the rest again
   -f, --force         replace the files that exist
+      --dry-run       write nothing, and print what the command would: the same
+                      refusals, files and certificate (the CA's key is not
+                      used, nor its passphrase asked for)
   -h, --help          this text
 
 Files, in the directory named
@@ -268,12 +286,15 @@ sans() {
     done
 }
 
-# sans_in_text reads openssl's -text of a certificate or a request and prints
-# the line of its subjectAltName entries, or nothing.
-sans_in_text() {
+# extension NAME reads openssl's -text of a certificate or a request and
+# prints the line under the extension of that name, or nothing.
+extension() {
     # It reads to the end: a writer cut short would fail the pipeline.
-    awk '/X509v3 Subject Alternative Name/ && !found { found = 1; if ((getline line) > 0) { sub(/^[ \t]+/, "", line); print line } }'
+    awk -v name="$1:" '{ sub(/^[ \t]+/, "") } index($0, name) == 1 && !found { found = 1; if ((getline line) > 0) { sub(/^[ \t]+/, "", line); print line } }'
 }
+
+# sans_in_text prints the line of the subjectAltName entries.
+sans_in_text() { extension "X509v3 Subject Alternative Name"; }
 
 # names_of_request sets NAMES to the DNS names and IP addresses a request
 # asks for. The request may come from another host: its names are read as
@@ -347,6 +368,17 @@ permit_entry() {
     esac
 }
 
+# limits LIST: the nameConstraints of a CA believed for the permitted entries
+# of LIST and for nothing else. A constraint binds only the kind of name it is
+# of, so the kind that LIST leaves out is closed as a whole: every address, or
+# every DNS name but those under "invalid", which exist nowhere.
+limits() {
+    local list=$1
+    [[ $list == *"permitted;IP:"* ]] || list+=", excluded;IP:0.0.0.0/0.0.0.0, excluded;IP:::/::"
+    [[ $list == *"permitted;DNS:"* ]] || list+=", permitted;DNS:invalid"
+    echo "$list"
+}
+
 # --- files -----------------------------------------------------------------
 
 # keep FILE...: refuse to replace a file without --force.
@@ -362,19 +394,70 @@ keep() {
     done
 }
 
+# guarded DIR: nobody but this user and root can rename what is in DIR, or in
+# a directory above it. Whoever can may swap the directory a key is being
+# written in for one of their own, and read the key. The path is followed as
+# it is written and as it is without symbolic links; the part of it that does
+# not exist yet is made by this run, and needs no look.
+guarded() {
+    local at=$1 dir
+    while [ ! -d "$at" ]; do
+        [ ! -e "$at" ] && [ ! -L "$at" ] || die "$at is not a directory"
+        at=$(dirname -- "$at")
+    done
+    [ -w "$at" ] || die "cannot write in $at"
+    for dir in "$(CDPATH='' cd -- "$at" && pwd -P)" "$(CDPATH='' cd -- "$at" && pwd -L)"; do
+        [ -n "$dir" ] || die "cannot enter the directory $at"
+        while [ "$dir" != / ] && [ "$dir" != // ]; do
+            # The owner is root or this user, and nobody else may write: not
+            # others, nor a group but root's and the user's own, unless the
+            # sticky bit keeps what is there to its owner (as in /tmp).
+            [ -n "$(find -H "$dir" -prune \( -user 0 -o -user "$(id -u)" \) \
+                \( -perm -1000 -o ! -perm -002 \( ! -perm -020 -o -group 0 -o -group "$(id -g)" \) \) 2>/dev/null)" ] ||
+                die "another user can change what is in $dir, and could take a private key while it is made: choose a directory with -o that only you can write in (chmod go-w), or run this as the owner of that one"
+            dir=$(dirname -- "$dir")
+        done
+    done
+}
+
 # stage makes the directory the files are written in before they are renamed
 # into place, so that a Kula that reads the directory never sees half a file.
+# A dry run writes them with the other temporary files, and leaves them there.
 stage() {
+    local file
+    guarded "$1"
+    for file in "$KEY_FILE" "$CERT_FILE" "$CSR_FILE" "$CA_KEY_FILE" "$CA_CERT_FILE"; do
+        # A file "renamed" to it would end up inside.
+        [ ! -d "$1/$file" ] || die "$1/$file is a directory"
+    done
+    if [ -n "$DRY_RUN" ]; then
+        STAGE=$TMP/stage
+        mkdir "$STAGE"
+        PLAN=$'Dry run: nothing is written. Without --dry-run, this command would\n'
+        [ -d "$1" ] || PLAN+="  make      the directory $1"$'\n'
+        return 0
+    fi
     [ -d "$1" ] || MADE=$1
     mkdir -p "$1" || die "cannot make the directory $1"
     STAGE=$(mktemp -d "$1/.kula-cert.XXXXXX") || die "cannot write in $1"
 }
 
-# publish DIR MODE FILE...: move staged files into place.
+# publish DIR MODE FILE...: move staged files into place, or say so in a dry
+# run. Sets RESULT to the directory they can be read in.
 publish() {
-    local dir=$1 mode=$2 file
+    local dir=$1 mode=$2 file does
     shift 2
+    RESULT=$dir
+    [ -z "$DRY_RUN" ] || RESULT=$STAGE
     for file in "$@"; do
+        if [ -n "$DRY_RUN" ]; then
+            printf '%s' "$PLAN" # once, ahead of the first file
+            PLAN=""
+            does="write"
+            [ ! -e "$dir/$file" ] || does="replace"
+            printf '  %-9s %s, mode %s\n' "$does" "$dir/$file" "$mode"
+            continue
+        fi
         chmod "$mode" "$STAGE/$file"
         mv -f "$STAGE/$file" "$dir/$file"
     done
@@ -406,8 +489,14 @@ server_key() {
 # of its request: every name in subjectAltName (browsers ignore the common
 # name), not a CA, for a TLS server only.
 server_config() {
+    local subject
     sans
     common_name "${NAMES[0]}"
+    subject="CN = $COMMON_NAME"
+    # For addresses alone there is no common name: OpenSSL (1.1.1 to 3.5) and
+    # GnuTLS (wget on Debian) take one for a DNS name when subjectAltName has
+    # none, and a CA with --permit is not believed for that name.
+    [ -n "$CN" ] || [[ $SAN == *DNS:* ]] || subject="O = Kula $COMMON_NAME"
     cat >"$1" <<EOF
 [req]
 prompt             = no
@@ -417,7 +506,7 @@ x509_extensions    = server
 req_extensions     = server
 
 [dn]
-CN = $COMMON_NAME
+$subject
 
 [server]
 subjectAltName       = $SAN
@@ -442,18 +531,50 @@ need_names() {
     [ ${#NAMES[@]} -gt 0 ] || misuse "$COMMAND needs the names Kula is reached by: -n kula.lan -n 192.0.2.10"
 }
 
+# epoch DATE: a date as openssl prints it (notAfter=Dec  3 10:00:00 2026 GMT),
+# in seconds since 1970. Not every system's "date" reads one.
+epoch() {
+    local month day h m s year before months=JanFebMarAprMayJunJulAugSepOctNovDec
+    read -r _ month day h m s year _ <<<"${1//[=:]/ }"
+    before=${months%%"$month"*}
+    month=$((${#before} / 3 + 1))
+    # Counted in years that begin in March, so that a leap day ends its year.
+    if [ "$month" -gt 2 ]; then month=$((month - 3)); else month=$((month + 9)) year=$((year - 1)); fi
+    echo $(((365 * year + year / 4 - year / 100 + year / 400 + (153 * month + 2) / 5 + 10#$day - 719469) * 86400 +
+        10#$h * 3600 + 10#$m * 60 + 10#$s))
+}
+
+# advice prints what to do with the files that were made: nothing, after a
+# dry run.
+advice() { [ -n "$DRY_RUN" ] || cat; }
+
+# headline FORMAT ARGUMENT...: the first line of the summary, which a dry run
+# sets apart from the list of files.
+headline() {
+    [ -z "$DRY_RUN" ] || echo
+    # shellcheck disable=SC2059 # the formats are those of this script
+    printf "$@"
+}
+
+# fingerprint FILE: a certificate's, for the summary. The one a dry run made
+# is thrown away, and the next has another.
+fingerprint() {
+    [ -n "$DRY_RUN" ] && [ "${1%/*}" = "$STAGE" ] ||
+        printf '  SHA-256        %s\n' "$(openssl x509 -in "$1" -noout -fingerprint -sha256 | cut -d= -f2-)"
+}
+
 # describe FILE: what a certificate says, for the summary.
 describe() {
     local text
     text=$(openssl x509 -in "$1" -noout -text)
     printf '  names          %s\n' "$(sans_in_text <<<"$text" | sed 's/IP Address:/IP:/g')"
     printf '  valid until    %s\n' "$(openssl x509 -in "$1" -noout -enddate | cut -d= -f2-)"
-    printf '  SHA-256        %s\n' "$(openssl x509 -in "$1" -noout -fingerprint -sha256 | cut -d= -f2-)"
+    fingerprint "$1"
 }
 
 next_steps() {
     local dir=$1
-    cat <<EOF
+    advice <<EOF
 
 To use it with the packaged service:
   sudo install -d -m 0750 -o root -g kula /etc/kula/tls
@@ -469,6 +590,8 @@ EOF
 }
 
 # ca_files sets CA_CERT and CA_KEY, and CA_KIND to the kind of the CA's key.
+# What signs is SIGN_CERT with SIGN_KEY, of the kind SIGN_KIND: the CA, or in
+# a dry run a stand-in, the CA's certificate made over to a throwaway key.
 ca_files() {
     CA_CERT=$CA_DIR/$CA_CERT_FILE
     CA_KEY=$CA_DIR/$CA_KEY_FILE
@@ -478,6 +601,12 @@ ca_files() {
     local why
     why=$(refused_kind "$CA_KIND")
     [ -z "$why" ] || die "the CA $CA_CERT has $why"
+    SIGN_CERT=$CA_CERT SIGN_KEY=$CA_KEY SIGN_KIND=$CA_KIND
+    [ -n "$DRY_RUN" ] || return 0
+    SIGN_CERT=$TMP/ca.pem SIGN_KEY=$TMP/ca.key SIGN_KIND=p256
+    make_key "$SIGN_KIND" "$SIGN_KEY"
+    quiet openssl x509 -in "$CA_CERT" -signkey "$SIGN_KEY" -preserve_dates -sha256 -out "$SIGN_CERT" ||
+        die "this openssl makes no stand-in for the CA: a dry run cannot say what it would sign"
 }
 
 # judge_request CSR: the request is one, signed with its own key, and that
@@ -510,29 +639,31 @@ extendedKeyUsage       = serverAuth
 subjectKeyIdentifier   = hash
 authorityKeyIdentifier = keyid
 EOF
-    digest=$(digest_option "$CA_KIND")
+    digest=$(digest_option "$SIGN_KIND")
     # A random serial number, positive, of 16 bytes: no file to keep beside the CA.
-    local args=(-req -in "$csr" -CA "$CA_CERT" -CAkey "$CA_KEY" -set_serial "0x1$(openssl rand -hex 16 | cut -c2-)"
+    local args=(-req -in "$csr" -CA "$SIGN_CERT" -CAkey "$SIGN_KEY" -set_serial "0x1$(openssl rand -hex 16 | cut -c2-)"
         -days "$n" -extfile "$TMP/sign.ext" -out "$STAGE/$CERT_FILE")
     [ -z "$digest" ] || args+=("$digest")
-    if encrypted "$CA_KEY" && [ -z "${KULA_CA_PASSPHRASE:-}" ]; then
+    if encrypted "$SIGN_KEY" && [ -z "${KULA_CA_PASSPHRASE:-}" ]; then
         # openssl asks for the CA's passphrase: let it speak.
         openssl x509 "${args[@]}" || die "the CA did not sign"
     else
-        ! encrypted "$CA_KEY" || passin=(-passin env:KULA_CA_PASSPHRASE)
+        ! encrypted "$SIGN_KEY" || passin=(-passin env:KULA_CA_PASSPHRASE)
         quiet openssl x509 "${args[@]}" ${passin[@]+"${passin[@]}"} || die "the CA did not sign"
     fi
     # What the CA is not believed for (its nameConstraints) no client accepts.
-    if ! quiet openssl verify -CAfile "$CA_CERT" "$STAGE/$CERT_FILE"; then
-        die "the certificate does not verify against $CA_CERT: if it names what the CA's --permit entries leave out, no client accepts it"
+    if ! quiet openssl verify -CAfile "$SIGN_CERT" "$STAGE/$CERT_FILE"; then
+        ! grep -q 'subtree violation' "$TMP/output" ||
+            die "the CA $CA_CERT is not believed for all of $SAN, so no client accepts the certificate: --permit limited the CA when it was made, and a DNS name needs a domain there, an address a network (without a DNS name, the common name of a request counts as one)"
+        die "the certificate does not verify against $CA_CERT"
     fi
 }
 
 signed_summary() {
     local dir=$1 concern
-    printf 'A certificate signed by %s, in %s:\n' "$(openssl x509 -in "$CA_CERT" -noout -subject -nameopt RFC2253 | cut -d= -f2-)" "$dir"
+    headline 'A certificate signed by %s, in %s:\n' "$(openssl x509 -in "$CA_CERT" -noout -subject -nameopt RFC2253 | cut -d= -f2-)" "$dir"
     printf '  %-15s%s\n' "$CERT_FILE" "the certificate, for an $(kind_name "$KIND") key"
-    describe "$dir/$CERT_FILE"
+    describe "$RESULT/$CERT_FILE"
     concern=$(browsers_on_key "$KIND")
     [ -n "$concern" ] || concern=$(browsers_on_signature "$CA_KIND")
     [ -z "$concern" ] || warn "Kula serves it, but $concern."
@@ -545,7 +676,7 @@ cmd_key() {
     server_key "$OUT"
     [ -n "$NEW_KEY" ] || die "--reuse-key leaves nothing for \"key\" to do"
     publish "$OUT" 0600 "$KEY_FILE"
-    printf 'An %s key: %s\n' "$(kind_name "$KIND")" "$OUT/$KEY_FILE"
+    headline 'An %s key: %s\n' "$(kind_name "$KIND")" "$OUT/$KEY_FILE"
     local concern
     concern=$(browsers_on_key "$KIND")
     [ -z "$concern" ] || warn "Kula serves a certificate for it, but $concern."
@@ -566,33 +697,43 @@ cmd_selfsigned() {
     [ -z "$NEW_KEY" ] || publish "$OUT" 0600 "$KEY_FILE"
     publish "$OUT" 0644 "$CERT_FILE"
 
-    printf 'A self-signed certificate, in %s:\n' "$OUT"
+    headline 'A self-signed certificate, in %s:\n' "$OUT"
     printf '  %-15s%s\n' "$KEY_FILE" "the private key, $(kind_name "$KIND")$([ -n "$NEW_KEY" ] || echo ", kept")"
     printf '  %-15s%s\n' "$CERT_FILE" "the certificate"
-    describe "$OUT/$CERT_FILE"
+    describe "$RESULT/$CERT_FILE"
     local concern
     concern=$(browsers_on_key "$KIND")
     [ -z "$concern" ] || warn "Kula serves it, but $concern."
-    echo
-    echo "A browser warns of it until the device is told to trust it: compare the"
-    echo "SHA-256 fingerprint above with the one the browser shows."
+    advice <<EOF
+
+A browser warns of it until the device is told to trust it: compare the
+SHA-256 fingerprint above with the one the browser shows.
+EOF
     next_steps "$OUT"
 }
 
 cmd_ca() {
     [ ${#NAMES[@]} -eq 0 ] || misuse "a CA is not made for a name: limit it with --permit"
-    local dir=${CA_DIR_GIVEN:-$OUT} entry permitted="" what n digest kind args passin=()
+    local dir=${CA_DIR_GIVEN:-$OUT} entry permitted="" believed="every name (no --permit)" what n digest kind args passin=()
+    local protected=$PASSPHRASE # a dry run throws the key away, and asks for nothing
+    [ -z "$DRY_RUN" ] || protected=""
     for what in ${PERMIT[@]+"${PERMIT[@]}"}; do
         entry=$(permit_entry "$what") || misuse "--permit takes a domain (lan, example.com), an address or a network (192.0.2.0/24), not \"$what\""
         permitted+="${permitted:+, }$entry"
     done
+    if [ -n "$permitted" ]; then
+        believed=$(printf '%s, ' "${PERMIT[@]}")
+        believed=${believed%, }
+        [[ $permitted == *IP:* ]] || believed+=", and no address"
+        [[ $permitted == *DNS:* ]] || believed+=", and no DNS name"
+    fi
     common_name "Kula CA"
     stage "$dir"
     keep "$dir/$CA_KEY_FILE" "$dir/$CA_CERT_FILE"
-    if [ -n "$PASSPHRASE" ] && [ -z "${KULA_CA_PASSPHRASE:-}" ]; then
+    if [ -n "$protected" ] && [ -z "${KULA_CA_PASSPHRASE:-}" ]; then
         echo "openssl asks for the passphrase of the CA's key: twice for the new key, and once more to sign the CA's certificate with it." >&2
     fi
-    make_key "$TYPE" "$STAGE/$CA_KEY_FILE" "$PASSPHRASE"
+    make_key "$TYPE" "$STAGE/$CA_KEY_FILE" "$protected"
 
     # pathlen:0: it signs server certificates and no further CA.
     cat >"$TMP/ca.cnf" <<EOF
@@ -610,10 +751,10 @@ basicConstraints     = critical, CA:TRUE, pathlen:0
 keyUsage             = critical, keyCertSign, cRLSign
 subjectKeyIdentifier = hash
 EOF
-    [ -z "$permitted" ] || echo "nameConstraints      = critical, $permitted" >>"$TMP/ca.cnf"
+    [ -z "$permitted" ] || echo "nameConstraints      = critical, $(limits "$permitted")" >>"$TMP/ca.cnf"
 
     n=$(days "$CA_DAYS")
-    if [ -n "$PASSPHRASE" ]; then
+    if [ -n "$protected" ]; then
         if [ -n "${KULA_CA_PASSPHRASE:-}" ]; then
             passin=(-passin env:KULA_CA_PASSPHRASE)
             kind=$(kind_from openssl pkey -in "$STAGE/$CA_KEY_FILE" "${passin[@]}" -pubout)
@@ -628,7 +769,7 @@ EOF
     digest=$(digest_option "$kind")
     args=(-new -x509 -config "$TMP/ca.cnf" -key "$STAGE/$CA_KEY_FILE" -days "$n" -out "$STAGE/$CA_CERT_FILE")
     [ -z "$digest" ] || args+=("$digest")
-    if [ -n "$PASSPHRASE" ] && [ -z "${KULA_CA_PASSPHRASE:-}" ]; then
+    if [ -n "$protected" ] && [ -z "${KULA_CA_PASSPHRASE:-}" ]; then
         openssl req "${args[@]}" || die "no CA certificate was made"
     else
         quiet openssl req "${args[@]}" ${passin[@]+"${passin[@]}"} || die "no CA certificate was made"
@@ -636,17 +777,17 @@ EOF
     publish "$dir" 0600 "$CA_KEY_FILE"
     publish "$dir" 0644 "$CA_CERT_FILE"
 
-    printf 'A certificate authority, in %s:\n' "$dir"
+    headline 'A certificate authority, in %s:\n' "$dir"
     printf '  %-15s%s\n' "$CA_KEY_FILE" "its private key, $(kind_name "$kind")$([ -n "$PASSPHRASE" ] && echo ", protected by the passphrase" || echo ", NOT protected by a passphrase")"
     printf '  %-15s%s\n' "$CA_CERT_FILE" "its certificate"
-    printf '  believed for   %s\n' "$([ -n "$permitted" ] && echo "${permitted//permitted;/}" || echo "every name (no --permit)")"
-    printf '  valid until    %s\n' "$(openssl x509 -in "$dir/$CA_CERT_FILE" -noout -enddate | cut -d= -f2-)"
-    printf '  SHA-256        %s\n' "$(openssl x509 -in "$dir/$CA_CERT_FILE" -noout -fingerprint -sha256 | cut -d= -f2-)"
+    printf '  believed for   %s\n' "$believed"
+    printf '  valid until    %s\n' "$(openssl x509 -in "$RESULT/$CA_CERT_FILE" -noout -enddate | cut -d= -f2-)"
+    fingerprint "$RESULT/$CA_CERT_FILE"
     local concern
     concern=$(browsers_on_signature "$kind")
     [ -z "$concern" ] || warn "Kula serves what this CA signs, but $concern."
     [ -n "$permitted" ] || warn "without --permit this CA is believed for every site: guard its key all the more."
-    cat <<EOF
+    advice <<EOF
 
 Keep $CA_KEY_FILE in this one place, never on a host Kula monitors: whoever
 holds it makes certificates that your devices believe. Only $CA_CERT_FILE goes
@@ -665,13 +806,13 @@ cmd_csr() {
     [ -z "$NEW_KEY" ] || publish "$OUT" 0600 "$KEY_FILE"
     publish "$OUT" 0644 "$CSR_FILE"
 
-    printf 'A signing request, in %s:\n' "$OUT"
+    headline 'A signing request, in %s:\n' "$OUT"
     printf '  %-15s%s\n' "$KEY_FILE" "the private key, $(kind_name "$KIND")$([ -n "$NEW_KEY" ] || echo ", kept")"
     printf '  %-15s%s\n' "$CSR_FILE" "the request, for $SAN"
     local concern
     concern=$(browsers_on_key "$KIND")
     [ -z "$concern" ] || warn "Kula serves a certificate for this key, but $concern."
-    cat <<EOF
+    advice <<EOF
 
 Send $CSR_FILE to the CA, and nothing else: $KEY_FILE never leaves this host.
 With a CA made by this script, on the machine that keeps it:
@@ -705,7 +846,7 @@ cmd_sign() {
     sign_request "$csr"
     publish "$dir" 0644 "$CERT_FILE"
     signed_summary "$dir"
-    cat <<EOF
+    advice <<EOF
 
 It goes back to the Kula host, beside the key the request was made with:
 $PROG check <directory> there says whether the two belong together.
@@ -739,6 +880,75 @@ split_chain() {
         END { print n + 0 }' "$1")
 }
 
+# issued CERT ISSUER: whether the second certificate signed the first: not one
+# of another name, key or serial number, which versions of openssl tell apart
+# by different errors. What else it has to say of the two is not asked here.
+issued() {
+    local said
+    said=$(openssl verify -partial_chain -no_check_time -trusted "$2" "$1" 2>&1) || true
+    ! grep -Eq '^error (2|7|20|29|30|31) ' <<<"$said"
+}
+
+# judge_use TEXT KEY: what a client refuses in the use the server's
+# certificate is for, read in its -text, and who can read the key. Kula
+# presents it all the same.
+judge_use() {
+    local text=$1 key=$2 use
+    [[ $(sans_in_text <<<"$text") =~ (DNS|IP\ Address): ]] ||
+        hm "the certificate names no host in subjectAltName, and browsers ignore the common name."
+    use=$(extension "X509v3 Extended Key Usage" <<<"$text")
+    [ -z "$use" ] || [[ $use == *"TLS Web Server Authentication"* ]] ||
+        hm "the certificate is not one for a server, and every client refuses it: extendedKeyUsage has no serverAuth ($use)."
+    use=$(extension "X509v3 Key Usage" <<<"$text")
+    [ -z "$use" ] || [[ $use == *"Digital Signature"* ]] ||
+        hm "the certificate does not let its key sign, as TLS 1.3 has it do, and Chrome refuses it (ERR_SSL_KEY_USAGE_INCOMPATIBLE): keyUsage has no digitalSignature ($use)."
+    [[ $(extension "TLS Feature" <<<"$text") != *status_request* ]] ||
+        hm "the certificate demands a stapled OCSP answer (must-staple), which Kula does not send, and Firefox refuses it (MOZILLA_PKIX_ERROR_REQUIRED_TLS_FEATURE_MISSING)."
+    [[ $(extension "X509v3 Basic Constraints" <<<"$text") != *CA:TRUE* ]] ||
+        hm "the certificate is a CA's: a device that is told to trust it believes every certificate this key signs, for any site, and Firefox refuses it (MOZILLA_PKIX_ERROR_CA_CERT_USED_AS_END_ENTITY). Make one that is not (CA:FALSE), as \"$PROG selfsigned\" does."
+    [ -z "$(find -L "$key" -prune -perm -004)" ] ||
+        hm "the mode of $key lets every user of this host read the key: chmod o= $key"
+}
+
+# judge_dates FILE: whether the certificate is valid now, and for how long. It
+# is time to renew it when a fifth of its life is left, and 14 days at most.
+judge_dates() {
+    local from until now left
+    from=$(openssl x509 -in "$1" -noout -startdate)
+    until=$(openssl x509 -in "$1" -noout -enddate)
+    now=$(date +%s)
+    left=$((($(epoch "$until") - $(epoch "$from")) / 5))
+    [ "$left" -le 1209600 ] || left=1209600
+    if [ "$now" -lt "$(epoch "$from")" ]; then
+        hm "the certificate is not valid until ${from#*=}: Kula presents it, and every client refuses it."
+    elif [ "$now" -ge "$(epoch "$until")" ]; then
+        hm "the certificate has ended: Kula presents it, and every client refuses it."
+    elif [ $(($(epoch "$until") - now)) -lt "$left" ]; then
+        hm "the certificate ends soon, on ${until#*=}: renew it."
+    fi
+}
+
+# judge_issuer CERT TEXT: whether the file holds the certificate that issued
+# the server's, unless this host's own store leads to it. A server's
+# certificate alone is what a root may well have issued: only one that says
+# where its issuer is found, as those of public CAs do, is warned of.
+judge_issuer() {
+    local cert=$1 text=$2 issuer url i
+    issuer=$(openssl x509 -in "$TMP/chain.1" -noout -issuer -nameopt RFC2253)
+    issuer=${issuer#issuer=}
+    for ((i = 2; i <= CHAIN; i++)); do
+        ! issued "$TMP/chain.1" "$TMP/chain.$i" || return 0
+    done
+    ! openssl verify -untrusted "$cert" "$TMP/chain.1" >/dev/null 2>&1 || return 0
+    if [ "$CHAIN" -gt 1 ]; then
+        hm "no other certificate in $cert issued the server's: a client that does not have $issuer refuses it. Put that one after the server's certificate."
+        return 0
+    fi
+    url=$(sed -n '/^ *CA Issuers - URI:/{s///p;q;}' <<<"$text")
+    [ -z "$url" ] ||
+        hm "$cert holds the server's certificate alone: a client that does not have $issuer refuses it. Unless that is a root your devices trust, put it after the server's certificate, as in a CA's fullchain.pem (it is at $url)."
+}
+
 cmd_check() {
     [ ${#ARGS[@]} -le 2 ] || misuse "check takes a certificate and a key: $PROG check $CERT_FILE $KEY_FILE"
     local dir=${ARGS[0]:-$OUT} cert key
@@ -749,7 +959,7 @@ cmd_check() {
         cert=$dir
         key=${ARGS[1]:-$(dirname "$cert")/$KEY_FILE}
     fi
-    local refused=0 warned=0 i kind why concern signature subject issuer text file
+    local refused=0 warned=0 i kind why concern signature subject issuer text file leaf="" own=""
     no() { printf 'Refused: %s\n' "$*"; refused=1; }
     hm() { printf 'Warning: %s\n' "$*"; warned=1; }
 
@@ -798,13 +1008,10 @@ cmd_check() {
             printf '  signed with    %s, by %s\n' "$signature" "${issuer#issuer=}"
             concern=$(browsers_on_key "$kind")
             [ -z "$concern" ] || hm "$concern."
-            grep -q 'X509v3 Subject Alternative Name' <<<"$text" ||
-                hm "the certificate names no host in subjectAltName, and browsers ignore the common name."
-            if ! openssl x509 -in "$file" -noout -checkend 0 >/dev/null 2>&1; then
-                hm "the certificate has ended: Kula presents it, and every client refuses it."
-            elif ! openssl x509 -in "$file" -noout -checkend 2592000 >/dev/null 2>&1; then
-                hm "the certificate ends within 30 days."
-            fi
+            judge_use "$text" "$key"
+            judge_dates "$file"
+            leaf=$text
+            [ "${subject#subject=}" != "${issuer#issuer=}" ] || own=1
         fi
     done
 
@@ -816,6 +1023,8 @@ cmd_check() {
         else
             hm "the chain does not lead to $CA_DIR/$CA_CERT_FILE: $(grep -m 1 '^error' "$TMP/output" || head -n 1 "$TMP/output")"
         fi
+    elif [ -z "$own" ]; then
+        judge_issuer "$cert" "$leaf"
     fi
 
     if [ "$refused" -ne 0 ]; then
@@ -825,12 +1034,13 @@ cmd_check() {
     if [ "$warned" -ne 0 ]; then
         echo "Kula serves this pair, with the warnings above."
     else
-        echo "Kula serves this pair, and every browser accepts its key and signatures."
+        echo "Kula serves this pair, and nothing was found that a browser refuses, if it trusts the issuer."
     fi
 }
 
 # --- main ------------------------------------------------------------------
 
+require cat # all that the usage and the key types take
 [ $# -gt 0 ] || { usage; exit 2; }
 COMMAND=$1
 shift
@@ -849,6 +1059,7 @@ CN=""
 PASSPHRASE=1
 REUSE_KEY=""
 FORCE=""
+DRY_RUN=""
 
 value() { [ $# -ge 2 ] || misuse "$1 needs a value"; }
 while [ $# -gt 0 ]; do
@@ -863,6 +1074,7 @@ while [ $# -gt 0 ]; do
         --no-passphrase) PASSPHRASE=""; shift ;;
         --reuse-key) REUSE_KEY=1; shift ;;
         -f | --force) FORCE=1; shift ;;
+        --dry-run) DRY_RUN=1; shift ;;
         -h | --help) usage; exit 0 ;;
         --) shift; ARGS+=("$@"); break ;;
         -*) misuse "unknown option $1" ;;
@@ -884,7 +1096,7 @@ esac
 [ "$COMMAND" = ca ] || [ ${#PERMIT[@]} -eq 0 ] || misuse "--permit limits a CA: it belongs to \"$PROG ca\""
 [ -z "$REUSE_KEY" ] || [ -z "$FORCE" ] || misuse "--reuse-key keeps the key and --force replaces it: give one of them"
 
-command -v openssl >/dev/null 2>&1 || die "openssl is not installed"
+require "${TOOLS[@]}"
 
 TMP=$(mktemp -d)
 STAGE=""
