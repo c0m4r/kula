@@ -729,21 +729,53 @@ func authScanner(t *testing.T, target string) *Scanner {
 	return s
 }
 
-func TestLoginRateJudgesOnlyAnswers(t *testing.T) {
+// loginLimits answers failed logins as Kula does with limits of account
+// attempts for one name and address attempts in all; 0 is no limit.
+func loginLimits(t *testing.T, account, address int) *httptest.Server {
+	t.Helper()
+	var mu sync.Mutex
+	all, names := 0, map[string]int{}
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var creds struct{ Username string }
+		_ = json.NewDecoder(r.Body).Decode(&creds)
+		mu.Lock()
+		defer mu.Unlock()
+		if all++; address > 0 && all > address {
+			kmJSONError(w, "too many requests", http.StatusTooManyRequests)
+			return
+		}
+		if names[creds.Username]++; account > 0 && names[creds.Username] > account {
+			kmJSONError(w, "too many requests", http.StatusTooManyRequests)
+			return
+		}
+		kmJSONError(w, "invalid credentials", http.StatusUnauthorized)
+	}))
+	t.Cleanup(ts.Close)
+	return ts
+}
+
+// TestLoginRateJudgesBothLimiters: RATE-LOGIN fails when either of the login
+// limiters is gone, which the other one hid while one account was tried, and
+// judges nothing by answers that are no limiter's.
+func TestLoginRateJudgesBothLimiters(t *testing.T) {
 	cases := []struct {
 		name   string
 		target string
 		want   Status
+		detail string
 	}{
-		{"throttled", answerTarget(t, "/api/login", throttledAfter(5)).URL, StatusPass},
-		{"never throttled", answerTarget(t, "/api/login", always(http.StatusUnauthorized)).URL, StatusFail},
-		{"refused by origin", answerTarget(t, "/api/login", always(http.StatusForbidden)).URL, StatusError},
-		{"closed port", "http://" + closedAddress(t), StatusError},
-		{"hang-up", "http://" + hangUpListener(t, 0), StatusError},
+		{"both limits", loginLimits(t, 5, 15).URL, StatusPass, "for one account and for an address"},
+		{"address already spent", loginLimits(t, 5, 5).URL, StatusPass, "before the account's own limit could be told from it"},
+		{"no limit per address", loginLimits(t, 5, 0).URL, StatusFail, "16 failed logins from one address"},
+		{"no limit per account", loginLimits(t, 0, 15).URL, StatusFail, "6 failed logins for one account"},
+		{"no limit", loginLimits(t, 0, 0).URL, StatusFail, "one password can be tried on every account"},
+		{"refused by origin", answerTarget(t, "/api/login", always(http.StatusForbidden)).URL, StatusError, "neither rate-limited"},
+		{"closed port", "http://" + closedAddress(t), StatusError, "every login attempt failed"},
+		{"hang-up", "http://" + hangUpListener(t, 0), StatusError, "every login attempt failed"},
 	}
 	for _, c := range cases {
-		if f, _ := byID(runLoginRateCheck(authScanner(t, c.target)), "RATE-LOGIN"); f.Status != c.want {
-			t.Errorf("%s: RATE-LOGIN = %s %q | %q, want %s", c.name, f.Status, f.Detail, f.Evidence, c.want)
+		if f, _ := byID(runLoginRateCheck(authScanner(t, c.target)), "RATE-LOGIN"); f.Status != c.want || !strings.Contains(f.Detail, c.detail) {
+			t.Errorf("%s: RATE-LOGIN = %s %q | %q, want %s saying %q", c.name, f.Status, f.Detail, f.Evidence, c.want, c.detail)
 		}
 	}
 }

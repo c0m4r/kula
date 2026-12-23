@@ -1409,8 +1409,10 @@ func allChecks() []check {
 	//	FUZZ-BODY: malformed bodies, stopping at a 429            <= 6
 	//	                                                            10 of 15
 	//
-	// Then the two that exhaust the limiter on purpose: RATE-LOGIN sends 8
-	// for one account, 5 reach the handler and 3 are refused 429 (its PASS);
+	// Then the two that exhaust the limiters on purpose. RATE-LOGIN tries one
+	// account until a 429, the sixth attempt at the latest, and then a new
+	// name each time until a 429, which only the address's limiter gives: at
+	// once here, where the 15 are spent, and within 16 when it runs alone.
 	// BYPASS-XFF's 12 then all find the address spent (its PASS, with
 	// trust_proxy off; with it on each names an address of its own and
 	// reaches the handler, its WARN). FUZZ-LIVENESS, which needs no login,
@@ -1424,8 +1426,8 @@ func allChecks() []check {
 	// Transfer-Encodings) and one reaches the limiter, three at most on
 	// another server. That is 13 attempts, 15 at most, before RATE-LOGIN:
 	// FUZZ-BODY's six still reach the parser (attempts 7 to 12), AUTH-006 and
-	// INPUT-AGG are not throttled, RATE-LOGIN still meets a 429 within its 8,
-	// and BYPASS-XFF's 12 are all still refused.
+	// INPUT-AGG are not throttled, RATE-LOGIN still meets its two 429s, and
+	// BYPASS-XFF's 12 are all still refused.
 	checks = append(checks, fuzzChecks()...)
 	// RATE-CHAT exhausts the AI chat limiter, so it runs after FUZZ-BODY,
 	// which sends the chat a few bodies of its own.

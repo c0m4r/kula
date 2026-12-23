@@ -199,7 +199,7 @@ var catalog = []catalogEntry{
 	{"RATE-OLLAMA", "rate", ModeAggressive, "Ollama rate limiting",
 		"A burst of Ollama requests starts answering 429."},
 	{"RATE-LOGIN", "rate", ModeAggressive, "Login brute-force rate limiting",
-		"A burst of failed logins starts answering 429 (locks out login from this address for about five minutes)."},
+		"Failed logins start answering 429, for one account and for an address that names a new account each time (locks out login from this address for about five minutes)."},
 	{"RATE-CHAT", "rate", ModeAggressive, "AI chat rate limiting",
 		"Chat requests past ten a minute from one address are answered 429; no body sent decodes, so no chat starts."},
 

@@ -104,40 +104,70 @@ func (t *tally) String() string {
 	return strings.Join(parts, ", ")
 }
 
-// runLoginRateCheck fires a burst of bad logins from this IP and expects the
-// rate limiter to start answering 429. NOTE: this locks out login from the
-// scanner's IP for ~5 minutes. SKIP when auth is disabled: there is no login
-// endpoint to throttle. A 429 is the pass; every attempt reaching the
-// credential check (401) is the finding; anything else says nothing of the
-// limiter and leaves the check an ERROR.
+// Kula's login limits in five minutes (internal/web/auth.go): attempts for one
+// account from one address (loginUserAttemptLimit), and attempts from one
+// address whatever the account (loginIPAttemptLimit).
+const (
+	loginAccountLimit = 5
+	loginAddressLimit = 15
+)
+
+// runLoginRateCheck expects both of Kula's login limiters to answer 429: the
+// account's, to more failed logins for one name than it allows, and then the
+// address's, to logins that each name another account, which no account's
+// limiter refuses. Tried with one name alone, either limiter would answer for
+// the other. NOTE: this locks out login from the scanner's IP for ~5 minutes.
+// SKIP when auth is disabled: there is no login endpoint to throttle. Every
+// attempt of a burst reaching the credential check (401) is the finding;
+// anything else but a 429 says nothing of the limiter and leaves the check an
+// ERROR.
 func runLoginRateCheck(s *Scanner) []Finding {
 	if !s.authEnabled {
 		return []Finding{finding("RATE-LOGIN", SevInfo, StatusSkip,
 			"auth is disabled; the instance has no login endpoint to brute-force.")}
 	}
-	const burst = 8
-	var t tally
-	for i := 0; i < burst && s.ctx.Err() == nil; i++ {
-		t.add(s.loginRaw("ratelimit-probe", "wrong-"+randToken(4)))
+	// attempt sends up to n failed logins, as name says, until one is refused.
+	attempt := func(n int, name func() string) (t tally) {
+		for i := 0; i < n && t.statuses[http.StatusTooManyRequests] == 0 && s.ctx.Err() == nil; i++ {
+			t.add(s.loginRaw(name(), "wrong-"+randToken(4)))
+		}
+		return t
 	}
-	limited, reached := t.statuses[http.StatusTooManyRequests], t.statuses[http.StatusUnauthorized]
+	one := "ratelimit-probe-" + randToken(4)
+	account := attempt(loginAccountLimit+1, func() string { return one })
+	address := attempt(loginAddressLimit+1, func() string { return "ratelimit-probe-" + randToken(8) })
+
+	limited := func(t tally) bool { return t.statuses[http.StatusTooManyRequests] > 0 }
+	unlimited := func(t tally, n int) bool { return t.statuses[http.StatusUnauthorized] == n }
+	evidence := fmt.Sprintf("one account: %s | a new account each: %s", &account, &address)
+	var missing []string
+	if unlimited(account, loginAccountLimit+1) {
+		missing = append(missing, fmt.Sprintf("%d failed logins for one account were never rate-limited, so its password can be guessed (Kula allows %d)", account.total, loginAccountLimit))
+	}
+	if unlimited(address, loginAddressLimit+1) {
+		missing = append(missing, fmt.Sprintf("%d failed logins from one address, each for another account, were never rate-limited, so one password can be tried on every account (Kula allows %d)", address.total, loginAddressLimit))
+	}
 	switch {
-	case limited > 0:
-		return []Finding{finding("RATE-LOGIN", SevHigh, StatusPass,
-			"the login endpoint starts returning 429 within a burst of failed attempts (brute force is throttled).").
-			withEvidence("%d/%d attempts were rate-limited: %s", limited, burst, &t)}
-	case reached == burst:
-		return []Finding{finding("RATE-LOGIN", SevHigh, StatusFail,
-			"a burst of failed logins was never rate-limited; the login endpoint is brute-forceable.").
-			withEvidence("0/%d attempts returned 429: %s", burst, &t).
-			withRemediation("Confirm the per-IP/per-username login limiter is active (see web auth RateLimiter).")}
-	case t.failed == t.total:
+	case len(missing) > 0:
+		return []Finding{finding("RATE-LOGIN", SevHigh, StatusFail, strings.Join(missing, "; ")+".").
+			withEvidence("%s", evidence).
+			withRemediation("Confirm that both login limiters are active, the one per account and the one per address (see web auth RateLimiter).")}
+	case limited(account) && limited(address):
+		detail := "failed logins are throttled with 429, for one account and for an address that names a new account each time."
+		if address.total == 1 {
+			// The address's attempts were spent, so either limiter may have
+			// refused the one account.
+			detail = "failed logins are throttled with 429, whatever account they name: the address's limit holds. " +
+				"It was reached before the account's own limit could be told from it; five minutes after the last login, -only RATE-LOGIN judges both."
+		}
+		return []Finding{finding("RATE-LOGIN", SevHigh, StatusPass, detail).withEvidence("%s", evidence)}
+	case account.failed+address.failed == account.total+address.total:
 		return []Finding{finding("RATE-LOGIN", SevInfo, StatusError,
-			fmt.Sprintf("every login attempt of the burst failed, so the limiter was not exercised: %v", t.firstErr))}
+			fmt.Sprintf("every login attempt failed, so the limiters were not exercised: %v", account.firstErr))}
 	default:
 		return []Finding{finding("RATE-LOGIN", SevInfo, StatusError,
-			fmt.Sprintf("no attempt was rate-limited, but only %d of %d reached the credential check (HTTP 401), so the burst says nothing of the limiter.", reached, burst)).
-			withEvidence("%s", &t)}
+			"a burst was neither rate-limited nor wholly answered by the credential check (HTTP 401), so it says nothing of its limiter.").
+			withEvidence("%s", evidence)}
 	}
 }
 

@@ -56,9 +56,10 @@ func TestAggressiveFuzzRunKeepsTheLoginBudget(t *testing.T) {
 	for _, c := range []struct {
 		originCheck bool
 		admitted    int // login attempts the address limiter admitted before RATE-LOGIN
+		rate        int // RATE-LOGIN's: one account until a 429, then one new name
 	}{
-		{true, 10},
-		{false, 13},
+		{true, 10, 5 + 1 + 1},
+		{false, 13, 2 + 1 + 1},
 	} {
 		m := newKulaMock(true, false)
 		m.noOriginCheck = !c.originCheck
@@ -71,14 +72,17 @@ func TestAggressiveFuzzRunKeepsTheLoginBudget(t *testing.T) {
 		if f, _ := byID(findings, "FUZZ-BODY"); !strings.Contains(f.Detail, "login: 6 planned, 6 sent: 6 reached its body parser") {
 			t.Errorf("origin check %v: FUZZ-BODY's login bodies did not all reach the parser: %s", c.originCheck, f.Detail)
 		}
-		// RATE-LOGIN's 8 and BYPASS-XFF's 12 come last; the limiter admits
-		// 15 in all.
+		if f, _ := byID(findings, "RATE-LOGIN"); !strings.Contains(f.Detail, "before the account's own limit could be told from it") {
+			t.Errorf("origin check %v: RATE-LOGIN claims to have judged the account's limiter: %s", c.originCheck, f.Detail)
+		}
+		// RATE-LOGIN's and BYPASS-XFF's 12 come last; the limiter admits 15
+		// in all.
 		m.mu.Lock()
 		statuses := append([]int(nil), m.loginStatuses...)
 		m.mu.Unlock()
-		if len(statuses) != c.admitted+8+12 {
-			t.Fatalf("origin check %v: %d login attempts, want %d before RATE-LOGIN and its 8 and BYPASS-XFF's 12: %v",
-				c.originCheck, len(statuses), c.admitted, statuses)
+		if len(statuses) != c.admitted+c.rate+12 {
+			t.Fatalf("origin check %v: %d login attempts, want %d before RATE-LOGIN, its %d and BYPASS-XFF's 12: %v",
+				c.originCheck, len(statuses), c.admitted, c.rate, statuses)
 		}
 		admitted := 0
 		for _, st := range statuses {
