@@ -539,8 +539,8 @@ Flags:
                       %s
   -fail-on string     min FAIL severity for non-zero exit: info|low|medium|high|critical (default high)
   -format string      report format: text|json|junit|sarif (default text)
-  -o FILE             write the -format report to FILE (created with mode 0600); stdout
-                      then gets the text report
+  -o FILE             write the -format report to FILE (created with mode 0600; not through
+                      a symbolic link to a file); stdout then gets the text report
   -json               emit findings as JSON (the same as -format json)
   -no-color           disable ANSI colors
   -v                  log each request and its response status to stderr

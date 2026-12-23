@@ -114,7 +114,7 @@ misplaced `-expect` cannot pass unread.
 |------|---------|
 | `-format F` | Report format: `text` (default), `json`, `junit`, `sarif`. |
 | `-json` | The same as `-format json`; conflicts with any other `-format`. |
-| `-o FILE` | Write the `-format` report to `FILE`; stdout then gets the text report. |
+| `-o FILE` | Write the `-format` report to `FILE`, not through a symbolic link to a file; stdout then gets the text report. |
 | `-no-color` | No ANSI colors. Colors are also off when stdout is not a terminal or `NO_COLOR` is set. |
 | `-v` | Log each request and its response status to stderr. |
 | `-list` | Print the catalog of finding IDs and exit. |
@@ -380,7 +380,10 @@ without results carries none.
 **`-o FILE`** writes the `-format` report to the file and the text report to stdout, so a CI job
 keeps a readable log and an artifact from one run. The file is opened before the scan starts (an
 unwritable path fails at once, exit 2) and created with mode 0600, since the report maps the
-target's weak spots; an existing file keeps its mode.
+target's weak spots; an existing file keeps its mode. A symbolic link at that path is refused
+when it leads to a file, or to none yet: in a directory others can write to, it may be there to
+have the report replace a file of yours. `/dev/stdout`, `/dev/stderr`, `/dev/fd/N` and a link to
+a device or a pipe work.
 
 ## What it checks
 

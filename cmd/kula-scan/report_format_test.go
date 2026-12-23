@@ -173,6 +173,49 @@ func TestUnwritableOutputFailsBeforeTheScan(t *testing.T) {
 	}
 }
 
+// TestOutputFileIsNotWrittenThroughALink: a symbolic link at -o's path, which
+// another user of the directory may have put there, is refused when it leads to
+// a file or would create one, and what it leads to is untouched. A plain file
+// is replaced, a link to a device is written to.
+func TestOutputFileIsNotWrittenThroughALink(t *testing.T) {
+	dir := t.TempDir()
+	kept, link := filepath.Join(dir, "kept"), filepath.Join(dir, "link")
+	missing, dangling := filepath.Join(dir, "missing"), filepath.Join(dir, "dangling")
+	device := filepath.Join(dir, "device")
+	if err := os.WriteFile(kept, []byte("something longer than the report"), 0o640); err != nil {
+		t.Fatal(err)
+	}
+	for name, target := range map[string]string{link: kept, dangling: missing, device: os.DevNull} {
+		if err := os.Symlink(target, name); err != nil {
+			t.Skipf("no symbolic links here: %v", err)
+		}
+	}
+	for _, path := range []string{link, dangling} {
+		if file, err := createReportFile(path); err == nil || !strings.Contains(err.Error(), "symbolic link") {
+			t.Errorf("createReportFile(%s) = %v, %v; want it refused as a link", filepath.Base(path), file, err)
+		}
+	}
+	if data, err := os.ReadFile(kept); err != nil || string(data) != "something longer than the report" {
+		t.Errorf("the file behind the link now holds %q (%v)", data, err)
+	}
+	if _, err := os.Lstat(missing); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("the dangling link had its file created: %v", err)
+	}
+	for _, path := range []string{kept, device} {
+		file, err := createReportFile(path)
+		if err != nil {
+			t.Fatalf("createReportFile(%s): %v", filepath.Base(path), err)
+		}
+		if _, err := file.WriteString("report"); err != nil {
+			t.Error(err)
+		}
+		_ = file.Close()
+	}
+	if data, _ := os.ReadFile(kept); string(data) != "report" {
+		t.Errorf("the replaced file holds %q", data)
+	}
+}
+
 // failingWriter refuses every write.
 type failingWriter struct{}
 

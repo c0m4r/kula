@@ -1,9 +1,12 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 )
@@ -86,9 +89,57 @@ func (e *errWriter) Write(p []byte) (int, error) {
 // createReportFile creates or truncates the -o file. The scan opens it before
 // it starts, so a path that cannot be written fails at once instead of after
 // the scan. A new file is readable by its owner alone, as the report maps the
-// target's weak spots; an existing one keeps its mode.
+// target's weak spots; an existing one keeps its mode. A symbolic link to a
+// file is refused: another user who can write to the directory may have put it
+// there, to have the report replace a file of the operator's. One that leads
+// to a device or a pipe loses nothing, and a link that stands for one of the
+// scanner's own descriptors is the operator's redirection.
 func createReportFile(path string) (*os.File, error) {
-	return os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
+	if ownDescriptor(path) {
+		return os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
+	}
+	// O_EXCL creates nothing through a link.
+	file, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if !errors.Is(err, fs.ErrExist) {
+		return file, err
+	}
+	// Opened before it is looked at, and emptied only after, so that nothing
+	// put in its place in between is.
+	link := &fs.PathError{Op: "open", Path: path, Err: errors.New("a symbolic link to a file: name the file itself")}
+	file, err = os.OpenFile(path, os.O_WRONLY, 0)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, link
+	}
+	if err != nil {
+		return nil, err
+	}
+	opened, err := file.Stat()
+	if err == nil && opened.Mode().IsRegular() {
+		var named fs.FileInfo
+		if named, err = os.Lstat(path); err == nil && !os.SameFile(opened, named) {
+			err = link
+		}
+		if err == nil {
+			err = file.Truncate(0)
+		}
+	}
+	if err != nil {
+		_ = file.Close()
+		return nil, err
+	}
+	return file, nil
+}
+
+// ownDescriptor reports whether path names a descriptor of the scanner's own,
+// as -o /dev/stderr and -o /dev/fd/3 do.
+func ownDescriptor(path string) bool {
+	switch path = filepath.Clean(path); filepath.Dir(path) {
+	case "/dev":
+		return path == "/dev/stdout" || path == "/dev/stderr"
+	case "/dev/fd", "/proc/self/fd":
+		return true
+	}
+	return false
 }
 
 // writeReportFile writes the report to the -o file in format, never colored,
