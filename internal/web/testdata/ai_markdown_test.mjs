@@ -517,6 +517,15 @@ check('random markdown-like input renders well-formed markup', (render) => {
 
 const LIMIT = 32 * 1024; // AI_MAX_ANSWER: the longest answer the panel shows
 const BUDGET_MS = 50;
+/**
+ * cpuMs returns the CPU time this process has used. The budget is of that and
+ * not of time gone by: the tests of other packages run at the same time, and
+ * on a busy machine the renderer mostly waits for its turn.
+ */
+const cpuMs = () => {
+    const { user, system } = process.cpuUsage();
+    return (user + system) / 1000;
+};
 /** fill returns LIMIT characters: prefix, unit repeated, suffix. */
 const fill = (unit, prefix = '', suffix = '') => {
     const room = LIMIT - prefix.length - suffix.length;
@@ -605,16 +614,16 @@ const ADVERSARIAL = {
     'entities': fill('&<>"\''),
 };
 
-check('rendering 32 KiB of dense or adversarial input stays well under 50 ms', (render, renderMarkdown) => {
+check('rendering 32 KiB of dense or adversarial input stays well under 50 ms of CPU time', (render, renderMarkdown) => {
     for (const [name, text] of Object.entries(ADVERSARIAL)) {
         assert.ok(text.length <= LIMIT && text.length > LIMIT / 2, `${name}: ${text.length} characters`);
         render(text); // checks the markup, and warms up
         let best = Infinity;
         for (let run = 0; run < 3; run++) {
-            const start = performance.now();
+            const start = cpuMs();
             renderMarkdown(text);
-            best = Math.min(best, performance.now() - start);
+            best = Math.min(best, cpuMs() - start);
         }
-        assert.ok(best < BUDGET_MS, `${name}: ${best.toFixed(1)} ms`);
+        assert.ok(best < BUDGET_MS, `${name}: ${best.toFixed(1)} ms of CPU time`);
     }
 });

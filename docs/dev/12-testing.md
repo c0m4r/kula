@@ -228,7 +228,7 @@ for each failure, and the chart CSV of `ai-chart-csv.js` (row times, mean and ma
 `TestAIMarkdownFrontend` runs [`ai_markdown_test.mjs`](../../internal/web/testdata/ai_markdown_test.mjs)
 on both the source and the served, minified `ai-markdown.js`: code blocks stay verbatim, every
 output passes an allowlist of tags and attributes, and 32 KiB adversarial inputs render within a
-time budget.
+budget of CPU time, which a busy CI runner does not use up.
 `TestHistoryResponsesMatchDashboardContract` (storage) checks the `/api/history` contract from
 both sides. It queries real stores the way the dashboard does (unaligned millisecond bounds and
 its point budget): raw and 2s-bucketed five-minute views, a right-edge clip, an outage, an empty
