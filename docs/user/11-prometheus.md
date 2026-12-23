@@ -149,6 +149,10 @@ neither, and in a container that does not mount them, see
 **Self (Kula's own usage):** `kula_self_cpu_percent`, `kula_self_memory_rss_bytes`,
 `kula_self_open_fds`.
 
+**HTTPS (with [`web.tls`](04-configuration.md#webtls) on):**
+`kula_tls_certificate_expiry_timestamp_seconds`, when the certificate Kula presents ends, as a
+Unix time ([an alert on it](17-https.md#when-the-certificate-ends)).
+
 **Applications (when enabled):**
 
 - **nginx:** `kula_nginx_active_connections`, `kula_nginx_{reading,writing,waiting}`,

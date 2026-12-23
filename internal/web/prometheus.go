@@ -688,6 +688,13 @@ func (s *Server) handleMetrics(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	// ---- Kula's HTTPS certificate ------------------------------------------
+	if s.certs != nil {
+		gauge("kula_tls_certificate_expiry_timestamp_seconds",
+			"End of the certificate Kula's HTTPS listener presents, as a Unix time in seconds.",
+			host, float64(s.certs.leaf().NotAfter.Unix()))
+	}
+
 	// ---- Kula self-metrics -------------------------------------------------
 	gauge("kula_self_cpu_percent",
 		"Kula process CPU usage percentage.",

@@ -2,6 +2,8 @@ package web
 
 import (
 	"cmp"
+	"crypto/tls"
+	"crypto/x509"
 	"math"
 	"net/http"
 	"net/http/httptest"
@@ -234,8 +236,13 @@ func TestEveryMetricReportsItsField(t *testing.T) {
 	if err := store.WriteSample(sample); err != nil {
 		t.Fatal(err)
 	}
+	srv := newTestServer(t, store)
+	ends := time.Date(2031, 2, 3, 12, 0, 0, 0, time.UTC)
+	srv.certs = &certStore{}
+	srv.certs.cert.Store(&tls.Certificate{Leaf: &x509.Certificate{NotAfter: ends}})
+	fieldOf[strconv.FormatInt(ends.Unix(), 10)] = "x509.Certificate.NotAfter"
 	w := httptest.NewRecorder()
-	newTestServer(t, store).handleMetrics(w, httptest.NewRequest(http.MethodGet, "/metrics", nil))
+	srv.handleMetrics(w, httptest.NewRequest(http.MethodGet, "/metrics", nil))
 	checkExposition(t, w.Body.String())
 
 	listed, err := os.ReadFile("testdata/metrics.txt")

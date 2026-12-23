@@ -82,7 +82,8 @@ handlers run. Config loading refuses `web.tls` with `web.unix_socket` (`validate
   `refresh`, which at most once per `certCheckInterval` (10 s) stats both files and loads the pair
   again when either differs from the last load (`fileStamp`: the same file per `os.SameFile`,
   size, modification time and ctime, so a `chmod` or `chown` counts) or when that load failed.
-  No goroutine watches the files. The certificate in use is an `atomic.Pointer`; a handshake that
+  `check` makes the same look every five minutes for when nobody connects, from `housekeep`, which
+  also drops expired sessions. The certificate in use is an `atomic.Pointer`; a handshake that
   finds another one looking (`TryLock`) presents it without waiting. The files are stamped before
   they are read, so one replaced during a load is loaded again at the next look. A failed load
   (`loadCertificate`: unreadable, over 1 MiB, not matching, or `weakChain`) keeps the certificate
@@ -98,13 +99,19 @@ handlers run. Config loading refuses `web.tls` with `web.unix_socket` (`validate
   SHA-256 fingerprint is …`. A pair it cannot make logs `Warning: the self-signed TLS
   certificate could not be replaced (<why>): …` once per distinct error, and is tried again at
   each look.
+- **The certificate's end.** `check` then judges the dates of the certificate in use
+  (`dateWarning`): outside them, or with less than a fifth of its lifetime left and 14 days at most
+  (`endsSoon`, the rule of `kula-cert.sh check`), it logs `Security Warning: the TLS certificate …`.
+  `Listen` and a reload judge them too. `newDateWarning` keeps the last warning, so each is logged
+  once per process and certificate. `/metrics` reports the end as
+  `kula_tls_certificate_expiry_timestamp_seconds`.
 - **Error log.** `httpSrv.ErrorLog` writes through `serverErrorLog`, which drops lines starting
   `http: TLS handshake error` or `http2: server: error reading preface` (a connection that
   agreed on HTTP/2 and sent something else) unless `web.logging` is enabled at level `debug`,
   and passes every other server error.
 - **Log lines.** At startup `TLS 1.3 only, with the certificate for <names>, <key>, issued by
   "<CN>" | self-signed, valid until <date>` (`describeCertificate`), a `Security Warning` when
-  the certificate is outside its dates (`validityWarning`), and
+  the certificate is outside its dates or near its end (`dateWarning`), and
   `Web UI listening on https://<address><base_path>` per listener. With Kula's own certificate,
   `Made a self-signed TLS certificate: <reason>` before them when this start made one, and at
   every start a `Security Note` with the certificate's path, the two names it carries and its

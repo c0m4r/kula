@@ -345,9 +345,10 @@ self-signed certificate, a CA's certificate or Docker:
   client that supports one, and HTTP/2. No setting enables TLS 1.2, a cipher suite or a key
   exchange; a client that needs one is refused (see
   [Protocol and clients](17-https.md#protocol-and-clients)).
-- **Renewal without a restart:** at a handshake, at most once every 10 seconds, Kula looks at
-  both files and loads them again when they changed. A pair it cannot load leaves the
-  certificate in use and is logged. Keep both files, and nothing else, in a directory of their
+- **Renewal without a restart:** at a handshake, at most once every 10 seconds, and every five
+  minutes without one, Kula looks at both files and loads them again when they changed. A pair it
+  cannot load leaves the certificate in use and is logged, and so is a certificate
+  [near its end](17-https.md#when-the-certificate-ends). Keep both files, and nothing else, in a directory of their
   own, readable by Kula's user: the sandbox opens that directory for reading, which lets Kula
   read a file renamed into it ([why](17-https.md#renewal-without-a-restart)).
 - **The session cookie's `Secure` flag** follows by itself; `trust_proxy` is only for a proxy

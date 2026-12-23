@@ -198,8 +198,8 @@ and every later start the last two lines, with the same fingerprint.
 browser warns again. So Kula keeps the one it has and makes a new one only:
 
 - when there is none, or the one kept cannot be loaded;
-- 30 days before it ends, also while Kula keeps running: at the first connection after that
-  point, without a restart;
+- 30 days before it ends, also while Kula keeps running: within five minutes of that point,
+  without a restart;
 - when the host's clock is set back, while Kula runs, to before the certificate begins: Kula
   made it while the clock was ahead, and clients refuse it until its start comes round;
 - when the one kept names more than `kula.local` and `localhost`: one made by an earlier
@@ -395,8 +395,9 @@ browsers make of its key and signatures. It also warns of what Kula serves witho
 - a certificate without a host name in `subjectAltName`, one that is not for a server, one whose
   key may not sign, and one that demands OCSP stapling (must-staple);
 - a certificate that is a CA's: a device that trusts it believes everything its key signs;
-- a key file that every user of the host can read;
-- an end that is near: a fifth of the lifetime left, and 14 days at most.
+- a key file that every user of the host can read.
+
+And it warns of an end that is near, by the rule of [Kula's own log](#when-the-certificate-ends).
 
 `kula-cert.sh types` lists the key types, and the script without arguments its usage.
 
@@ -519,7 +520,8 @@ then accepted without a warning.
    ```
 
 Kula does not renew a certificate you made: make the next one before this one ends, and replace
-the files; Kula presents it [without a restart](#renewal-without-a-restart).
+the files; Kula presents it [without a restart](#renewal-without-a-restart). Its log
+[warns when the end is near](#when-the-certificate-ends).
 
 ## Your own certificate authority
 
@@ -710,7 +712,7 @@ as [certbot](#lets-encrypt-with-certbot) does all of this without a CSR by hand.
 ## Renewal without a restart
 
 When a client connects, Kula looks at the two files, at most once every 10 seconds, and loads
-them again when they changed. A renewed certificate is presented to new connections within
+them again when they changed. When nobody connects, it looks every five minutes. A renewed certificate is presented to new connections within
 about 10 seconds; connections already open keep the one they started with. The log says
 `TLS certificate reloaded: for …`. A copy of the certificate already in use is loaded without
 a log line.
@@ -734,6 +736,30 @@ and every file in it and below it becomes readable to Kula: keep nothing there b
 certificate and its key. In a refused directory only the two files as they are at startup are
 readable, and Kula logs a `Warning: sandbox: …` saying so: a file rewritten in place is still
 read, one renamed into place only after a restart.
+
+## When the certificate ends
+
+Clients refuse a certificate that has ended, and with [HSTS](#hsts) a browser offers no way past
+the error. Kula looks at the date every five minutes and logs a warning when a fifth of the
+certificate's lifetime is left, 14 days at most, and another when it has ended:
+
+```
+Security Warning: the TLS certificate ends on 2027-06-01. Unless it is renewed, clients will refuse it from then on.
+Security Warning: the TLS certificate is not valid now: it expired on 2027-06-01. Clients will refuse it.
+```
+
+Each is logged once, and again at a restart. A certificate renewed in time brings neither: if you
+see the first line, the renewal did not run, or its files did not reach Kula.
+
+For an alert, [`/metrics`](11-prometheus.md) has the end of the certificate in use as
+`kula_tls_certificate_expiry_timestamp_seconds`:
+
+```yaml
+- alert: KulaCertificateEnds
+  expr: kula_tls_certificate_expiry_timestamp_seconds - time() < 7 * 86400
+```
+
+Prometheus cannot scrape Kula over HTTPS once the certificate has ended, so alert before that.
 
 ## Let's Encrypt with certbot
 

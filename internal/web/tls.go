@@ -291,6 +291,27 @@ func validityWarning(leaf *x509.Certificate, now time.Time) string {
 	return ""
 }
 
+// endsSoon reports whether leaf should have been renewed by now: a fifth of
+// its lifetime is left, and 14 days at most. In days alone, a certificate
+// made for six would be late from its first. `kula-cert.sh check` goes by the
+// same rule.
+func endsSoon(leaf *x509.Certificate, now time.Time) bool {
+	left := leaf.NotAfter.Sub(now)
+	return left < 14*24*time.Hour && left < leaf.NotAfter.Sub(leaf.NotBefore)/5
+}
+
+// dateWarning says what a log line about leaf adds for its dates at now: that
+// it is outside them, or about to be. It returns "" when neither is so.
+func dateWarning(leaf *x509.Certificate, now time.Time) string {
+	if invalid := validityWarning(leaf, now); invalid != "" {
+		return "is not valid now: " + invalid + ". Clients will refuse it."
+	}
+	if endsSoon(leaf, now) {
+		return "ends on " + leaf.NotAfter.Format("2006-01-02") + ". Unless it is renewed, clients will refuse it from then on."
+	}
+	return ""
+}
+
 // fileStamp is what tells a replaced or rewritten file from the one seen
 // before, without reading it.
 type fileStamp struct {
@@ -329,11 +350,11 @@ var certCheckInterval = 10 * time.Second
 // certStore holds the certificate the listener presents and replaces it when
 // its files change, so a renewal needs no restart.
 //
-// A handshake looks at the files, at most once in every interval: no
-// goroutine watches them. A pair that cannot be loaded (a certificate and a
-// key replaced one after the other do not match in between) leaves the
-// certificate in use where it is, is logged once, and is tried again at each
-// look until it loads.
+// A handshake looks at the files, at most once in every interval, and so does
+// the server's housekeeping (check), for when nobody connects. A pair that
+// cannot be loaded (a certificate and a key replaced one after the other do
+// not match in between) leaves the certificate in use where it is, is logged
+// once, and is tried again at each look until it loads.
 type certStore struct {
 	certPath, keyPath string
 	every             time.Duration
@@ -351,6 +372,7 @@ type certStore struct {
 	keyFile    fileStamp
 	failure    string // why the last load failed, "" when it did not
 	ownFailure string // why the self-signed certificate was not replaced
+	dates      string // the last dateWarning, "" when there was nothing to say
 }
 
 // newCertStore loads the pair, or returns why Kula cannot serve HTTPS.
@@ -385,6 +407,30 @@ func (c *certStore) chain() []*x509.Certificate {
 	// They parsed when the pair was loaded.
 	chain, _ := chainOf(c.cert.Load())
 	return chain
+}
+
+// check looks at the files as a handshake does, and then at the dates of the
+// certificate in use: it can end while Kula runs, and clients that refuse it
+// tell their user, not Kula.
+func (c *certStore) check(now time.Time) {
+	c.refresh(now)
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if warning := c.newDateWarning(now); warning != "" {
+		log.Printf("Security Warning: the TLS certificate %s", warning)
+	}
+}
+
+// newDateWarning returns the dateWarning of the certificate in use, or "" when
+// it is the one returned last: each is logged once. The caller holds mu, or is
+// Listen, before anything is served.
+func (c *certStore) newDateWarning(now time.Time) string {
+	warning := dateWarning(c.leaf(), now)
+	if warning == c.dates {
+		return ""
+	}
+	c.dates = warning
+	return warning
 }
 
 // refresh loads the pair again when its files changed since the last load,
@@ -445,8 +491,9 @@ func (c *certStore) refresh(now time.Time) {
 	if c.own != nil {
 		log.Printf("Security Note: Kula made a new self-signed certificate, which browsers warn about again: its SHA-256 fingerprint is %s", fingerprint(cert.Leaf))
 	}
-	if warning := validityWarning(cert.Leaf, now); warning != "" {
-		log.Printf("Warning: the reloaded TLS certificate is not valid now: %s. Clients will refuse it.", warning)
+	c.dates = "" // of the certificate before
+	if warning := c.newDateWarning(now); warning != "" {
+		log.Printf("Warning: the reloaded TLS certificate %s", warning)
 	}
 	if refusal := browserRefusal(c.chain()); refusal != "" {
 		log.Printf("Warning: not every browser opens the dashboard with the reloaded TLS certificate: %s. %s", refusal, browserAdvice)

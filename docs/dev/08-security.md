@@ -51,7 +51,7 @@ wire.
 - **Bearer token** accepted in the `Authorization` header wherever the cookie is
   (`authenticatedSessionToken`, cookie first): protected routes, `/ws`, `/api/auth/status`;
   `/api/logout` revokes both. CSRF tokens are checked only for cookie sessions.
-- A **cleanup goroutine** purges expired sessions every 5 minutes.
+- **Housekeeping** (`Server.housekeep`) purges expired sessions every 5 minutes.
 - **Cookie flags:** `HttpOnly`, `SameSite=Strict`, and `Secure` (conditional on TLS, i.e.
   [`web.tls`](#https-webtls), or trusted `X-Forwarded-Proto: https`). With `allowed_origins`,
   cookies switch to `SameSite=None; Secure`.
@@ -169,7 +169,8 @@ settings.
   hang the start) and a file over 1 MiB (`maxPEMFile`) are refused before parsing. A reload
   applies the same checks and keeps the old certificate.
 - **Dates are not enforced.** A certificate outside its validity dates is presented, with a
-  `Security Warning` at startup or a `Warning` at reload: refusing it would let a clock that is
+  `Security Warning` at startup or a `Warning` at reload, and another `Security Warning` when its
+  end comes near or passes while Kula runs: refusing it would let a clock that is
   wrong at boot take the dashboard down, and clients refuse such a certificate anyway. Kula's
   own certificate is kept too when it is not valid yet at a start, for the same wrong clock,
   and replaced when the clock is set back while Kula runs
@@ -452,7 +453,8 @@ Security-critical paths have dedicated tests:
 - `tls_test.go` — the HTTPS listener: TLS 1.3 only, the post-quantum key exchanges, also
   under `GODEBUG`, HTTP/2 with a `Secure` cookie, HSTS only with `web.tls.hsts`, an `http://`
   origin refused over HTTPS, WebSocket over `wss`, nothing served in the clear on any listener
-  (redirected or refused), a start that fails closed, renewal and half-replaced pairs, weak
+  (redirected or refused), a start that fails closed, renewal and half-replaced pairs, the
+  warnings before and after a certificate's end, weak
   chains, an ML-DSA certificate, handshake-error logging.
 - `redirect_test.go` — plain HTTP on the HTTPS port: which requests are redirected and which
   refused, no body or header of Kula's in either answer, `Host` values that cannot go into a

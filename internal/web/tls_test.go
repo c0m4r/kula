@@ -213,8 +213,12 @@ func startTLSServer(t *testing.T, edit func(*config.WebConfig)) *tlsServer {
 			edit(cfg)
 		}
 	})
+	// Start in its two parts, so that a test may use what Listen has set.
+	if err := ts.srv.Listen(); err != nil {
+		t.Fatalf("Listen: %v", err)
+	}
 	done := make(chan error, 1)
-	go func() { done <- ts.srv.Start() }()
+	go func() { done <- ts.srv.Serve() }()
 	t.Cleanup(func() { stopServer(t, ts.srv, done) })
 	deadline := time.Now().Add(10 * time.Second)
 	for {
@@ -226,7 +230,7 @@ func startTLSServer(t *testing.T, edit func(*config.WebConfig)) *tlsServer {
 		select {
 		case err := <-done:
 			done <- err
-			t.Fatalf("Start returned before the listener answered: %v", err)
+			t.Fatalf("Serve returned before the listener answered: %v", err)
 		default:
 		}
 		if time.Now().After(deadline) {
@@ -963,6 +967,81 @@ func TestTLSListenerPresentsARenewedCertificate(t *testing.T) {
 	}
 	if !strings.Contains(logs.String(), "TLS certificate reloaded: for localhost, 127.0.0.1, ::1, ECDSA P-256 key") {
 		t.Errorf("the reload was not logged:\n%s", logs.String())
+	}
+}
+
+// TestCertificateEndIsLoggedOnce: a certificate that comes to its end while
+// Kula runs is logged when a fifth of its lifetime is left (14 days at most)
+// and again when it has ended, once each and without anybody connecting. One
+// renewed in time, also unseen by any client, is not.
+func TestCertificateEndIsLoggedOnce(t *testing.T) {
+	const day = 24 * time.Hour
+	start := time.Now()
+	for _, tc := range []struct {
+		name       string
+		age, left  time.Duration   // of the certificate at the start
+		renewed    time.Duration   // when a new one of 90 days replaces it, 0 for never
+		quiet      []time.Duration // after the start, when nothing is to be said
+		ends, over time.Duration   // when its end is near, and when it has passed
+	}{
+		{name: "90 days", age: day, left: 89 * day, quiet: []time.Duration{day, 74 * day}, ends: 76 * day, over: 90 * day},
+		{name: "six days", age: time.Hour, left: 6*day - time.Hour, quiet: []time.Duration{day, 4 * day}, ends: 5 * day, over: 6 * day},
+		{name: "near its end at the start", age: 80 * day, left: 10 * day, ends: 0, over: 11 * day},
+		{name: "renewed in time", age: day, left: 89 * day, renewed: 60 * day, quiet: []time.Duration{61 * day, 100 * day}},
+		{name: "renewed late", age: day, left: 89 * day, renewed: 95 * day, ends: 80 * day, over: 91 * day},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			logs := captureLog(t)
+			var ca *testCA
+			var certPath, keyPath string
+			replace := func(age, left time.Duration, from time.Time) {
+				t.Helper()
+				certPEM, keyPEM := ca.issue(t, "kula.test", nil, from.Add(-age), from.Add(left))
+				renameInto(t, certPath, certPEM)
+				renameInto(t, keyPath, keyPEM)
+			}
+			ts := startTLSServer(t, func(cfg *config.WebConfig) {
+				ca, certPath, keyPath = newTestCA(t), cfg.TLS.Cert, cfg.TLS.Key
+				replace(tc.age, tc.left, start)
+			})
+			end := start.Add(tc.left).UTC().Format("2006-01-02")
+			near := "Security Warning: the TLS certificate ends on " + end + ". Unless it is renewed, clients will refuse it from then on."
+			over := "Security Warning: the TLS certificate is not valid now: it expired on " + end + ". Clients will refuse it."
+			// expect does the housekeeping twice and compares the warnings so far.
+			expect := func(after time.Duration, want ...string) {
+				t.Helper()
+				for i := range 2 {
+					ts.srv.housekeep(start.Add(after + time.Duration(i)*time.Minute))
+				}
+				var got []string
+				for line := range strings.Lines(logs.String()) {
+					if _, warning, ok := strings.Cut(strings.TrimSpace(line), "Security Warning: the TLS certificate "); ok {
+						got = append(got, "Security Warning: the TLS certificate "+warning)
+					}
+				}
+				if !slices.Equal(got, want) {
+					t.Errorf("after %v the log says %q, want %q", after, got, want)
+				}
+			}
+			if tc.renewed != 0 && tc.over == 0 {
+				replace(0, 90*day, start.Add(tc.renewed))
+			}
+			for _, after := range tc.quiet {
+				expect(after)
+			}
+			if tc.over == 0 {
+				return
+			}
+			expect(tc.ends, near)
+			expect(tc.over, near, over)
+			if tc.renewed != 0 {
+				replace(0, 90*day, start.Add(tc.renewed))
+				expect(tc.renewed, near, over)
+				if got := ts.srv.certs.leaf().NotAfter; !got.After(start.Add(tc.renewed)) {
+					t.Errorf("the certificate in use still ends on %s", got)
+				}
+			}
+		})
 	}
 }
 

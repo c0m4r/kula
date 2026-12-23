@@ -66,6 +66,7 @@ type Server struct {
 	// the scheme the log names them by.
 	listeners, plain []net.Listener
 	scheme           string
+	certs            *certStore // the certificate web.tls presents; nil without it
 
 	wsMu       sync.Mutex
 	wsCount    int
@@ -713,19 +714,6 @@ func (s *Server) Listen() error {
 	}
 
 	go s.hub.run()
-	go func() {
-		ticker := time.NewTicker(5 * time.Minute)
-		defer ticker.Stop()
-		for range ticker.C {
-			s.auth.CleanupSessions()
-			if s.ollamaLimiter != nil {
-				s.ollamaLimiter.purgeStale()
-			}
-			if s.ollamaMetaLim != nil {
-				s.ollamaMetaLim.purgeStale()
-			}
-		}
-	}()
 
 	s.httpSrv.Handler = s.buildHandler()
 
@@ -752,14 +740,14 @@ func (s *Server) Listen() error {
 		listeners, s.plain = tlsListeners(listeners, newTLSConfig(certs), s.redirectSrv != nil)
 		leaf := certs.leaf()
 		log.Printf("TLS 1.3 only, with the certificate %s", describeCertificate(leaf))
-		if warning := validityWarning(leaf, time.Now()); warning != "" {
+		if warning := certs.newDateWarning(time.Now()); warning != "" {
 			advice := ""
 			if certs.own != nil {
 				// Not yet valid, that is: openCertStore has replaced one
 				// that ends.
 				advice = fmt.Sprintf(" Kula made it when this host's clock was ahead, or the clock is behind now. If the clock is right, delete %s and restart Kula, which makes a new one.", filepath.Dir(certs.certPath))
 			}
-			log.Printf("Security Warning: the TLS certificate is not valid now: %s. Clients will refuse it.%s", warning, advice)
+			log.Printf("Security Warning: the TLS certificate %s%s", warning, advice)
 		}
 		if refusal := browserRefusal(certs.chain()); refusal != "" {
 			log.Printf("Warning: not every browser opens the dashboard with the TLS certificate: %s. %s", refusal, browserAdvice)
@@ -773,8 +761,31 @@ func (s *Server) Listen() error {
 			log.Printf("Warning: web.tls.hsts is on, but Strict-Transport-Security is not sent: web.security.headers is off, which turns off every security header.")
 		}
 	}
-	s.listeners = listeners
+	s.listeners, s.certs = listeners, certs
+
+	go func() {
+		ticker := time.NewTicker(5 * time.Minute)
+		defer ticker.Stop()
+		for now := range ticker.C {
+			s.housekeep(now)
+		}
+	}()
 	return nil
+}
+
+// housekeep drops what expired and looks at the certificate of web.tls. Listen
+// has it done every five minutes, whether or not anyone connects.
+func (s *Server) housekeep(now time.Time) {
+	s.auth.CleanupSessions()
+	if s.ollamaLimiter != nil {
+		s.ollamaLimiter.purgeStale()
+	}
+	if s.ollamaMetaLim != nil {
+		s.ollamaMetaLim.purgeStale()
+	}
+	if s.certs != nil {
+		s.certs.check(now)
+	}
 }
 
 // Serve serves on the listeners Listen opened, until Shutdown, and returns

@@ -240,8 +240,16 @@ cannot tell a clock that was ahead then from one that is behind now, as that of 
 without a clock battery is until it is synchronised. Check the clock (`timedatectl`), then do as
 the line says; browsers warn about the new fingerprint once more.
 
-**A renewed certificate is not presented.** Kula looks at the files at most every 10 seconds,
-and only when a client connects; a browser tab may keep the connection it opened before. Check
+```
+Security Warning: the TLS certificate ends on 2027-06-01. Unless it is renewed, clients will refuse it from then on.
+```
+
+The certificate in use is [near its end](17-https.md#when-the-certificate-ends) and no renewed one
+has reached Kula. Check that the renewal ran (`certbot certificates`) and that it replaced the
+files `web.tls` names.
+
+**A renewed certificate is not presented.** Kula looks at the files when a client connects, at
+most every 10 seconds, and every five minutes when none does; a browser tab may keep the connection it opened before. Check
 the log:
 
 - `TLS certificate reloaded: …` — the new certificate is in use.

@@ -163,6 +163,7 @@ gauge kula_mysql_replica_last_io_errno{host="System.Hostname"} Apps.Mysql.LastIO
 gauge kula_mysql_replica_last_sql_errno{host="System.Hostname"} Apps.Mysql.LastSQLErrno
 gauge kula_mysql_replica_io_state_info{host="System.Hostname",state="Apps.Mysql.IOState"} 1
 gauge kula_custom_metric{host="System.Hostname",source="Apps.Custom key",name="Apps.Custom.Name"} Apps.Custom.Value
+gauge kula_tls_certificate_expiry_timestamp_seconds{host="System.Hostname"} x509.Certificate.NotAfter
 gauge kula_self_cpu_percent{host="System.Hostname"} Self.CPUPercent
 gauge kula_self_memory_rss_bytes{host="System.Hostname"} Self.MemRSS
 gauge kula_self_open_fds{host="System.Hostname"} Self.FDs
