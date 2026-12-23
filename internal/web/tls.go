@@ -8,6 +8,7 @@ import (
 	"crypto/rsa"
 	"crypto/tls"
 	"crypto/x509"
+	"encoding/asn1"
 	"encoding/pem"
 	"fmt"
 	"io"
@@ -253,6 +254,72 @@ const (
 // browserAdvice ends the warning about a chain browserRefusal names.
 const browserAdvice = "Every browser accepts an RSA, P-256 or P-384 key in a chain signed with RSA or ECDSA."
 
+// tlsFeature is the TLS Feature extension (RFC 7633), and mustStaple the one
+// feature in use: a stapled OCSP answer, without which Firefox refuses the
+// certificate.
+var tlsFeature = asn1.ObjectIdentifier{1, 3, 6, 1, 5, 5, 7, 1, 24}
+
+const mustStaple = 5
+
+// useRefusals names what clients refuse in the use the server's certificate
+// is for, or in who issued it, each to follow "the TLS certificate". Kula
+// presents the chain all the same: a client may be told to accept it. The codes
+// are those of Chromium 159 and Firefox 162. `kula-cert.sh check` (judge_use,
+// judge_issuer) and kula-scan's TLS-003 (useRefusals in checks_tls.go) warn of
+// the same; change them together.
+func useRefusals(chain []*x509.Certificate) []string {
+	leaf := chain[0]
+	var refused []string
+	if len(leaf.DNSNames) == 0 && len(leaf.IPAddresses) == 0 {
+		refused = append(refused, "names no host in subjectAltName, and browsers ignore the common name")
+	}
+	if len(leaf.ExtKeyUsage)+len(leaf.UnknownExtKeyUsage) > 0 && !slices.Contains(leaf.ExtKeyUsage, x509.ExtKeyUsageServerAuth) {
+		refused = append(refused, "is not one for a server, and clients refuse it: extendedKeyUsage has no serverAuth")
+	}
+	if leaf.KeyUsage != 0 && leaf.KeyUsage&x509.KeyUsageDigitalSignature == 0 {
+		refused = append(refused, "does not let its key sign, as TLS 1.3 has it do, and Chrome refuses it (ERR_SSL_KEY_USAGE_INCOMPATIBLE): keyUsage has no digitalSignature")
+	}
+	for _, ext := range leaf.Extensions {
+		var features []int
+		if !ext.Id.Equal(tlsFeature) {
+			continue
+		}
+		if _, err := asn1.Unmarshal(ext.Value, &features); err == nil && slices.Contains(features, mustStaple) {
+			refused = append(refused, "demands a stapled OCSP answer (must-staple), which Kula does not send, and Firefox refuses it (MOZILLA_PKIX_ERROR_REQUIRED_TLS_FEATURE_MISSING)")
+		}
+	}
+	if leaf.IsCA {
+		refused = append(refused, "is a CA's: a device that is told to trust it believes every certificate its key signs, for any site, and Firefox refuses it (MOZILLA_PKIX_ERROR_CA_CERT_USED_AS_END_ENTITY). Make one that is not (CA:FALSE), as scripts/kula-cert.sh does")
+	}
+	if why := issuerMissing(chain); why != "" {
+		refused = append(refused, why)
+	}
+	return refused
+}
+
+// issuerMissing says that chain does not hold the certificate that issued the
+// server's, or returns "". One sent alone may well come from a root, which is
+// not to be sent: only one that says where its issuer is found, as those of
+// public CAs do, is told of.
+func issuerMissing(chain []*x509.Certificate) string {
+	leaf := chain[0]
+	if bytes.Equal(leaf.RawIssuer, leaf.RawSubject) {
+		return ""
+	}
+	for _, cert := range chain[1:] {
+		if bytes.Equal(leaf.RawIssuer, cert.RawSubject) && leaf.CheckSignatureFrom(cert) == nil {
+			return ""
+		}
+	}
+	switch {
+	case len(chain) > 1:
+		return fmt.Sprintf("is followed by others, none of which issued it: a client that does not have %q refuses it. Put that one after it in web.tls.cert", leaf.Issuer)
+	case len(leaf.IssuingCertificateURL) > 0:
+		return fmt.Sprintf("is sent alone: a client that does not have %q, which issued it, refuses it. Unless that is a root your devices trust, put it after the certificate in web.tls.cert, as in a CA's fullchain.pem (it is at %q)", leaf.Issuer, leaf.IssuingCertificateURL[0])
+	}
+	return ""
+}
+
 // describeCertificate names a certificate for the log: what it is for, its
 // key, who issued it and when it expires.
 func describeCertificate(leaf *x509.Certificate) string {
@@ -425,6 +492,24 @@ func (c *certStore) check(now time.Time) {
 	}
 }
 
+// warnings returns a log line for each thing that clients do not accept in the
+// certificate in use, which the lines call by name, and one for a key that
+// every user of the host can read.
+func (c *certStore) warnings(name string) []string {
+	var lines []string
+	chain := c.chain()
+	for _, refusal := range useRefusals(chain) {
+		lines = append(lines, fmt.Sprintf("Warning: %s %s.", name, refusal))
+	}
+	if refusal := browserRefusal(chain); refusal != "" {
+		lines = append(lines, fmt.Sprintf("Warning: not every browser opens the dashboard with %s: %s. %s", name, refusal, browserAdvice))
+	}
+	if info, err := os.Stat(c.keyPath); err == nil && info.Mode().Perm()&0o004 != 0 {
+		lines = append(lines, fmt.Sprintf("Security Warning: the mode of web.tls.key %s lets every user of this host read the key: chmod o= %s", c.keyPath, c.keyPath))
+	}
+	return lines
+}
+
 // newDateWarning returns the dateWarning of the certificate in use, or "" when
 // it is the one returned last: each is logged once. The caller holds mu, or is
 // Listen, before anything is served.
@@ -499,8 +584,8 @@ func (c *certStore) refresh(now time.Time) {
 	if warning := c.newDateWarning(now); warning != "" {
 		log.Printf("Warning: the reloaded TLS certificate %s", warning)
 	}
-	if refusal := browserRefusal(c.chain()); refusal != "" {
-		log.Printf("Warning: not every browser opens the dashboard with the reloaded TLS certificate: %s. %s", refusal, browserAdvice)
+	for _, line := range c.warnings("the reloaded TLS certificate") {
+		log.Print(line)
 	}
 }
 

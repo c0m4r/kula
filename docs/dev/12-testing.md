@@ -83,7 +83,8 @@ loopback port and a certificate from a test CA. The listener must:
   set under `GODEBUG=tlsmlkem=0` (`TestTLSKeyExchangesDoNotFollowGODEBUG`);
 - serve a sound certificate that not every browser accepts, with a warning in the log
   (`TestCertificateBrowsersRefuseIsServedWithAWarning`; for a post-quantum ML-DSA key,
-  `TestMLDSACertificateIsServedWithAWarning`);
+  `TestMLDSACertificateIsServedWithAWarning`), and warn of one that clients refuse in the use it
+  is for as `kula-cert.sh check` does (`TestCertScriptCheckNamesWhatClientsRefuse`);
 - serve HTTP/2 with HSTS (`web.tls.hsts` on) and a `Secure`, `HttpOnly`, `SameSite=Strict`
   session cookie recorded as issued over HTTPS, and HTTP/1.1 to a client that asks only for it
   (`TestTLSServesHTTP2WithHSTSAndASecureCookie`), and the live stream over `wss`

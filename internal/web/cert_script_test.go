@@ -546,7 +546,7 @@ func issueCertificate(t *testing.T, template, ca *x509.Certificate, caKey crypto
 
 // TestCertScriptCheckNamesWhatClientsRefuse: Kula serves each of these pairs,
 // and curl or a browser refuses it, or it endangers who trusts it: check says
-// which, once, and is silent about a sound pair.
+// which, once, and is silent about a sound pair. So does Kula's log.
 func TestCertScriptCheckNamesWhatClientsRefuse(t *testing.T) {
 	authority := func(name string) issued {
 		return issueCertificate(t, &x509.Certificate{
@@ -568,21 +568,21 @@ func TestCertScriptCheckNamesWhatClientsRefuse(t *testing.T) {
 		by     *issued                 // its issuer; nil: itself
 		chain  []issued                // sent after it
 		mode   os.FileMode             // of the key; 0: 0600
-		says   string                  // "": nothing
+		says   string                  // in both; "": nothing
 	}{
 		{name: "sound", mode: 0o640},
 		{name: "sound, with its issuer", change: atCA, by: &issuer, chain: []issued{other, issuer}},
 		{name: "a private root's, without a word of where it is", by: &issuer},
-		{name: "no intermediate", change: atCA, by: &issuer, says: "holds the server's certificate alone"},
-		{name: "another intermediate", by: &issuer, chain: []issued{other}, says: "issued the server's"},
-		{name: "one of the same name", by: &issuer, chain: []issued{namesake}, says: "issued the server's"},
+		{name: "no intermediate", change: atCA, by: &issuer, says: "alone: a client that does not have"},
+		{name: "another intermediate", by: &issuer, chain: []issued{other}, says: ": a client that does not have"},
+		{name: "one of the same name", by: &issuer, chain: []issued{namesake}, says: ": a client that does not have"},
 		{name: "no host name", change: func(c *x509.Certificate) { c.DNSNames, c.EmailAddresses = nil, []string{"root@kula.lan"} }, says: "names no host in subjectAltName"},
 		{name: "for clients", change: func(c *x509.Certificate) { c.ExtKeyUsage = []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth} }, says: "no serverAuth"},
 		{name: "a key that may not sign", change: func(c *x509.Certificate) { c.KeyUsage = x509.KeyUsageKeyEncipherment }, says: "no digitalSignature"},
 		{name: "must-staple", change: func(c *x509.Certificate) {
 			c.ExtraExtensions = []pkix.Extension{{Id: asn1.ObjectIdentifier{1, 3, 6, 1, 5, 5, 7, 1, 24}, Value: []byte{0x30, 3, 2, 1, 5}}}
 		}, says: "must-staple"},
-		{name: "a CA", change: func(c *x509.Certificate) { c.IsCA = true }, says: "the certificate is a CA's"},
+		{name: "a CA", change: func(c *x509.Certificate) { c.IsCA = true }, says: "certificate is a CA's"},
 		{name: "a key for every user", mode: 0o644, says: "lets every user of this host read the key"},
 		// Renewal is due with a fifth of the life left, and 14 days at most.
 		{name: "six days, new", change: lasts(0, 6*day)},
@@ -627,7 +627,8 @@ func TestCertScriptCheckNamesWhatClientsRefuse(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			if _, err := loadCertificate(cert, key); err != nil {
+			store, err := newCertStore(cert, key)
+			if err != nil {
 				t.Fatalf("Kula refuses the pair: the test is about one it serves: %v", err)
 			}
 			stdout, stderr, status := certScript(t, nil, "check", dir)
@@ -637,6 +638,17 @@ func TestCertScriptCheckNamesWhatClientsRefuse(t *testing.T) {
 			}
 			if status != 0 || strings.Count(stdout, "Warning: ") != want || !strings.Contains(stdout, tc.says) {
 				t.Errorf("check: exit %d, want 0 and %d warnings (%q):\n%s%s", status, want, tc.says, stdout, stderr)
+			}
+			// Kula words the dates in its own way (TestCertificateEndIsLoggedOnce).
+			lines := store.warnings("the TLS certificate")
+			if len(lines) > 0 && !strings.Contains(lines[0], tc.says) {
+				t.Errorf("Kula's log does not say %q: %q", tc.says, lines)
+			}
+			if dates := dateWarning(store.leaf(), time.Now()); dates != "" {
+				lines = append(lines, dates)
+			}
+			if len(lines) != want {
+				t.Errorf("Kula's log has %d warnings, want %d: %q", len(lines), want, lines)
 			}
 		})
 	}

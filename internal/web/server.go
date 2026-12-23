@@ -804,8 +804,8 @@ func (s *Server) Listen() error {
 			}
 			log.Printf("Security Warning: the TLS certificate %s%s", warning, advice)
 		}
-		if refusal := browserRefusal(certs.chain()); refusal != "" {
-			log.Printf("Warning: not every browser opens the dashboard with the TLS certificate: %s. %s", refusal, browserAdvice)
+		for _, line := range certs.warnings("the TLS certificate") {
+			log.Print(line)
 		}
 		if certs.own != nil {
 			log.Printf("Security Note: web.tls names no certificate, so Kula presents one it made itself (%s), which names %s and not this host. Browsers warn about it: accept it only when they show the SHA-256 fingerprint %s. Set web.tls.cert and web.tls.key to present a certificate they trust.", certs.certPath, strings.Join(selfSignedNames, " and "), fingerprint(leaf))

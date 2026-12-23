@@ -138,7 +138,10 @@ per-application reducer branches.
   (`TestCertificateBrowsersRefuseIsServedWithAWarning`,
   `TestMLDSACertificateIsServedWithAWarning`). `scripts/kula-cert.sh` makes every key type
   with `openssl` and warns of the same ones: a type added or judged differently changes it
-  too (`TestCertScriptMakesWhatKulaPresents`). A command it runs is in its `TOOLS`, and what it
+  too (`TestCertScriptMakesWhatKulaPresents`). The same goes for a certificate clients refuse in
+  the use it is for (`useRefusals` here and in the scanner, `judge_use` and `judge_issuer` in the
+  script), which `TestCertScriptCheckNamesWhatClientsRefuse` holds the script and Kula to. A
+  command it runs is in its `TOOLS`, and what it
   writes goes through `stage` and `publish`, or `--dry-run` writes
   (`TestCertScriptDryRunWritesNothing`).
 - Without `cert` and `key`, Kula presents a self-signed certificate it keeps in

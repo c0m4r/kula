@@ -22,6 +22,7 @@ Types of changes: Added, Changed, Deprecated, Removed, Fixed, Security
 - `scripts/kula-cert.sh` makes the keys, certificates, signing requests and private CA for `web.tls`
 - The log warns before the `web.tls` certificate ends and once it has, and `/metrics` has its end date
 - The log warns at startup when `auth` is on without HTTPS
+- The log warns of a `web.tls` certificate that clients refuse, and of a key file every user can read
 
 ### Changed
 

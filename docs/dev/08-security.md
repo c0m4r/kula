@@ -178,7 +178,12 @@ settings.
   (`browserRefusal`): a P-521 or Ed25519 key on the server's certificate, which Chrome ends as
   `ERR_SSL_VERSION_OR_CIPHER_MISMATCH` (Firefox takes P-521), an Ed25519 signature below
   the root, or a post-quantum ML-DSA key or signature, which Chrome accepts and Firefox does
-  not. `TLS-003` warns of the same. ML-DSA is read through `mldsaKey` and `mldsaSignature`
+  not. So is one that clients refuse in the use it is for (`useRefusals`): without a host in
+  `subjectAltName`, not for a server, with a key that may not sign, with must-staple, or a CA's,
+  and one whose issuer is not in the chain (`issuerMissing`). `certStore.warnings` has the lines
+  for all of it, with one for a key file that every user of the host can read. `TLS-003` warns of
+  the same, but for the issuer, which `TLS-004` finds missing by verifying the chain, and the file,
+  which it cannot see. ML-DSA is read through `mldsaKey` and `mldsaSignature`
   (`mldsa.go`). A path that is not a regular file (opened without blocking, so a FIFO cannot
   hang the start) and a file over 1 MiB (`maxPEMFile`) are refused before parsing. A reload
   applies the same checks and keeps the old certificate.

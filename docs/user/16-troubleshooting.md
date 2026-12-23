@@ -281,6 +281,12 @@ name the CA is not allowed to sign for (its
 post-quantum ML-DSA key or signature. Get a certificate with a P-256, P-384 or RSA key, in a
 chain signed with ECDSA or RSA ([key types](17-https.md#key-types)).
 
+**Another error about the certificate**, such as `ERR_CERT_AUTHORITY_INVALID` or
+`SEC_ERROR_UNKNOWN_ISSUER` for one from a CA the browser knows, `ERR_SSL_KEY_USAGE_INCOMPATIBLE`
+in Chrome, or a `MOZILLA_PKIX_ERROR_…` in Firefox: Kula's log names the cause at startup
+(`Warning: the TLS certificate …`), most often `cert.pem` in the place of `fullchain.pem`. See
+[Certificate requirements](17-https.md#certificate-requirements).
+
 **Kula does not start with an ML-DSA key** (`tls: failed to parse private key: x509: ML-DSA
 private keys with both seed and expanded key are not supported`): the key file is in the form
 `openssl genpkey` writes by default, which

@@ -276,6 +276,25 @@ as `cert` and `key`, and Kula presents it instead, leaving the files in `tls/` a
   browser opens the dashboard with them: see [Key types](#key-types).
 - Each is a regular file of at most 1 MiB.
 
+Kula presents these too, and its log warns of each at startup and when a renewed certificate is
+loaded, because clients refuse them:
+
+| The certificate | Refused by |
+|---|---|
+| comes without the intermediate that issued it, or with another one (`cert.pem` instead of `fullchain.pem`) | every client that does not have the intermediate |
+| names no host in `subjectAltName` | browsers and most tools |
+| is not for a server (`extendedKeyUsage` without `serverAuth`) | browsers and most tools |
+| does not let its key sign (`keyUsage` without `digitalSignature`) | Chrome: `ERR_SSL_KEY_USAGE_INCOMPATIBLE` |
+| demands a stapled OCSP answer (must-staple), which Kula does not send | Firefox: `MOZILLA_PKIX_ERROR_REQUIRED_TLS_FEATURE_MISSING` |
+| is a CA's (`CA:TRUE`) | Firefox: `MOZILLA_PKIX_ERROR_CA_CERT_USED_AS_END_ENTITY` |
+
+- **The last one is dangerous where it is accepted**: a device that is told to trust it believes
+  every certificate its key signs, for any site. A plain `openssl req -x509` makes such a
+  certificate; the [recipe](#making-your-own-self-signed-certificate) below does not.
+- An intermediate that is missing is noticed when the certificate says where to find it, as those
+  of public CAs do. If a root your devices trust issued yours directly, nothing is missing.
+- The log also warns of a key file that every user of the host can read.
+
 Keep the two files in a directory of their own that Kula's user can read: for the packaged
 service, `/etc/kula/tls`, owned by root with group `kula`, the directory `0750` and the files
 `0640`. A directory of their own is what lets Kula read a renewed file under its sandbox
@@ -389,16 +408,9 @@ the commands that install them.
 | A key alone | `kula-cert.sh key -t p256 -o kula` |
 
 `kula-cert.sh check kula` says of a certificate and key whether Kula serves the pair, and what
-browsers make of its key and signatures. It also warns of what Kula serves without a word:
-
-- an intermediate that is missing (when the certificate says where to find it) or is not the
-  one that signed the certificate;
-- a certificate without a host name in `subjectAltName`, one that is not for a server, one whose
-  key may not sign, and one that demands OCSP stapling (must-staple);
-- a certificate that is a CA's: a device that trusts it believes everything its key signs;
-- a key file that every user of the host can read.
-
-And it warns of an end that is near, by the rule of [Kula's own log](#when-the-certificate-ends).
+browsers make of its key and signatures. It warns of what [Kula's log](#certificate-requirements)
+warns of, before Kula has the pair: a certificate that clients refuse, a key file that every user
+of the host can read, and [an end that is near](#when-the-certificate-ends).
 
 `kula-cert.sh types` lists the key types, and the script without arguments its usage.
 
