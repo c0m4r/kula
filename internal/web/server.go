@@ -23,6 +23,7 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -777,6 +778,10 @@ func (s *Server) Listen() error {
 	if err != nil {
 		return err
 	}
+	// With trust_proxy, HTTPS is the proxy's part.
+	if s.cfg.Auth.Enabled && certs == nil && !s.cfg.TrustProxy && slices.ContainsFunc(listeners, reachableFromOtherHosts) {
+		log.Printf("Security Warning: auth is enabled without HTTPS, so passwords and session cookies cross the network readable. Turn on web.tls, or set web.listen to 127.0.0.1 and web.trust_proxy behind a proxy that serves HTTPS.")
+	}
 	// Below TLS and the split of the plain side: a connection counts from the
 	// moment it is accepted, whatever it sends, or nothing.
 	limits := newConnLimiter(s.cfg)
@@ -891,6 +896,13 @@ func (s *Server) openCertStore() (*certStore, error) {
 	}
 	certs.own = own
 	return certs, nil
+}
+
+// reachableFromOtherHosts reports whether ln takes connections from other
+// machines: it is neither a Unix socket nor bound to a loopback address.
+func reachableFromOtherHosts(ln net.Listener) bool {
+	addr, ok := ln.Addr().(*net.TCPAddr)
+	return ok && !addr.IP.IsLoopback()
 }
 
 // createListeners resolves the configured Listen address into one or two

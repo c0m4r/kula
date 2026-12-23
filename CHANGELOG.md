@@ -17,6 +17,7 @@ Types of changes: Added, Changed, Deprecated, Removed, Fixed, Security
 - Plain HTTP on the HTTPS port is redirected to `https://` (`web.tls.redirect_http`); HSTS is opt-in with `web.tls.hsts`
 - `scripts/kula-cert.sh` makes the keys, certificates, signing requests and private CA for `web.tls`
 - The log warns before the `web.tls` certificate ends and once it has, and `/metrics` has its end date
+- The log warns at startup when `auth` is on without HTTPS
 
 ### Changed
 

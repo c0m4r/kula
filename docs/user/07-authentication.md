@@ -58,7 +58,9 @@ You'll now get a login screen before the dashboard loads.
 > **Serve it over HTTPS.** Over plain HTTP the password, and after it the session token, cross
 > the network in clear text. Unless you reach Kula only on `localhost`, serve it over HTTPS:
 > by Kula itself with [`web.tls`](17-https.md), or behind a
-> [reverse proxy](13-reverse-proxy.md#tls-termination-at-a-proxy). With Kula's
+> [reverse proxy](13-reverse-proxy.md#tls-termination-at-a-proxy). Kula logs a
+> `Security Warning: auth is enabled without HTTPS, …` at startup when it listens on more than
+> `localhost` with neither `web.tls` nor `trust_proxy`. With Kula's
 > [self-signed certificate](17-https.md#self-signed-certificate), compare its
 > fingerprint before you accept it: one accepted unchecked may belong to a machine in the
 > middle, which then reads the password.

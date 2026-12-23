@@ -55,6 +55,9 @@ wire.
 - **Cookie flags:** `HttpOnly`, `SameSite=Strict`, and `Secure` (conditional on TLS, i.e.
   [`web.tls`](#https-webtls), or trusted `X-Forwarded-Proto: https`). With `allowed_origins`,
   cookies switch to `SameSite=None; Secure`.
+- **Auth without HTTPS** is logged as a `Security Warning` at startup when a listener is bound
+  to more than loopback, with neither `web.tls` nor `trust_proxy`
+  (`TestPasswordsOverPlainHTTPAreWarnedOf`).
 
 ## Rate limiting
 

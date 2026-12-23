@@ -557,6 +557,45 @@ func TestHSTSIsSentOnlyWhenAsked(t *testing.T) {
 	}
 }
 
+// TestPasswordsOverPlainHTTPAreWarnedOf: with auth on, a start that serves
+// other hosts without HTTPS says so in the log, once.
+func TestPasswordsOverPlainHTTPAreWarnedOf(t *testing.T) {
+	const warning = "Security Warning: auth is enabled without HTTPS"
+	certPEM, keyPEM := newTestCA(t).valid(t, "kula.test")
+	cert, key := writePair(t, certPEM, keyPEM)
+	for _, tc := range []struct {
+		name string
+		edit func(*config.WebConfig)
+		want int
+	}{
+		{"every address", func(*config.WebConfig) {}, 1},
+		{"every IPv4 address", func(cfg *config.WebConfig) { cfg.Listen = "0.0.0.0" }, 1},
+		{"loopback only", func(cfg *config.WebConfig) { cfg.Listen = "127.0.0.1" }, 0},
+		{"a Unix socket", func(cfg *config.WebConfig) { cfg.UnixSocket = filepath.Join(t.TempDir(), "kula.sock") }, 0},
+		{"web.tls", func(cfg *config.WebConfig) { cfg.TLS = config.TLSConfig{Enabled: true, Cert: cert, Key: key} }, 0},
+		{"a trusted proxy", func(cfg *config.WebConfig) { cfg.TrustProxy = true }, 0},
+		{"without auth", func(cfg *config.WebConfig) { cfg.Auth.Enabled = false }, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			logs := captureLog(t)
+			srv := hostTestServer(t, func(cfg *config.WebConfig) {
+				cfg.Port = freePort(t)
+				cfg.Auth.Enabled = true
+				tc.edit(cfg)
+			})
+			if err := srv.Listen(); err != nil {
+				t.Fatalf("Listen: %v", err)
+			}
+			done := make(chan error, 1)
+			go func() { done <- srv.Serve() }()
+			stopServer(t, srv, done)
+			if got := strings.Count(logs.String(), warning); got != tc.want {
+				t.Errorf("the log has the warning %d times, want %d:\n%s", got, tc.want, logs.String())
+			}
+		})
+	}
+}
+
 // TestOriginOverHTTPSMustBeHTTPS: over HTTPS, the page at http:// on the
 // same host and port is another origin, and one that anybody on the network
 // path can serve in Kula's place. A state-changing request and a WebSocket
