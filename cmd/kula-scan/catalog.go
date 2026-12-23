@@ -206,7 +206,7 @@ var catalog = []catalogEntry{
 	{"DOS-SLOWLORIS", "dos", ModeAggressive, "Slow-request (Slowloris) reaping",
 		"Half-open requests are dropped within -dos-wait while the server keeps answering."},
 	{"DOS-HEADERBOMB", "dos", ModeAggressive, "Oversized request headers rejected",
-		"A 2 MiB request header block is refused with 431 (400 or 413 from a proxy) or a closed connection; any other answer means it was read."},
+		"A 2 MiB request header block is refused with 431 (400 or 413 from a proxy) or a closed connection; any other answer means it was read. One of 128 KiB must be refused too, or warns."},
 	{"DOS-CONNFLOOD", "dos", ModeAggressive, "Idle-connection flood resilience",
 		"The server keeps answering under a flood of idle connections and drops them within -dos-wait."},
 	{"DOS-CONNLIMIT", "dos", ModeAggressive, "Connections from one address limited",

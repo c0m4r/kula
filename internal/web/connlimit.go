@@ -26,6 +26,24 @@ const (
 	maxConnsPerClient = 128
 )
 
+// What one connection can have Kula hold of a request that never ends, or of
+// a body no handler reads. Go's defaults are 1 MB for each: a thousand
+// connections, which the limits above allow, are then past the MemoryMax of
+// the systemd unit.
+const (
+	// maxHeaderBytes is the most of a request's headers Kula reads. A
+	// browser sends about 1 KB, plus every cookie of the host name, whatever
+	// service on it set them; nginx takes 32 KB.
+	maxHeaderBytes = 64 << 10
+	// http2MaxFrame is the largest HTTP/2 frame Kula takes, the least the
+	// protocol allows. The memory for a frame is set aside once its header is
+	// read, whatever follows, and maxHeaderBytes does not apply to it.
+	http2MaxFrame = 16 << 10
+	// http2MaxBody is how much of its request bodies an HTTP/2 connection
+	// may send ahead of the handlers. The largest body Kula reads is 32 KB.
+	http2MaxBody = 64 << 10
+)
+
 // connRefusalLogEvery is the least time between two log lines about refused
 // connections: a client alone decides how many there are.
 const connRefusalLogEvery = time.Minute

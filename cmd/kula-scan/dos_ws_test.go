@@ -458,7 +458,10 @@ func TestHeaderBombTellsATimeoutFromARefusal(t *testing.T) {
 		t.Errorf("DOS-HEADERBOMB against a server that never reads = %s %q, want WARN", f.Status, f.Detail)
 	}
 
-	ts := healthTarget(t, nil) // Go's default MaxHeaderBytes: 1 MiB
+	ts := httptest.NewUnstartedServer(http.NotFoundHandler())
+	ts.Config.MaxHeaderBytes = 64 << 10 // Kula's
+	ts.Start()
+	defer ts.Close()
 	wantStatus(t, runHeaderBombCheck(dosScanner(t, ts.URL, 5*time.Second, time.Second)), "DOS-HEADERBOMB", StatusPass)
 
 	endless, _ := endlessHeaderTarget(t)
@@ -490,8 +493,9 @@ func TestHeaderBombIsJudgedByTheStatus(t *testing.T) {
 		// A server whose header cap is past the bomb answers it after
 		// reading all of it.
 		ts := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if len(r.Header.Get("X-Bomb")) != 2<<20 {
-				t.Errorf("the handler read %d bytes of X-Bomb", len(r.Header.Get("X-Bomb")))
+			// The smaller block follows where the status refuses the first.
+			if got := len(r.Header.Get("X-Bomb")); got != 2<<20 && got != 128<<10 {
+				t.Errorf("the handler read %d bytes of X-Bomb", got)
 			}
 			w.WriteHeader(c.status)
 		}))

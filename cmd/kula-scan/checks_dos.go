@@ -22,7 +22,7 @@ import (
 // assert that Kula's protocol-level safeguards actually fire:
 //
 //   - slow-request reaping        → http.Server.ReadTimeout (30s)
-//   - oversized request headers   → http.Server MaxHeaderBytes (Go default 1 MiB)
+//   - oversized request headers   → http.Server MaxHeaderBytes (64 KiB; Go default 1 MiB)
 //   - idle-connection resilience  → ReadTimeout/IdleTimeout reaping
 //   - connections from one client → connLimiter (internal/web/connlimit.go)
 //   - oversized WebSocket message → conn.SetReadLimit(4096)
@@ -264,12 +264,12 @@ func slowlorisFinding(s *Scanner, health httpResult, held, reaped int, elapsed t
 }
 
 // runHeaderBombCheck sends a request with a multi-megabyte header value and
-// expects the server to reject it (Go's MaxHeaderBytes default is 1 MiB → 431)
-// rather than buffering it into memory. A refusal ends the connection or
-// answers it with a status that refuses oversized headers
-// (headerBombStatusFinding); a server that takes the whole block and says
-// nothing within -timeout, or stops reading it without closing, has refused
-// nothing.
+// expects the server to reject it rather than buffering it into memory. A
+// refusal ends the connection or answers it with a status that refuses
+// oversized headers (headerBombStatusFinding); a server that takes the whole
+// block and says nothing within -timeout, or stops reading it without
+// closing, has refused nothing. One that refuses it is then sent a smaller
+// block (smallHeaderBombFinding).
 func runHeaderBombCheck(s *Scanner) []Finding {
 	conn, err := s.dialRaw()
 	if err != nil {
@@ -277,31 +277,82 @@ func runHeaderBombCheck(s *Scanner) []Finding {
 			"could not connect to the target: "+err.Error())}
 	}
 	defer func() { _ = conn.Close() }()
-	_ = conn.SetDeadline(time.Now().Add(s.timeout))
+	var f Finding
+	code, written, err := sendHeaderBomb(s, conn, 32) // 2 MiB, past Go's default cap of 1 MiB
+	if err != nil {
+		f = headerBombReadFinding(s, err, written)
+	} else {
+		f = headerBombStatusFinding(code)
+	}
+	if f.Status == StatusPass {
+		f = smallHeaderBombFinding(s, f)
+	}
+	return []Finding{f}
+}
 
-	// Write the bomb in a goroutine: the server may answer 431 and close the
-	// connection before we finish writing 2 MiB, which would error our Write.
-	// written reports whether the whole block went out.
-	written := make(chan bool, 1)
+// smallHeaderBombFinding sends a header block of 128 KiB to a server that
+// refused one of 2 MiB, which passed is the finding of. Kula refuses that too:
+// it reads 64 KiB (maxHeaderBytes in internal/web/connlimit.go), and proxies
+// commonly 8 to 64. A server that reads more, as Go's default of 1 MiB does,
+// is a WARN: the connections it holds open at once, each with headers that
+// never end, together take that much memory.
+func smallHeaderBombFinding(s *Scanner, passed Finding) Finding {
+	conn, err := s.dialRaw()
+	if err != nil {
+		return finding("DOS-HEADERBOMB", SevInfo, StatusError,
+			"a 2 MiB header block is refused, but the connection for one of 128 KiB failed: "+err.Error())
+	}
+	defer func() { _ = conn.Close() }()
+	code, _, err := sendHeaderBomb(s, conn, 2)
+	switch {
+	case isHangUp(err):
+		return passed
+	case err != nil:
+		return finding("DOS-HEADERBOMB", SevInfo, StatusError,
+			"a 2 MiB header block is refused, but reading the answer to one of 128 KiB failed: "+err.Error())
+	}
+	switch headerBombStatusFinding(code).Status {
+	case StatusPass:
+		return passed
+	case StatusError:
+		return finding("DOS-HEADERBOMB", SevInfo, StatusError,
+			fmt.Sprintf("a 2 MiB header block is refused, but the request with one of 128 KiB was answered %d, a refusal for another reason than its size.", code)).
+			withEvidence("status=%d", code)
+	default:
+		return finding("DOS-HEADERBOMB", SevMedium, StatusWarn,
+			fmt.Sprintf("a 2 MiB header block is refused, but one of 128 KiB was read and the request answered %d; many connections with headers that never end can exhaust the server's memory.", code)).
+			withEvidence("status=%d", code).
+			withRemediation("Update Kula: since 0.23.0 it reads at most 64 KiB of headers. Or have a proxy in front refuse more (nginx: large_client_header_buffers, 32 KiB by default).")
+	}
+}
+
+// sendHeaderBomb sends a request with a header value of chunks times 64 KiB
+// on conn and returns the status of the answer. The server may answer, and
+// close the connection, before the block is all written, which fails the
+// write: written reports, once the writer is done, whether the whole block
+// went out.
+func sendHeaderBomb(s *Scanner, conn net.Conn, chunks int) (code int, written <-chan bool, err error) {
+	_ = conn.SetDeadline(time.Now().Add(s.timeout))
+	sent := make(chan bool, 1)
 	go func() {
 		_, _ = fmt.Fprintf(conn, "GET %s/ HTTP/1.1\r\nHost: %s\r\n%sX-Bomb: ", s.base.Path, s.base.Host, s.rawHeaderLines(nil))
-		chunk := strings.Repeat("A", 64*1024)
-		for i := 0; i < 32; i++ { // 2 MiB total, past the 1 MiB default cap
-			if _, err := conn.Write([]byte(chunk)); err != nil {
-				written <- false
+		chunk := []byte(strings.Repeat("A", 64<<10))
+		for range chunks {
+			if _, err := conn.Write(chunk); err != nil {
+				sent <- false
 				return
 			}
 		}
 		_, err := conn.Write([]byte("\r\n\r\n"))
-		written <- err == nil
+		sent <- err == nil
 	}()
 
 	resp, err := readResponse(conn)
 	if err != nil {
-		return []Finding{headerBombReadFinding(s, err, written)}
+		return 0, sent, err
 	}
 	_ = resp.Body.Close()
-	return []Finding{headerBombStatusFinding(resp.StatusCode)}
+	return resp.StatusCode, sent, nil
 }
 
 // headerBombStatusFinding judges the status a header bomb was answered with.

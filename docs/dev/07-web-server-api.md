@@ -61,6 +61,15 @@ up every client behind it. Refusals are logged at most once a minute. `limitedCo
 place back when it is closed, and passes on `CloseWrite`, without which `net/http` could lose
 the answer to a request it did not read to its end.
 
+What each connection can have Kula hold of a request is bounded in the same file. Go's defaults
+are 1 MB for each of these:
+
+| Constant | Size | Bounds |
+|---|---|---|
+| `maxHeaderBytes` | 64 KB | The headers of a request, on HTTP/1.1 (`net/http` reads 4 KB more before its 431) and HTTP/2 |
+| `http2MaxFrame` | 16 KB | One HTTP/2 frame, whose memory is set aside before its content arrives |
+| `http2MaxBody` | 64 KB | Request bodies an HTTP/2 connection sends before a handler reads them |
+
 ### HTTPS (`web.tls`)
 
 With `web.tls.enabled`, [`tls.go`](../../internal/web/tls.go) makes the TCP listeners HTTPS

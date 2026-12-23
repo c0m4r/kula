@@ -1,10 +1,14 @@
 package web
 
 import (
+	"bufio"
+	"crypto/tls"
+	"encoding/binary"
 	"fmt"
 	"io"
 	"math"
 	"net"
+	"net/http"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -150,5 +154,81 @@ func TestConnLimiterCountsAllClients(t *testing.T) {
 
 	if l := newConnLimiter(config.WebConfig{MaxWebsocketConns: math.MaxInt, MaxWebsocketConnsPerIP: math.MaxInt}); !l.admit("192.0.2.1") {
 		t.Error("with the largest WebSocket limits, no connection is admitted")
+	}
+}
+
+// TestConnectionHoldsLittleOfARequest: headers past maxHeaderBytes are
+// refused, over plain HTTP and HTTPS alike, and those a browser with many
+// cookies sends are not. An HTTP/2 connection is told the same limit, and
+// takes no frame and no unread body as large as Go's defaults allow, 1 MB:
+// what a client leaves unfinished stays in memory until a timeout.
+func TestConnectionHoldsLittleOfARequest(t *testing.T) {
+	plain, https := startPlainServer(t, func(*config.WebConfig) {}), startTLSServer(t, nil).addr
+	// The certificate is not what is tested here.
+	overTLS := func(proto string) net.Conn {
+		conn := tls.Client(openFrom(t, "127.0.0.1", https), &tls.Config{InsecureSkipVerify: true, NextProtos: []string{proto}})
+		_ = conn.SetDeadline(time.Now().Add(5 * time.Second))
+		return conn
+	}
+	for name, open := range map[string]func() net.Conn{
+		"plain HTTP": func() net.Conn { return openFrom(t, "127.0.0.1", plain) },
+		"HTTPS":      func() net.Conn { return overTLS("http/1.1") },
+	} {
+		for size, want := range map[int]int{
+			maxHeaderBytes - 1<<10: http.StatusOK,
+			maxHeaderBytes + 8<<10: http.StatusRequestHeaderFieldsTooLarge, // net/http reads 4 KB more
+		} {
+			conn := open()
+			_ = conn.SetDeadline(time.Now().Add(5 * time.Second))
+			_, _ = fmt.Fprintf(conn, "GET /health HTTP/1.1\r\nHost: 127.0.0.1\r\nCookie: %s\r\n\r\n", strings.Repeat("a", size))
+			resp, err := http.ReadResponse(bufio.NewReader(conn), nil)
+			if err != nil {
+				t.Fatalf("%s, %d bytes of headers: %v", name, size, err)
+			}
+			_ = resp.Body.Close()
+			if resp.StatusCode != want {
+				t.Errorf("%s: %d bytes of headers were answered %d, want %d", name, size, resp.StatusCode, want)
+			}
+		}
+	}
+
+	// An empty SETTINGS frame and a PING: the answer to the PING comes after
+	// the server's SETTINGS and WINDOW_UPDATE.
+	conn := overTLS("h2")
+	_, _ = io.WriteString(conn, "PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n\x00\x00\x00\x04\x00\x00\x00\x00\x00"+
+		"\x00\x00\x08\x06\x00\x00\x00\x00\x00pingpong")
+	settings, window := map[uint16]uint32{}, uint32(65535)
+	for answered := false; !answered; {
+		var head [9]byte
+		if _, err := io.ReadFull(conn, head[:]); err != nil {
+			t.Fatal(err)
+		}
+		payload := make([]byte, int(head[0])<<16|int(head[1])<<8|int(head[2]))
+		if _, err := io.ReadFull(conn, payload); err != nil {
+			t.Fatal(err)
+		}
+		switch head[3] {
+		case 4: // SETTINGS
+			for ; len(payload) >= 6; payload = payload[6:] {
+				settings[binary.BigEndian.Uint16(payload)] = binary.BigEndian.Uint32(payload[2:])
+			}
+		case 8: // WINDOW_UPDATE
+			window += binary.BigEndian.Uint32(payload)
+		case 6: // PING
+			answered = true
+		}
+	}
+	for _, s := range []struct {
+		what      string
+		got, most uint32
+	}{
+		{"SETTINGS_MAX_FRAME_SIZE", settings[5], http2MaxFrame},
+		{"SETTINGS_MAX_HEADER_LIST_SIZE", settings[6], maxHeaderBytes + 1<<10},
+		{"SETTINGS_INITIAL_WINDOW_SIZE", settings[4], http2MaxBody},
+		{"the connection's window", window, http2MaxBody},
+	} {
+		if s.got == 0 || s.got > s.most {
+			t.Errorf("over HTTP/2, %s is %d, want at most %d", s.what, s.got, s.most)
+		}
 	}
 }

@@ -1392,12 +1392,14 @@ func TestDoSSlowlorisNotReapedWithoutTimeout(t *testing.T) {
 	}
 }
 
-func TestDoSHeaderBombRejected(t *testing.T) {
+// TestDoSHeaderBombOfGoDefault: Go's default MaxHeaderBytes, 1 MiB, refuses
+// the first block and reads the second.
+func TestDoSHeaderBombOfGoDefault(t *testing.T) {
 	t.Parallel()
-	ts := httptest.NewServer(secureMock()) // default MaxHeaderBytes = 1 MiB
+	ts := httptest.NewServer(secureMock())
 	defer ts.Close()
 	s := scannerForDos(t, ts, "", "", 3*time.Second)
-	wantStatus(t, runHeaderBombCheck(s), "DOS-HEADERBOMB", StatusPass)
+	wantStatus(t, runHeaderBombCheck(s), "DOS-HEADERBOMB", StatusWarn)
 }
 
 func TestDoSConnFloodResilient(t *testing.T) {

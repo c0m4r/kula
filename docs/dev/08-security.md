@@ -420,8 +420,12 @@ machine that only connected had it killed at the unit's `MemoryMax`, with no log
 Kula reachable for new clients under a flood from nine addresses or more, which together fill
 the limit in all. The unit's `LimitNOFILE` is a backstop behind it.
 
-`ReadTimeout 30s`, `WriteTimeout 60s`, `IdleTimeout 120s`, plus Go's default 1 MiB
-`MaxHeaderBytes` — mitigating slowloris and header-bomb DoS. With `web.tls`, a TLS handshake
+The limit counts connections, so what each can hold is limited as well: 64 KB of headers, and over
+HTTP/2 frames of 16 KB and 64 KB of unread body. With Go's defaults of 1 MB, about a thousand
+connections with requests that never ended were enough
+(`TestConnectionHoldsLittleOfARequest`).
+
+`ReadTimeout 30s`, `WriteTimeout 60s` and `IdleTimeout 120s` mitigate slowloris. With `web.tls`, a TLS handshake
 must finish within the shorter of `ReadTimeout` and `WriteTimeout`, 30 s. With
 `web.tls.redirect_http`, a connection must send its first byte within 10 s, and the redirect
 server allows 5 s to read and write a request and 8 KiB of headers. The rightmost

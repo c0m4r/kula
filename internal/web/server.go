@@ -121,8 +121,15 @@ func NewServer(cfg config.WebConfig, global config.GlobalConfig, c *collector.Co
 			ReadTimeout:  30 * time.Second, // also the most a TLS handshake may take
 			WriteTimeout: 60 * time.Second, // allow longer for /api/history large payloads
 			IdleTimeout:  120 * time.Second,
+			// What a request may take while it is read: connlimit.go.
+			MaxHeaderBytes: maxHeaderBytes,
 			// HTTP/2 is spoken behind web.tls only.
-			HTTP2: &http.HTTP2Config{MaxConcurrentStreams: http2MaxStreams},
+			HTTP2: &http.HTTP2Config{
+				MaxConcurrentStreams:          http2MaxStreams,
+				MaxReadFrameSize:              http2MaxFrame,
+				MaxReceiveBufferPerConnection: http2MaxBody,
+				MaxReceiveBufferPerStream:     http2MaxBody,
+			},
 		},
 	}
 	if cfg.TLS.Enabled {

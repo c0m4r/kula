@@ -25,6 +25,7 @@ Types of changes: Added, Changed, Deprecated, Removed, Fixed, Security
 - chartjs: update Chart.js to 4.6.1
 - go: update to 1.27.5 (building from source needs it)
 - web: the access log also shows requests refused by auth, the origin check or CORS
+- web: requests with more than 64 KB of headers are refused (was 1 MB)
 
 ### Fixed
 
@@ -38,7 +39,7 @@ Types of changes: Added, Changed, Deprecated, Removed, Fixed, Security
 - Container rates no longer repeat or skip a sample
 - Containers stay in the samples while the runtime's API answers late
 - MySQL driver messages go to Kula's log
-- A flood of idle connections no longer gets Kula killed
+- A flood of connections, idle or with unfinished requests, no longer gets Kula killed
 - Charts in one view tick their time axis in the same unit, whatever the card's width
 - TUI: History no longer shows a nearly empty chart for a moment while Kula records
 - AI assistant: an answer cut at `ollama.timeout` says so

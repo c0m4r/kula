@@ -192,7 +192,10 @@ TCP or TLS connection, so nothing normalises the path or the framing; `rawHeader
 (`freshHealth`), since a pooled connection from before the flood says nothing of a new client.
 `DOS-CONNLIMIT` opens its connections without TLS whatever the scheme (`dialPlain`), since Kula
 counts one before its handshake, and ends only once a new one is answered (`servedAgain`), so
-that the next check does not meet the limit it filled.
+that the next check does not meet the limit it filled. `DOS-HEADERBOMB` sends a second, smaller
+header block, since the 2 MiB of the first are refused by Go's default limit too. Kula's limits on
+HTTP/2 frames and unread bodies are not probed: a proxy in front announces larger ones as a matter
+of course.
 WebSocket probes use `gorilla/websocket`, the server's own library. They upgrade through
 `wsDialRetry`, which tries once more 500 ms after a 429, and end a connection through `closeWS`:
 a close frame, then a wait of up to 2 s (or `-timeout`, if shorter) for the target to end it, by

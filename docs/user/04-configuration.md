@@ -311,6 +311,8 @@ An IPv6 client is counted by its /64 network. With `trust_proxy` or a `unix_sock
 limit in all applies, since every connection is then the proxy's: limit its clients there
 (nginx: `limit_conn`).
 
+A request may have 64 KB of headers, cookies included; one with more is answered `431`.
+
 ### `web.tls`
 
 Serve HTTPS on `web.listen`/`web.port`, by Kula itself. Off by default: in

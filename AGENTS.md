@@ -328,6 +328,8 @@ the root `kula` package, for its version).
 - Every listener is served through `limitedListener` (`internal/web/connlimit.go`), below TLS and
   the first-byte split, so that a connection counts from `Accept` on
   (`TestIdleConnectionsAreLimited`). A wrapper around a connection passes on `CloseWrite`.
+  What one connection can have Kula hold of a request is bounded there too, for HTTP/2 by sizes of
+  its own that `MaxHeaderBytes` does not cover (`TestConnectionHoldsLittleOfARequest`).
 - Once the store is open, `runServe` returns a failure and never calls `log.Fatalf`, which
   skips the deferred `store.Close()`. What can keep the web server from starting goes in
   `Server.Listen`, which `kula serve` calls before it collects or says that it started

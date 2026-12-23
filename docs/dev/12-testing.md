@@ -155,6 +155,8 @@ and restores all of them without `web.tls`.
 - `TestIdleConnectionsAreLimited` ([`connlimit_test.go`](../../internal/web/connlimit_test.go)):
   connections that send nothing count against their address's limit, over plain HTTP and before
   a TLS handshake; another address is still served, and one that ends gives its place back.
+- `TestConnectionHoldsLittleOfARequest`: headers over 64 KB get a 431 over plain HTTP and HTTPS,
+  and the server's HTTP/2 `SETTINGS` and window allow no more than its own limits.
 - `TestPlainSideStopsOnItsOwn`: closing the plain side ends its `Accept` (which
   `http.Server.Close` waits for), drops plain connections after it, leaves the TLS side
   accepting with the first byte given back, and closing the listener ends both.
