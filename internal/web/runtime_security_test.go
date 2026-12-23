@@ -302,8 +302,8 @@ func TestRuntimeCSRFProtectsStateChange(t *testing.T) {
 		t.Fatalf("setup login failed: %d", res.status)
 	}
 
-	post := func(origin, csrf string) int {
-		req, _ := http.NewRequest(http.MethodPost, ts.URL+"/api/logout", nil)
+	postTo := func(path, origin, csrf string) int {
+		req, _ := http.NewRequest(http.MethodPost, ts.URL+path, nil)
 		req.Header.Set("Cookie", "kula_session="+res.session)
 		if origin != "" {
 			req.Header.Set("Origin", origin)
@@ -313,10 +313,19 @@ func TestRuntimeCSRFProtectsStateChange(t *testing.T) {
 		}
 		resp, err := ts.Client().Do(req)
 		if err != nil {
-			t.Fatalf("logout POST: %v", err)
+			t.Fatalf("POST %s: %v", path, err)
 		}
 		_ = resp.Body.Close()
 		return resp.StatusCode
+	}
+	post := func(origin, csrf string) int { return postTo("/api/logout", origin, csrf) }
+
+	// The AI chat is the one other route that changes state.
+	if code := postTo("/api/ollama/chat", "https://evil.example", res.csrf); code != http.StatusForbidden {
+		t.Errorf("chat from foreign origin = %d, want 403", code)
+	}
+	if code := postTo("/api/ollama/chat", ts.URL, ""); code != http.StatusForbidden {
+		t.Errorf("chat with no CSRF token = %d, want 403", code)
 	}
 
 	if code := post("https://evil.example", res.csrf); code != http.StatusForbidden {
@@ -503,11 +512,14 @@ func TestRuntimeWebSocketGates(t *testing.T) {
 	}
 	hdr := http.Header{}
 	hdr.Set("Cookie", "kula_session="+res.session)
-	hdr.Set("Origin", "https://evil.example")
-	if _, resp, err := websocket.DefaultDialer.Dial(wsURL+"/ws", hdr); err == nil {
-		t.Error("cross-origin WebSocket upgrade succeeded, want rejection")
-	} else if resp == nil || resp.StatusCode != http.StatusForbidden {
-		t.Errorf("cross-origin WS status = %v, want 403", statusOf(resp))
+	// A sandboxed frame on any site sends "null".
+	for _, origin := range []string{"https://evil.example", "null"} {
+		hdr.Set("Origin", origin)
+		if _, resp, err := websocket.DefaultDialer.Dial(wsURL+"/ws", hdr); err == nil {
+			t.Errorf("WebSocket upgrade from origin %s succeeded, want rejection", origin)
+		} else if resp == nil || resp.StatusCode != http.StatusForbidden {
+			t.Errorf("WS status from origin %s = %v, want 403", origin, statusOf(resp))
+		}
 	}
 }
 
