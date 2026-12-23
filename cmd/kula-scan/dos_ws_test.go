@@ -353,7 +353,8 @@ func TestConnLimitJudgesTheLimitPerAddress(t *testing.T) {
 // once, as Kula does to one address, and answers one more 503 without a body.
 // With body false the page has none. after is what becomes of it once it has
 // refused a request: with "closed" it accepts no connection any more, and with
-// "leaks" it answers every request 503. /health is not counted.
+// "leaks" it answers every request 503. With "page" its 503 has an error page,
+// as a proxy's has. /health is not counted.
 func unreadTarget(t *testing.T, max int64, body bool, after string) *httptest.Server {
 	t.Helper()
 	var ts *httptest.Server
@@ -372,6 +373,9 @@ func unreadTarget(t *testing.T, max int64, body bool, after string) *httptest.Se
 				_ = ts.Listener.Close()
 			}
 			w.WriteHeader(http.StatusServiceUnavailable)
+			if after == "page" {
+				_, _ = io.WriteString(w, strings.Repeat("<p>503 Service Temporarily Unavailable</p>\n", 20))
+			}
 		default:
 			defer inProgress.Add(-1)
 			_, _ = io.WriteString(w, page)
@@ -403,6 +407,7 @@ func TestUnreadJudgesTheLimitPerAddress(t *testing.T) {
 		says  string
 	}{
 		{"a limit", 133, true, "", StatusPass, "serves it again when they end"},
+		{"a proxy's limit, with an error page", 133, true, "page", StatusPass, "serves it again when they end"},
 		{"no limit", 1000, true, "", StatusWarn, "had all 200 requests from one address wait"},
 		{"a limit after which nothing is served", 133, true, "closed", StatusFail, "does not serve that address again"},
 		{"a limit that keeps ended requests", 133, true, "leaks", StatusFail, "does not serve that address again"},
@@ -415,7 +420,7 @@ func TestUnreadJudgesTheLimitPerAddress(t *testing.T) {
 			if f.Status != c.want || !strings.Contains(f.Detail, c.says) {
 				t.Errorf("DOS-UNREAD = %s %q | %q; want %s saying %q", f.Status, f.Detail, f.Evidence, c.want, c.says)
 			}
-			if c.want == StatusPass && !strings.Contains(f.Evidence, "133 wait to send a body, 67 ended at once") {
+			if c.want == StatusPass && !strings.Contains(f.Evidence, "133 wait to send the rest, 67 ended at once") {
 				t.Errorf("DOS-UNREAD saw another limit than the target's: %q", f.Evidence)
 			}
 		})

@@ -212,7 +212,7 @@ var catalog = []catalogEntry{
 	{"DOS-CONNLIMIT", "dos", ModeAggressive, "Connections from one address limited",
 		"Of 200 connections opened from one address and left idle, those past a limit are closed at once, and the address is served again once they end."},
 	{"DOS-UNREAD", "dos", ModeAggressive, "Unread answers of one address limited",
-		"Over HTTP/2, of 200 requests for the page from one address that take no byte of its body, those past a limit are ended at once, without a body, and the address is served again once they end."},
+		"Over HTTP/2, of 200 requests for the page from one address that take no more than 4 KB of its body, those past a limit are ended at once, without a body or with a short one, and the address is served again once they end."},
 	{"DOS-SILENT", "dos", ModeAggressive, "Silent connections to the TLS port dropped",
 		"Over HTTPS, connections that never send a byte, not even a ClientHello, are dropped within -dos-wait while the server keeps answering."},
 	{"DOS-PLAINSLOW", "dos", ModeAggressive, "Slow plain HTTP on the TLS port dropped",

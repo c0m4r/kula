@@ -585,22 +585,30 @@ const unreadConns = 100
 // headers after all.
 const unreadWait = time.Second
 
-// h2NoBodyPreface is the client preface with a SETTINGS frame that sets
-// SETTINGS_INITIAL_WINDOW_SIZE to 0: the server may send the headers of an
-// answer and no byte of its body. The frame after it acknowledges the
-// server's SETTINGS.
+// unreadWindow is how much of each answer DOS-UNREAD takes: more than the
+// page a proxy refuses a request with, whose answer then ends as one without a
+// body does, and far less than Kula's page.
+const unreadWindow = 4 << 10
+
+// h2SmallWindowPreface is the client preface with a SETTINGS frame that sets
+// SETTINGS_INITIAL_WINDOW_SIZE to unreadWindow: the server may send no more
+// than that of an answer's body. h2SettingsAck acknowledges the server's
+// SETTINGS, and h2WindowUpdate, with the increment after it, lets the
+// connection carry more in all than the 64 KB it begins with.
 const (
-	h2NoBodyPreface = h2Magic + "\x00\x00\x06\x04\x00\x00\x00\x00\x00" + "\x00\x04\x00\x00\x00\x00"
-	h2SettingsAck   = "\x00\x00\x00\x04\x01\x00\x00\x00\x00"
+	h2SmallWindowPreface = h2Magic + "\x00\x00\x06\x04\x00\x00\x00\x00\x00" + "\x00\x04\x00\x00\x10\x00"
+	h2SettingsAck        = "\x00\x00\x00\x04\x01\x00\x00\x00\x00"
+	h2WindowUpdate       = "\x00\x00\x04\x08\x00\x00\x00\x00\x00"
 )
 
 // runUnreadCheck is DOS-UNREAD: one address cannot have any number of
 // requests wait for it. An HTTP/2 connection carries many at once, and an
 // answer whose body the client does not take waits in the server's memory,
 // with what was made for it. The probe asks for the page unreadRequests
-// times, on streams with a window of 0, and tells the answers that end at
-// once, without a body, from those that wait to send theirs. Kula resets the
-// stream of a request past its limit.
+// times, on streams with a window of unreadWindow, and tells the answers that
+// end at once, without a body or with a short one, from those that wait to
+// send the rest of theirs. Kula resets the stream of a request past its limit;
+// a proxy answers one with a short page.
 //
 // A target that has them all wait is a WARN, not a FAIL, as for
 // DOS-CONNLIMIT: a Kula with web.trust_proxy cannot tell its clients apart,
@@ -638,7 +646,7 @@ func runUnreadCheck(s *Scanner) []Finding {
 	asked := 0
 	var failed error // why not every request could be made
 	for asked < unreadRequests && len(conns) < unreadConns && failed == nil {
-		conn, settings, proto, err := s.h2Open(ctx, h2NoBodyPreface)
+		conn, settings, proto, err := s.h2Open(ctx, h2SmallWindowPreface)
 		switch {
 		case err != nil:
 			failed = err
@@ -660,7 +668,7 @@ func runUnreadCheck(s *Scanner) []Finding {
 			failed = errors.New("the server's HTTP/2 SETTINGS allow no request on a connection")
 			continue
 		}
-		frames := []byte(h2SettingsAck)
+		frames := binary.BigEndian.AppendUint32([]byte(h2SettingsAck+h2WindowUpdate), unreadRequests*unreadWindow)
 		for i := range requests {
 			frames = append(frames, byte(len(get)>>16), byte(len(get)>>8), byte(len(get)), h2FrameHeaders, h2FlagEndStream|h2FlagEndHeaders)
 			frames = append(binary.BigEndian.AppendUint32(frames, uint32(2*i+1)), get...)
@@ -692,7 +700,7 @@ func runUnreadCheck(s *Scanner) []Finding {
 	}
 	closeAll()
 	served := s.servedAgain()
-	evidence := fmt.Sprintf("%d requests for %s/ on %d HTTP/2 connections, their streams' windows 0: %d wait to send a body, %d ended at once", asked, s.base.Path, len(conns), held, ended)
+	evidence := fmt.Sprintf("%d requests for %s/ on %d HTTP/2 connections, with %d KB of each answer taken: %d wait to send the rest, %d ended at once", asked, s.base.Path, len(conns), unreadWindow>>10, held, ended)
 
 	switch {
 	case asked == 0:
@@ -704,7 +712,7 @@ func runUnreadCheck(s *Scanner) []Finding {
 			withEvidence("%s", evidence)}
 	case held == 0:
 		return []Finding{finding("DOS-UNREAD", SevInfo, StatusError,
-			fmt.Sprintf("the target ended every one of %d requests at once, so no limit could be observed: its answer to %s/ may have no body, or other requests from this address may fill the limit.", asked, s.base.Path)).
+			fmt.Sprintf("the target ended every one of %d requests at once, so no limit could be observed: its answer to %s/ may be short, or other requests from this address may fill the limit.", asked, s.base.Path)).
 			withEvidence("%s", evidence)}
 	case ended == 0 && failed != nil:
 		return []Finding{finding("DOS-UNREAD", SevInfo, StatusError,
