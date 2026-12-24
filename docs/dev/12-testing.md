@@ -488,7 +488,15 @@ draft typed while the backend was down must send nothing, and a series hidden th
 chart legend must not be in the chart's CSV. It makes ten chats, the server's per-minute limit,
 and takes about half a minute.
 
-Run all five fixtures with
+[`hub_test.mjs`](../../internal/hub/testdata/hub_test.mjs) runs the real [`kula-hub`](17-kula-hub.md),
+with a login and below a base path, and two real Kulas, one of them with a login and its
+self-signed certificate. A wrong password must be refused, and the certificate shown with the
+fingerprint that Kula logs before it is accepted. Both dashboards must be live side by side and keep
+their per-host preferences apart. When one Kula stops, the hub must say so, and its dashboard must
+recover in the same frame once it is back. An instance goes only at the second press of Remove, and
+signing out must leave no card behind. `KULA_HUB_BINARY` names a built hub. It takes a few seconds.
+
+Run all six fixtures with
 [`addons/test-frontend-regressions.sh`](../../addons/test-frontend-regressions.sh), which needs
 Node.js 22+, a Chromium/Chrome executable and Go. It reports the skipped optional local
 dependency when Node.js or the browser is missing. `./addons/check.sh` does not run the

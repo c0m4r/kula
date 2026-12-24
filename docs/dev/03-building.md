@@ -25,8 +25,8 @@ CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -buildvcs=false -o kula ./cmd/
 from the [`VERSION`](../../VERSION) file:
 
 ```bash
-./addons/build.sh          # current architecture: kula, kula-scan and gen-mock-data
-./addons/build.sh cross    # kula and kula-scan for amd64, arm64, riscv64 → dist/ (alias: all)
+./addons/build.sh          # current architecture: kula, kula-hub, kula-scan and gen-mock-data
+./addons/build.sh cross    # kula, kula-hub and kula-scan for amd64, arm64, riscv64 → dist/ (alias: all)
 ./addons/build.sh --help
 ```
 
@@ -38,8 +38,9 @@ CGO_ENABLED=0 GOOS=linux GOARCH=<arch> go build \
   -o dist/kula-linux-<version>-<arch> ./cmd/kula/
 ```
 
-and the same flags with `-o dist/kula-scan-linux-<version>-<arch> ./cmd/kula-scan/`. A release
-ships each `kula-scan` binary gzipped, as an asset of its own
+and the same flags for `./cmd/kula-hub/` and `./cmd/kula-scan/`, as
+`dist/kula-hub-linux-<version>-<arch>` and `dist/kula-scan-linux-<version>-<arch>`. A release
+ships each of these two gzipped, as an asset of its own
 ([Release orchestration](15-packaging.md#release-orchestration)).
 
 Supported targets: `linux/amd64`, `linux/arm64`, `linux/riscv64`.

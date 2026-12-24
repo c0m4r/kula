@@ -66,6 +66,8 @@ Monitoring NVIDIA GPUs might require additional setup — see [GPU troubleshooti
   HTTP/2, with your certificate (a renewed one is picked up without a restart) or a self-signed
   one Kula makes. A reverse proxy works too.
 - **[Backups][backups]** — scheduled snapshots of the storage tiers.
+- **[Kula Hub][hub]** — optional second binary, `kula-hub`: many Kula instances in one place, with a
+  live overview and their full dashboards side by side.
 - **Secure by default** — strict headers, CSRF protection, rate limits, DNS rebinding
   protection, and a [Landlock sandbox][sandbox] that confines file and network access. See the
   [security model][security].
@@ -322,7 +324,7 @@ The [documentation][docs] has a user guide and a developer guide:
 - **Integrate:** [Application monitoring][apps] · [Custom metrics][custom] ·
   [Prometheus][prometheus] · [AI assistant][ai]
 - **Operate:** [Authentication][auth] · [Backups][backups] · [HTTPS][https] ·
-  [Reverse proxy][proxy] · [Service management][service]
+  [Reverse proxy][proxy] · [Service management][service] · [Kula Hub][hub]
 - **Develop:** [Architecture][arch] · [Building][building] · [Testing][testing] ·
   [Adding a metric][metrics] · [Packaging][packaging] · [Contributing][contributing]
 
@@ -380,6 +382,7 @@ Kula is built for privacy-conscious infrastructure. It is a completely self-cont
 [backups]: https://github.com/c0m4r/kula/blob/main/docs/user/12-backups.md
 [proxy]: https://github.com/c0m4r/kula/blob/main/docs/user/13-reverse-proxy.md
 [https]: https://github.com/c0m4r/kula/blob/main/docs/user/17-https.md
+[hub]: https://github.com/c0m4r/kula/blob/main/docs/user/18-kula-hub.md
 [cli]: https://github.com/c0m4r/kula/blob/main/docs/user/14-cli-reference.md
 [service]: https://github.com/c0m4r/kula/blob/main/docs/user/15-service-management.md
 [troubleshooting]: https://github.com/c0m4r/kula/blob/main/docs/user/16-troubleshooting.md

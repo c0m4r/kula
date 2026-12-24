@@ -36,6 +36,7 @@ For operators and administrators who deploy and use Kula.
 | 15 | [Service Management](user/15-service-management.md) | systemd, OpenRC, runit |
 | 16 | [Troubleshooting](user/16-troubleshooting.md) | Common problems and fixes |
 | 17 | [HTTPS](user/17-https.md) | Native HTTPS (`web.tls`), HSTS, its self-signed certificate, key types, making your own certificate or your own CA (and a script that does), certbot, Docker, the snap |
+| 18 | [Kula Hub](user/18-kula-hub.md) | Many instances in one place: the `kula-hub` program |
 
 ## 🛠️ Developer Guide
 
@@ -59,6 +60,7 @@ For contributors and people building on top of Kula.
 | 14 | [Adding a Metric Type](dev/14-adding-metrics.md) | Step-by-step codec extension guide |
 | 15 | [Packaging & Release](dev/15-packaging.md) | Building distro packages and releases |
 | 16 | [Contributing](dev/16-contributing.md) | Conventions, governance, and workflow |
+| 17 | [Kula Hub](dev/17-kula-hub.md) | How `kula-hub` shows other instances with Kula's own dashboard |
 
 ---
 

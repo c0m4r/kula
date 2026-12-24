@@ -22,6 +22,7 @@ a shared middleware chain.
 | [`websocket.go`](../../internal/web/websocket.go) | WebSocket upgrade, broadcast, pause/resume, connection limits |
 | [`prometheus.go`](../../internal/web/prometheus.go) | `/metrics` exposition + bearer auth |
 | [`ollama.go`](../../internal/web/ollama.go) | Ollama/OpenAI-compatible AI proxy with tool calling |
+| [`site.go`](../../internal/web/site.go) | What another program serves with this server in place of Kula's routes: [`kula-hub`](17-kula-hub.md) |
 
 ## Listeners
 

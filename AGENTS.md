@@ -317,6 +317,27 @@ the root `kula` package, for its version).
   probes). A new deliberate 5xx needs an entry in `deliberate5xx` (`checks_fuzz.go`), or `-fuzz`
   reports it as an anomaly.
 
+### kula-hub — an instance sends data, never a page
+
+`cmd/kula-hub`, `internal/hub`, on `internal/web/site.go`. The hub shows an instance with Kula's
+dashboard from its own build, so whoever controls one instance does not get the hub's session.
+
+- Pass on a route of an instance only through `proxied` (`proxy.go`), and nothing of its headers but
+  what `passOn` picks. Never serve HTML, a script or a redirect of an instance
+  (`TestOnlyDataOfAnInstanceReachesTheBrowser`).
+- A password goes only to the origin it was entered for, over a verified or pinned certificate. A
+  changed origin or fingerprint asks for it again, and no redirect is followed. There is no setting
+  that skips verification.
+- One WebSocket for each instance, whatever the number of viewers: Kula allows 5 per address.
+- The dashboard's modules run against older instances too: a field they read that is new in Kula may
+  be missing.
+- A preference that concerns one host's devices goes in the list of `storageKey()` (`prefs.js`).
+- A `hub_*` string goes in all 26 files of `internal/hub/locales/`, and one no page shows is refused
+  (`TestLocales`).
+- The hub's example config is its defaults (`TestHubExampleConfigShowsTheDefaults`), and it never
+  listens beyond loopback without a login by default (`TestHubIsNotOpenByAccident`).
+- Run `internal/hub/testdata/hub_test.mjs` after a change to it (the frontend regressions do).
+
 ### Build and lint
 
 - **CGO-free** (`CGO_ENABLED=0`). Do not introduce cgo dependencies.
@@ -385,9 +406,11 @@ the root `kula` package, for its version).
 | Translations | `internal/i18n/locales/` |
 | Tier-file inspector (Python) | `addons/inspect_tier.py` |
 | Black-box security scanner binary | `cmd/kula-scan/` |
+| Many instances in one place | `internal/hub/`, `cmd/kula-hub/`, `internal/web/site.go` |
 
-Two binaries beyond `cmd/kula/`: `cmd/kula-scan/` (scanner, imports nothing from `internal/`)
-and `cmd/gen-mock-data/` (multi-day fixture generator).
+Three binaries beyond `cmd/kula/`: `cmd/kula-hub/` (many instances in one place),
+`cmd/kula-scan/` (scanner, imports nothing from `internal/`) and `cmd/gen-mock-data/` (multi-day
+fixture generator).
 
 ## Documentation
 
@@ -404,6 +427,7 @@ code, and trust the code when the two disagree.
 | Frontend, i18n | `docs/dev/10-frontend.md`, `docs/dev/11-i18n.md` |
 | kula-scan | `cmd/kula-scan/README.md` (reference), `docs/dev/13-kula-scan.md` (internals) |
 | Adding a metric type | `docs/dev/14-adding-metrics.md` |
+| kula-hub | `docs/user/18-kula-hub.md`, `docs/dev/17-kula-hub.md` |
 | Packaging, release, contributing | `docs/dev/15-packaging.md`, `docs/dev/16-contributing.md` |
 | User-facing behavior and config reference | `docs/user/` |
 

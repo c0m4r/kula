@@ -213,6 +213,10 @@ its address automatically updates the allowed set — no manual sandbox tweaking
 is logged (e.g. `nginx:connect-tcp/80`, `postgres:unix(/run/postgresql/)`,
 `dns:udp+tcp/53(db.example.com)`).
 
+`kula-hub` (`EnforceHub`) is confined the same way, except that it may connect to any TCP port and
+ask DNS for any name: its instances are added while it runs, and Landlock takes no further grants
+then ([Kula Hub](17-kula-hub.md#sandbox)).
+
 ## Signals and abstract Unix sockets
 
 From ABI 6, the process cannot signal processes outside the sandbox, nor connect to an abstract

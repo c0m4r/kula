@@ -7,12 +7,15 @@ kula/
 │   │   ├── main.go         # Subcommand dispatch, serve/tui loops, password prompt
 │   │   ├── disks.go        # `kula disks` listing of disks/partitions + persistent IDs
 │   │   └── system_info.go  # OS name + kernel version readers
+│   ├── kula-hub/           # Many instances in one place (separate binary)
 │   ├── kula-scan/          # Black-box security scanner (separate binary)
 │   └── gen-mock-data/      # Mock timeseries generator for storage tests
 │
 ├── internal/
+│   ├── cli/                # Password prompt and config seeding, for kula and kula-hub
 │   ├── collector/          # Metrics collection engine
 │   ├── config/             # YAML config parser + validator
+│   ├── hub/                # kula-hub: instances, their connections, its page and locales
 │   ├── i18n/               # Embedded locale JSON + lookup
 │   │   └── locales/        # 26 locale files (ar, de, en, es, fr, ...)
 │   ├── sandbox/            # Landlock LSM enforcement
@@ -97,9 +100,12 @@ names too.
 
 ## The binaries
 
-The module produces three binaries and ships two:
+The module produces four binaries and ships three:
 
 - **`./cmd/kula`** — the released binary (and Docker image).
+- **`./cmd/kula-hub`** — shows the dashboards of many instances in one place. Each release ships it
+  as an asset of its own, `kula-hub-linux-<version>-<arch>.gz`; the packages, tarballs and Docker
+  image leave it out. See [Kula Hub](17-kula-hub.md).
 - **`./cmd/kula-scan`** — the black-box safeguard scanner for a running instance, which imports
   nothing from `internal/`. Each release ships it as an asset of its own,
   `kula-scan-linux-<version>-<arch>.gz`; the packages, tarballs and Docker image leave it out. See
