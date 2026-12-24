@@ -16,6 +16,7 @@ on:
       - 'go.sum'
       - 'version.go'
       - 'VERSION'
+      - 'addons/tools/semgrep.txt'
       - '.github/workflows/semgrep.yml'
   pull_request:
     paths: *code-paths
@@ -61,11 +62,12 @@ jobs:
           python-version: '3.14'
 
       - name: Install semgrep
-        # Install into a throwaway venv, pinned to the latest release that was
-        # uploaded to PyPI more than 7 days ago.
+        # Install into a throwaway venv, at the version and hashes pinned in
+        # addons/tools/semgrep.txt, its dependencies included. --only-binary
+        # keeps pip from running the setup code of an sdist.
         run: |
           python -m venv .venv
-          .venv/bin/pip install --uploaded-prior-to=P7D semgrep
+          .venv/bin/pip install --only-binary=:all: --require-hashes -r addons/tools/semgrep.txt
           echo "$PWD/.venv/bin" >> "$GITHUB_PATH"
 
       - name: Semgrep scan

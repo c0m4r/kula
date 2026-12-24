@@ -123,6 +123,21 @@ each at least 14 days old. It writes both files from nothing, with the checksum 
 whatever the local Go settings are. They are not named `go.mod`, so that no scanner takes the
 tools' dependencies for Kula's.
 
+Semgrep and zizmor, which only their workflows run, are pinned there too: `semgrep.txt` and
+`zizmor.txt` have the version and the hashes of each and of its dependencies, and pip installs
+nothing else (`--require-hashes`). To move one to its newest release at least 14 days old, with
+[uv](https://docs.astral.sh/uv/) (`TOOL` is `semgrep` or `zizmor`):
+
+```bash
+echo TOOL | uv pip compile --upgrade --generate-hashes --only-binary :all: \
+  --exclude-newer "14 days" --python-version 3.14 --python-platform x86_64-manylinux_2_39 \
+  --custom-compile-command "see Pinned tools in docs/dev/03-building.md" \
+  -o addons/tools/TOOL.txt -
+```
+
+The platform is the runner's, Ubuntu 24.04: for an older glibc, uv takes an old Semgrep that does
+not start. Semgrep's rules are not pinned: it fetches the current ones for each scan.
+
 There are companion scripts: [`addons/chartjs-updates.py`](../../addons/chartjs-updates.py)
 (report newer Chart.js/plugin releases than the bundled ones), and
 [`addons/update.py`](../../addons/update.py) (compare the local `VERSION` with the latest GitHub
@@ -223,7 +238,7 @@ GitHub Actions workflows live in [`.github/workflows/`](../../.github/workflows/
 - `packaging.yml` — the packaging helpers, for changes to `internal/web` or to the helpers.
 - `semgrep.yml` — static analysis security scan.
 - `zizmor.yml` — static analysis of the workflows themselves, run when anything under `.github/`
-  changes. [`.github/zizmor.yml`](../../.github/zizmor.yml) limits `uses:` to `actions/*`.
+  or its pin changes. [`.github/zizmor.yml`](../../.github/zizmor.yml) limits `uses:` to `actions/*`.
 
 [`addons/ci-local.sh`](../../addons/ci-local.sh) runs the same workflows locally, inside a Docker
 image that stands in for the `ubuntu-latest` hosted runner: the same Ubuntu release, a non-root

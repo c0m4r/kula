@@ -45,7 +45,7 @@ kula/
 │   ├── inspect_tier.py     # Standalone Python tier-file decoder
 │   ├── reverse_proxy.py    # Test proxy for the Unix-socket listener
 │   ├── go_modules_updates.py / update.py / chartjs-updates.py
-│   ├── tools/              # golangci-lint and govulncheck, pinned by version and hash
+│   ├── tools/              # golangci-lint, govulncheck, Semgrep and zizmor, pinned by hash
 │   ├── build-chartjs.sh    # Rebuilds the vendored Chart.js bundle from chartjs/
 │   ├── chartjs/            # Chart.js bundle inputs: pinned packages, entry, Date adapter
 │   ├── ansible/            # Ansible deployment role

@@ -23,9 +23,11 @@ name: zizmor
 on:
   push:
     branches: [main]
-    paths: ['.github/**']
+    paths: &zizmor-paths
+      - '.github/**'
+      - 'addons/tools/zizmor.txt'
   pull_request:
-    paths: ['.github/**']
+    paths: *zizmor-paths
   workflow_dispatch:
 
 # Top-level default: read-only, repo-scoped token for every job below. This
@@ -70,12 +72,12 @@ jobs:
           python-version: '3.14'
 
       - name: Install zizmor
-        # Install into a throwaway venv, pinned to the latest release that was
-        # uploaded to PyPI more than 7 days ago. zizmor ships as a prebuilt
-        # wheel; --only-binary keeps pip from building an sdist instead.
+        # Install into a throwaway venv, at the version and hashes pinned in
+        # addons/tools/zizmor.txt. zizmor ships as a prebuilt wheel;
+        # --only-binary keeps pip from building an sdist instead.
         run: |
           python -m venv .venv
-          .venv/bin/pip install --only-binary=:all: --uploaded-prior-to=P7D zizmor
+          .venv/bin/pip install --only-binary=:all: --require-hashes -r addons/tools/zizmor.txt
           echo "$PWD/.venv/bin" >> "$GITHUB_PATH"
 
       - name: zizmor scan
