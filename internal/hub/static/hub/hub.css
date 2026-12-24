@@ -1,0 +1,620 @@
+/* Kula Hub, on top of Kula's style.css, whose variables, header, login form
+   and buttons it uses. */
+
+.hub .hidden {
+    display: none !important;
+}
+
+/* What an instance or a machine writes reads left to right in any language. */
+.hub-value,
+.hub-card-link,
+.hub-dialog code {
+    unicode-bidi: isolate;
+}
+
+.hub-meter .hub-value,
+.hub-facts .hub-value {
+    direction: ltr;
+}
+
+.hub-value {
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
+}
+
+.hub-spacer {
+    flex: 1;
+}
+
+.hub-hint {
+    color: var(--text-muted);
+    font-size: 0.8rem;
+    line-height: 1.45;
+}
+
+.hub-hint-warning {
+    color: var(--text-primary);
+}
+
+.hub-hint-warning::before {
+    content: "▲ ";
+    color: var(--accent-yellow);
+}
+
+.hub-lost {
+    position: sticky;
+    top: 0;
+    z-index: 5;
+    padding: 0.5rem 1rem;
+    background: #b91c1c;
+    color: #fff;
+    font-weight: 600;
+    text-align: center;
+}
+
+/* ---- Buttons and lists ---- */
+.hub-button {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.35rem;
+    min-height: 1.75rem;
+    padding: 0.3rem 0.75rem;
+    border: 1px solid var(--border-color);
+    border-radius: var(--radius-sm);
+    background: none;
+    color: var(--text-primary);
+    font: inherit;
+    font-size: 0.85rem;
+    text-decoration: none;
+    cursor: pointer;
+    transition: border-color 0.15s, background 0.15s;
+}
+
+.hub-button:hover:not(:disabled) {
+    border-color: var(--accent-blue);
+    background: var(--bg-hover);
+}
+
+.hub-button:disabled {
+    opacity: 0.6;
+    cursor: default;
+}
+
+.hub-button-primary {
+    border-color: transparent;
+    background: #2563eb;
+    color: #fff;
+    font-weight: 600;
+}
+
+.hub-button-primary:hover:not(:disabled) {
+    background: #1d4ed8;
+}
+
+.hub-button-danger {
+    border-color: var(--accent-red);
+}
+
+.hub-select {
+    max-width: 100%;
+    height: 1.75rem;
+    padding: 0 0.4rem;
+    border: 1px solid var(--border-color);
+    border-radius: var(--radius-sm);
+    background: var(--bg-secondary);
+    color: var(--text-primary);
+    font: inherit;
+    font-size: 0.85rem;
+}
+
+.hub :is(.hub-button, .hub-select, .btn-icon, .hub-card-link, .hub-field input):focus-visible {
+    outline: 2px solid var(--accent-blue);
+    outline-offset: 2px;
+}
+
+/* ---- Overview ---- */
+.hub-header {
+    position: sticky;
+    top: 0;
+    z-index: 10;
+    flex-wrap: wrap;
+    gap: 0.75rem;
+}
+
+.hub-header .chart-search-input {
+    width: 180px;
+    height: 1.75rem;
+}
+
+.hub-sort {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.4rem;
+    color: var(--text-muted);
+    font-size: 0.8rem;
+}
+
+.hub-main {
+    padding: 1.25rem 1.5rem;
+}
+
+.hub-group-title {
+    margin: 0 0 0.75rem;
+    color: var(--text-secondary);
+    font-size: 0.95rem;
+    font-weight: 600;
+}
+
+.hub-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr));
+    gap: 1rem;
+    margin-bottom: 1.75rem;
+}
+
+.hub-card {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    padding: 1rem;
+    border: 1px solid var(--border-color);
+    border-radius: var(--radius);
+    background: var(--bg-card);
+    transition: border-color 0.15s, background 0.15s;
+}
+
+.hub-card:hover {
+    border-color: var(--accent-blue);
+    background: var(--bg-card-hover);
+}
+
+.hub-card-head {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+}
+
+.hub-card-head .status-dot,
+.hub-pane-bar .status-dot {
+    flex: none;
+}
+
+.hub-dot-waiting {
+    border: 2px solid var(--text-muted);
+}
+
+.hub-card h3 {
+    flex: 1;
+    min-width: 0;
+    font-size: 1rem;
+    font-weight: 600;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.hub-card-link {
+    color: inherit;
+    text-decoration: none;
+}
+
+/* The whole card opens the dashboard; its buttons lie above. */
+.hub-card-link::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    border-radius: var(--radius);
+}
+
+.hub-card :is(button, .hub-trend-plot, .hub-meter) {
+    position: relative;
+    z-index: 1;
+}
+
+.hub-card :is(.hub-trend-plot, .hub-meter) {
+    cursor: default;
+}
+
+.hub-card-about {
+    margin: 0.15rem 0 0.85rem;
+    color: var(--text-muted);
+    font-size: 0.8rem;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.hub-meters {
+    display: grid;
+    grid-template-columns: minmax(2.5rem, auto) 1fr minmax(4rem, auto);
+    column-gap: 0.6rem;
+}
+
+.hub-meter {
+    display: grid;
+    grid-template-columns: subgrid;
+    grid-column: 1 / -1;
+    align-items: center;
+    padding: 0.2rem 0;
+    font-size: 0.85rem;
+}
+
+.hub-meter-label {
+    color: var(--text-secondary);
+    white-space: nowrap;
+}
+
+.hub-meter-track {
+    height: 6px;
+    border-radius: 3px;
+    background: rgba(59, 130, 246, 0.18);
+    overflow: hidden;
+}
+
+.hub-meter-fill {
+    display: block;
+    height: 100%;
+    border-radius: 3px;
+    background: var(--accent-blue);
+    transition: width 0.4s ease;
+}
+
+.hub-meter[data-level="warning"] .hub-meter-track {
+    background: rgba(245, 158, 11, 0.2);
+}
+
+.hub-meter[data-level="warning"] .hub-meter-fill {
+    background: var(--accent-yellow);
+}
+
+.hub-meter[data-level="critical"] .hub-meter-track {
+    background: rgba(239, 68, 68, 0.2);
+}
+
+.hub-meter[data-level="critical"] .hub-meter-fill {
+    background: var(--accent-red);
+}
+
+.hub-meter-value {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 0.3rem;
+}
+
+.hub-meter-icon {
+    font-size: 0.65rem;
+    color: var(--accent-yellow);
+}
+
+.hub-meter[data-level="critical"] .hub-meter-icon {
+    color: var(--accent-red);
+}
+
+.hub-trend {
+    margin: 0.75rem 0;
+}
+
+.hub-trend figcaption {
+    display: flex;
+    justify-content: space-between;
+    gap: 0.5rem;
+    margin-bottom: 0.25rem;
+    color: var(--text-muted);
+    font-size: 0.75rem;
+}
+
+.hub-trend-plot {
+    display: block;
+    width: 100%;
+    height: 40px;
+    direction: ltr;
+    border-bottom: 1px solid var(--border-color);
+}
+
+.hub-trend-line {
+    fill: none;
+    stroke: var(--accent-blue);
+    stroke-width: 1.5px;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+    vector-effect: non-scaling-stroke;
+}
+
+.hub-trend-area {
+    fill: rgba(59, 130, 246, 0.14);
+}
+
+.hub-trend-cursor {
+    stroke: var(--text-muted);
+    stroke-width: 1px;
+    vector-effect: non-scaling-stroke;
+}
+
+.hub-facts {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 0.35rem 1rem;
+    font-size: 0.8rem;
+}
+
+.hub-facts > div {
+    display: flex;
+    justify-content: space-between;
+    gap: 0.5rem;
+    min-width: 0;
+}
+
+.hub-facts dt {
+    color: var(--text-muted);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.hub-facts dd {
+    white-space: nowrap;
+}
+
+.hub-card-problem {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    gap: 0.35rem;
+}
+
+.hub-problem-detail {
+    color: var(--text-secondary);
+    font-size: 0.85rem;
+    line-height: 1.45;
+    overflow-wrap: anywhere;
+}
+
+.hub-problem-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+    margin-top: auto;
+    padding-top: 0.5rem;
+}
+
+.hub-nothing,
+.hub-empty {
+    padding: 4rem 1rem;
+    color: var(--text-secondary);
+    text-align: center;
+}
+
+.hub-empty h2 {
+    margin-bottom: 0.5rem;
+    color: var(--text-primary);
+    font-size: 1.25rem;
+}
+
+.hub-empty .hub-button {
+    margin-top: 1.25rem;
+}
+
+.hub-footer {
+    padding: 0 1.5rem 1.25rem;
+    color: var(--text-muted);
+    font-size: 0.75rem;
+}
+
+/* ---- Dashboards ---- */
+.hub-viewer {
+    display: grid;
+    height: 100vh;
+    height: 100dvh;
+    gap: 2px;
+    background: var(--border-color);
+}
+
+.hub-viewer[data-count="2"] {
+    grid-template-columns: 1fr 1fr;
+}
+
+.hub-viewer:is([data-count="3"], [data-count="4"]) {
+    grid-template: 1fr 1fr / 1fr 1fr;
+}
+
+.hub-viewer[data-count="3"] .hub-pane:first-child {
+    grid-column: 1 / -1;
+}
+
+.hub-pane {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    min-height: 0;
+    background: var(--bg-primary);
+}
+
+.hub-pane-bar {
+    display: flex;
+    align-items: center;
+    gap: 0.6rem;
+    padding: 0.35rem 0.75rem;
+    border-bottom: 1px solid var(--border-color);
+    background: var(--bg-secondary);
+}
+
+.hub-pane-bar .hub-select {
+    min-width: 0;
+    font-weight: 600;
+}
+
+.hub-pane-bar .btn-icon {
+    flex: none;
+}
+
+.hub-back {
+    flex: none;
+}
+
+[dir="rtl"] .hub-back > :first-child {
+    transform: scaleX(-1);
+}
+
+.hub-tab {
+    text-decoration: none;
+}
+
+.hub-pane-body {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    min-height: 0;
+}
+
+.hub-frame {
+    flex: 1;
+    width: 100%;
+    min-height: 0;
+    border: 0;
+}
+
+.hub-pane-notice {
+    padding: 4rem 1.5rem;
+    color: var(--text-secondary);
+    text-align: center;
+    overflow-wrap: anywhere;
+}
+
+/* Over a dashboard whose instance went away: it still shows what it has. */
+.hub-pane-notice-over {
+    padding: 0.5rem 1rem;
+    background: #b91c1c;
+    color: #fff;
+    font-weight: 600;
+}
+
+/* ---- Editor ---- */
+.hub-dialog {
+    width: min(34rem, calc(100vw - 2rem));
+    max-height: calc(100dvh - 2rem);
+    margin: auto;
+    padding: 1.5rem;
+    border: 1px solid var(--border-color);
+    border-radius: var(--radius);
+    background: var(--bg-secondary);
+    color: var(--text-primary);
+    box-shadow: var(--shadow-lg);
+    overflow-y: auto;
+}
+
+.hub-dialog::backdrop {
+    background: rgba(0, 0, 0, 0.6);
+}
+
+.hub-dialog form {
+    display: flex;
+    flex-direction: column;
+    gap: 0.9rem;
+}
+
+.hub-dialog h2 {
+    font-size: 1.15rem;
+    font-weight: 600;
+}
+
+.hub-field-pair {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 0.9rem;
+}
+
+.hub-field {
+    display: flex;
+    flex-direction: column;
+    gap: 0.3rem;
+    min-width: 0;
+    color: var(--text-secondary);
+    font-size: 0.85rem;
+}
+
+.hub-field input {
+    width: 100%;
+    padding: 0.5rem 0.65rem;
+    border: 1px solid var(--border-color);
+    border-radius: var(--radius-sm);
+    background: var(--bg-primary);
+    color: var(--text-primary);
+    font: inherit;
+    font-size: 0.95rem;
+}
+
+.hub-field input::placeholder {
+    color: var(--text-muted);
+}
+
+#editor-url {
+    direction: ltr;
+}
+
+.hub-certificate {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 0.4rem;
+    color: var(--text-secondary);
+    font-size: 0.85rem;
+}
+
+.hub-dialog code {
+    display: block;
+    direction: ltr;
+    font-family: var(--font-mono);
+    font-size: 0.8rem;
+    line-height: 1.5;
+    overflow-wrap: anywhere;
+}
+
+.hub-problem {
+    display: flex;
+    flex-direction: column;
+    gap: 0.4rem;
+    padding: 0.85rem;
+    border: 1px solid var(--accent-red);
+    border-radius: var(--radius-sm);
+    background: rgba(239, 68, 68, 0.08);
+    font-size: 0.9rem;
+    line-height: 1.45;
+    overflow-wrap: anywhere;
+}
+
+.hub-dialog-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.6rem;
+    margin-top: 0.4rem;
+}
+
+@media (max-width: 900px) {
+    .hub-viewer[data-count] {
+        height: auto;
+        min-height: 100dvh;
+        grid-template: none / 1fr;
+    }
+
+    .hub-viewer .hub-pane {
+        height: 100dvh;
+    }
+}
+
+@media (max-width: 600px) {
+
+    .hub-header,
+    .hub-main {
+        padding-inline: 1rem;
+    }
+
+    .hub-header .header-right {
+        justify-content: flex-start;
+    }
+
+    .hub-field-pair {
+        grid-template-columns: 1fr;
+    }
+}

@@ -1,0 +1,99 @@
+# Kula Hub configuration
+# https://github.com/c0m4r/kula
+#
+# The instances are not listed here: add them in the hub's page. The hub keeps
+# them, with the passwords to sign in to them, in
+# <storage.directory>/instances.json, which only its own user can read.
+
+global:
+  # Default theme: auto, light or dark. Every visitor can choose their own.
+  default_theme: auto
+  # Show the hub's version in its page (default: true)
+  show_version: true
+
+storage:
+  # The list of instances, the sessions, and the self-signed certificate of
+  # web.tls. No metrics: those stay with the instances. Falls back to
+  # ~/.kula-hub when it cannot be written.
+  # Can also be set with KULA_HUB_DIRECTORY.
+  directory: /var/lib/kula-hub
+
+instances:
+  # PEM file of further CAs that may issue the certificate of an instance,
+  # besides the system's: a private one, such as kula-cert.sh makes. An
+  # instance with a self-signed certificate needs none: the hub shows its
+  # fingerprint, for you to compare and accept.
+  ca_file: ""
+
+web:
+  # This machine only by default. To listen on other addresses ("" is all of
+  # them), turn web.auth on: whoever reaches the hub reads and manages every
+  # instance, with the passwords it keeps, so without auth it refuses to start
+  # there. Can also be set with KULA_HUB_LISTEN and KULA_HUB_PORT.
+  listen: 127.0.0.1
+  port: 27961
+
+  # Serve the hub without web.auth on other addresses than this machine's.
+  # Only for a hub behind something that asks for a password itself.
+  open_access: false
+
+  # URL sub-path, behind a reverse proxy that forwards it, such as "/hub"
+  base_path: ""
+
+  # Listen on a Unix socket (an absolute path) instead of the TCP port
+  # unix_socket: /run/kula-hub/kula-hub.sock
+  # unix_socket_mode: "0660"
+
+  # HTTPS on the port above, TLS 1.3 only. The settings are those of Kula's own
+  # web.tls, described in its config.example.yaml.
+  tls:
+    enabled: false
+    # Without both, the hub makes a self-signed certificate in
+    # <storage.directory>/tls and logs its fingerprint.
+    # cert: /etc/kula-hub/tls/fullchain.pem
+    # key: /etc/kula-hub/tls/privkey.pem
+    redirect_http: true
+    hsts: false
+
+  # Trust a reverse proxy's X-Forwarded-Proto and X-Forwarded-For. Only when
+  # every request reaches the hub through that proxy.
+  trust_proxy: false
+
+  security:
+    # Host names the hub answers besides local ones while web.auth is off.
+    # allowed_hosts:
+    #   - hub.example.com
+
+  # Live connections of browsers: one for the overview, and one for every
+  # dashboard open in it.
+  max_websocket_conns: 200
+  max_websocket_conns_per_ip: 40
+
+  # Language of the page and of the dashboards in it, as an ISO code
+  lang:
+    default: en
+    # Force it and hide the language selector
+    force: false
+
+  logging:
+    enabled: true
+    # "access", "perf" or "debug"
+    level: access
+
+  auth:
+    enabled: false
+    username: admin
+    # Make both with: kula-hub hash-password
+    password_hash: ""
+    password_salt: ""
+    session_timeout: 24h
+    session_max_lifetime: 168h
+    argon2:
+      time: 3
+      memory: 32768
+      threads: 4
+    # Additional users, who see and manage the same instances
+    # users:
+    #   - username: user1
+    #     password_hash: ""
+    #     password_salt: ""

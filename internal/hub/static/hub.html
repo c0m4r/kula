@@ -1,0 +1,194 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    {{if .BasePath}}<base href="{{.BasePath}}/">{{end}}
+    <script nonce="{{.Nonce}}">window.KULA_BASE_PATH = {{.BasePath}};</script>
+    <title>Kula Hub</title>
+    <link rel="icon" href="kula.svg">
+    <meta name="description" content="Many Kula instances in one place">
+    <!-- Kula's own styles, and the hub's on top. -->
+    <link rel="stylesheet" href="style.css">
+    <link rel="stylesheet" href="hub/hub.css">
+    <link rel="modulepreload" href="js/app/api.js" integrity="{{sri `js/app/api.js`}}" nonce="{{.Nonce}}" crossorigin="anonymous">
+    <link rel="modulepreload" href="js/app/prefs.js" integrity="{{sri `js/app/prefs.js`}}" nonce="{{.Nonce}}" crossorigin="anonymous">
+    <link rel="modulepreload" href="js/app/disk-identity.js" integrity="{{sri `js/app/disk-identity.js`}}" nonce="{{.Nonce}}" crossorigin="anonymous">
+    <link rel="modulepreload" href="js/app/i18n.js" integrity="{{sri `js/app/i18n.js`}}" nonce="{{.Nonce}}" crossorigin="anonymous">
+    <link rel="modulepreload" href="js/app/format.js" integrity="{{sri `js/app/format.js`}}" nonce="{{.Nonce}}" crossorigin="anonymous">
+    <link rel="modulepreload" href="hub/dom.js" integrity="{{sri `hub/dom.js`}}" nonce="{{.Nonce}}" crossorigin="anonymous">
+    <link rel="modulepreload" href="hub/server.js" integrity="{{sri `hub/server.js`}}" nonce="{{.Nonce}}" crossorigin="anonymous">
+    <link rel="modulepreload" href="hub/looks.js" integrity="{{sri `hub/looks.js`}}" nonce="{{.Nonce}}" crossorigin="anonymous">
+    <link rel="modulepreload" href="hub/trend.js" integrity="{{sri `hub/trend.js`}}" nonce="{{.Nonce}}" crossorigin="anonymous">
+    <link rel="modulepreload" href="hub/overview.js" integrity="{{sri `hub/overview.js`}}" nonce="{{.Nonce}}" crossorigin="anonymous">
+    <link rel="modulepreload" href="hub/viewer.js" integrity="{{sri `hub/viewer.js`}}" nonce="{{.Nonce}}" crossorigin="anonymous">
+    <link rel="modulepreload" href="hub/editor.js" integrity="{{sri `hub/editor.js`}}" nonce="{{.Nonce}}" crossorigin="anonymous">
+    <link rel="modulepreload" href="hub/main.js" integrity="{{sri `hub/main.js`}}" nonce="{{.Nonce}}" crossorigin="anonymous">
+</head>
+
+<body class="hub" data-default-theme="{{.DefaultTheme}}">
+    <!-- As Kula's index.html: resolve the theme before the first paint. -->
+    <script nonce="{{.Nonce}}">
+        (function () {
+            var theme = '';
+            try { theme = localStorage.getItem('kula_theme') || ''; } catch (e) { /* storage blocked */ }
+            theme = theme || document.body.dataset.defaultTheme || 'auto';
+            if (theme === 'auto') theme = matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark';
+            if (theme === 'light') document.body.classList.add('light-mode');
+        })();
+    </script>
+    {{if .AuthEnabled}}
+    <div id="login-overlay" class="login-overlay hidden">
+        <div class="login-card">
+            <div class="login-logo"><img src="kula.svg" alt="" /></div>
+            <h1>K U L A &nbsp;H U B</h1>
+            <p data-i18n="server_monitoring">Server Monitoring</p>
+            <form id="login-form">
+                <input type="text" id="login-user" data-i18n-placeholder="username" placeholder="Username"
+                    data-i18n-aria-label="username" aria-label="Username" autocomplete="username" required>
+                <input type="password" id="login-pass" data-i18n-placeholder="password" placeholder="Password"
+                    data-i18n-aria-label="password" aria-label="Password" autocomplete="current-password" required>
+                <button type="submit" data-i18n="sign_in">Sign In</button>
+                <div id="login-error" class="login-error hidden" role="alert"></div>
+            </form>
+        </div>
+    </div>
+    {{end}}
+
+    <div id="hub-lost" class="hub-lost hidden" role="status" data-i18n="hub_lost">Connection to the hub lost. Reconnecting…</div>
+
+    <!-- The overview of all instances -->
+    <div id="overview">
+        <header class="header hub-header">
+            <div class="header-left">
+                <a href="#/" class="header-link"><span class="logo"><img src="kula.svg" alt="" /></span>
+                    <h1>KULA HUB</h1>
+                </a>
+                <span id="hub-count" class="hostname hidden"></span>
+            </div>
+            <div class="header-right">
+                <input type="search" id="hub-search" class="chart-search-input" data-i18n-placeholder="hub_search"
+                    placeholder="Search instances…" data-i18n-aria-label="hub_search" aria-label="Search instances…"
+                    autocomplete="off" spellcheck="false">
+                <label class="hub-sort">
+                    <span data-i18n="hub_sort">Sort by</span>
+                    <select id="hub-sort" class="hub-select">
+                        <option value="name" data-i18n="hub_name">Name</option>
+                        <option value="state" data-i18n="si_status">Status</option>
+                        <option value="cpu" data-i18n="cpu">CPU</option>
+                        <option value="mem" data-i18n="ram">RAM</option>
+                        <option value="disk" data-i18n="disk_space">Disk Space</option>
+                    </select>
+                </label>
+                <button type="button" id="hub-add" class="hub-button hub-button-primary"><span aria-hidden="true">+</span>
+                    <span data-i18n="hub_add">Add instance</span></button>
+                <button type="button" id="btn-theme" class="btn-icon" data-i18n-title="toggle_theme" data-i18n-aria-label="toggle_theme"
+                    title="Toggle light/dark mode" aria-label="Toggle light/dark mode">🌓</button>
+                {{if .AuthEnabled}}<button type="button" id="btn-logout" class="btn-icon" data-i18n-title="logout" data-i18n-aria-label="logout"
+                    title="Logout" aria-label="Logout">🔒</button>{{end}}
+                {{if not .LangForce}}
+                <div class="header-lang">
+                    <div class="lang-dropdown" id="lang-dropdown">
+                        <button class="lang-btn" id="lang-btn" data-i18n-title="select_language" title="Select Language">
+                            <svg viewBox="0 0 24 24" width="18" height="18" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round" class="globe-icon"><circle cx="12" cy="12" r="10"></circle><line x1="2" y1="12" x2="22" y2="12"></line><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"></path></svg>
+                            <span id="active-lang-code" class="lang-code">EN</span>
+                        </button>
+                        <div class="lang-menu hidden" id="lang-menu">
+                            <button class="lang-option" data-lang="ar">العربية</button>
+                            <button class="lang-option" data-lang="bn">বাংলা</button>
+                            <button class="lang-option" data-lang="cs">Čeština</button>
+                            <button class="lang-option" data-lang="de">Deutsch</button>
+                            <button class="lang-option" data-lang="en">English</button>
+                            <button class="lang-option" data-lang="es">Español</button>
+                            <button class="lang-option" data-lang="fr">Français</button>
+                            <button class="lang-option" data-lang="he">עברית</button>
+                            <button class="lang-option" data-lang="hi">हिन्दी</button>
+                            <button class="lang-option" data-lang="id">Indonesia</button>
+                            <button class="lang-option" data-lang="it">Italiano</button>
+                            <button class="lang-option" data-lang="ja">日本語</button>
+                            <button class="lang-option" data-lang="ko">한국어</button>
+                            <button class="lang-option" data-lang="ms">Melayu</button>
+                            <button class="lang-option" data-lang="nl">Nederlands</button>
+                            <button class="lang-option" data-lang="pl">Polski</button>
+                            <button class="lang-option" data-lang="pt">Português</button>
+                            <button class="lang-option" data-lang="ro">Română</button>
+                            <button class="lang-option" data-lang="ru">Русский</button>
+                            <button class="lang-option" data-lang="sv">Svenska</button>
+                            <button class="lang-option" data-lang="th">ไทย</button>
+                            <button class="lang-option" data-lang="tr">Türkçe</button>
+                            <button class="lang-option" data-lang="uk">Українська</button>
+                            <button class="lang-option" data-lang="ur">اردو</button>
+                            <button class="lang-option" data-lang="vi">Tiếng Việt</button>
+                            <button class="lang-option" data-lang="zh">中文</button>
+                        </div>
+                    </div>
+                </div>
+                {{end}}
+            </div>
+        </header>
+        <main id="hub-main" class="hub-main">
+            <div id="hub-groups"></div>
+            <p id="hub-nothing" class="hub-nothing hidden" data-i18n="hub_no_match">No instance matches the search.</p>
+            <section id="hub-empty" class="hub-empty hidden">
+                <h2 data-i18n="hub_empty">No instances yet</h2>
+                <p data-i18n="hub_empty_hint">Add the URL of a Kula, such as http://192.0.2.10:27960, to see it here.</p>
+                <button type="button" id="hub-add-first" class="hub-button hub-button-primary" data-i18n="hub_add">Add instance</button>
+            </section>
+        </main>
+        <footer class="hub-footer"><span id="hub-version"></span></footer>
+    </div>
+
+    <!-- Dashboards, side by side -->
+    <div id="viewer" class="hub-viewer hidden"></div>
+
+    <dialog id="editor" class="hub-dialog" aria-labelledby="editor-title">
+        <form id="editor-form" method="dialog" novalidate>
+            <h2 id="editor-title"></h2>
+            <label class="hub-field"><span data-i18n="hub_url">URL</span>
+                <input type="text" id="editor-url" inputmode="url" autocomplete="off" autocapitalize="none" spellcheck="false"
+                    placeholder="http://192.0.2.10:27960" required></label>
+            <div class="hub-field-pair">
+                <label class="hub-field"><span data-i18n="hub_name">Name</span>
+                    <input type="text" id="editor-name" maxlength="80" autocomplete="off" data-i18n-placeholder="hub_name_hint"
+                        placeholder="Its host name"></label>
+                <label class="hub-field"><span data-i18n="hub_group">Group</span>
+                    <input type="text" id="editor-group" maxlength="80" autocomplete="off" list="editor-groups"></label>
+                <datalist id="editor-groups"></datalist>
+            </div>
+            <div class="hub-field-pair">
+                <label class="hub-field"><span data-i18n="username">Username</span>
+                    <input type="text" id="editor-user" autocomplete="off" autocapitalize="none" spellcheck="false"></label>
+                <label class="hub-field"><span data-i18n="password">Password</span>
+                    <input type="password" id="editor-pass" autocomplete="new-password"></label>
+            </div>
+            <p class="hub-hint" data-i18n="hub_password_hint">Only if this Kula asks for them. The hub keeps them and signs in for you.</p>
+            <p id="editor-clear" class="hub-hint hub-hint-warning hidden" data-i18n="hub_http_warning">Over http:// the password crosses the network unencrypted.</p>
+            <div id="editor-pinned" class="hub-certificate hidden">
+                <span data-i18n="hub_cert_accepted">Accepted certificate (SHA-256)</span>
+                <code id="editor-pinned-print"></code>
+                <button type="button" id="editor-forget" class="hub-button" data-i18n="hub_cert_forget">Forget</button>
+            </div>
+            <div id="editor-problem" class="hub-problem hidden" role="alert">
+                <strong id="editor-problem-title"></strong>
+                <span id="editor-problem-detail"></span>
+                <code id="editor-problem-print" class="hidden"></code>
+                <div class="hub-problem-actions">
+                    <button type="button" id="editor-trust" class="hub-button hidden" data-i18n="hub_cert_accept">Accept this certificate</button>
+                    <button type="button" id="editor-follow" class="hub-button hidden"></button>
+                    <button type="button" id="editor-force" class="hub-button hidden" data-i18n="hub_save_anyway">Save anyway</button>
+                </div>
+            </div>
+            <div class="hub-dialog-actions">
+                <button type="button" id="editor-remove" class="hub-button hub-button-danger hidden" data-i18n="hub_remove">Remove</button>
+                <span class="hub-spacer"></span>
+                <button type="button" id="editor-cancel" class="hub-button" data-i18n="cancel">Cancel</button>
+                <button type="submit" id="editor-save" class="hub-button hub-button-primary" data-i18n="hub_save">Save</button>
+            </div>
+        </form>
+    </dialog>
+
+    <script type="module" nonce="{{.Nonce}}" src="hub/main.js" integrity="{{sri `hub/main.js`}}" crossorigin="anonymous"></script>
+</body>
+
+</html>

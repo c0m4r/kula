@@ -577,7 +577,7 @@ var unknownSetting = regexp.MustCompile(`field (\S+) not found in type \S+`)
 // does not have. An ignored key fails open: a misspelled `web.auth.enable:
 // true` would start Kula with authentication off. Every config.example.yaml
 // Kula has shipped decodes this way.
-func decodeStrict(data []byte, cfg *Config) error {
+func decodeStrict(data []byte, cfg any) error {
 	dec := yaml.NewDecoder(bytes.NewReader(data))
 	dec.KnownFields(true)
 	err := dec.Decode(cfg)
@@ -663,14 +663,7 @@ func load(path string, mustExist bool) (*Config, error) {
 	}
 	cfg.Web.BasePath = normalized
 
-	// Expand ~/ shorthand to the user's home directory
-	if len(cfg.Storage.Directory) > 1 && cfg.Storage.Directory[:2] == "~/" {
-		if homeDir, err := os.UserHomeDir(); err == nil {
-			cfg.Storage.Directory = filepath.Join(homeDir, cfg.Storage.Directory[2:])
-		}
-	}
-
-	if err := checkStorageDirectory(cfg); err != nil {
+	if cfg.Storage.Directory, err = storageDirectory(cfg.Storage.Directory, "kula"); err != nil {
 		return nil, err
 	}
 
@@ -1286,23 +1279,32 @@ func parseRetention(s string) (time.Duration, error) {
 	return time.Duration(n * scale), nil
 }
 
-func checkStorageDirectory(cfg *Config) error {
-	if cfg.Storage.Directory == "/var/lib/kula" {
-		if err := os.MkdirAll(cfg.Storage.Directory, 0750); err != nil || !isWritable(cfg.Storage.Directory) {
-			homeDir, err := os.UserHomeDir()
-			if err == nil {
-				fallbackDir := filepath.Join(homeDir, ".kula")
-				log.Printf("Notice: Insufficient permissions for /var/lib/kula, falling back to %s", fallbackDir)
-				if err := os.MkdirAll(fallbackDir, 0750); err != nil || !isWritable(fallbackDir) {
-					return fmt.Errorf("insufficient permissions to create data storage in /var/lib/kula or %s", fallbackDir)
-				}
-				cfg.Storage.Directory = fallbackDir
-			} else {
-				return fmt.Errorf("insufficient permissions to create data storage in /var/lib/kula: %w", err)
-			}
+// storageDirectory resolves the configured storage directory of the program
+// name: ~/ is the user's home directory, and the default, /var/lib/<name>,
+// falls back to ~/.<name> for a user who may not write there.
+func storageDirectory(dir, name string) (string, error) {
+	if len(dir) > 1 && dir[:2] == "~/" {
+		if homeDir, err := os.UserHomeDir(); err == nil {
+			dir = filepath.Join(homeDir, dir[2:])
 		}
 	}
-	return nil
+	system := "/var/lib/" + name
+	if dir != system {
+		return dir, nil
+	}
+	if err := os.MkdirAll(dir, 0750); err == nil && isWritable(dir) {
+		return dir, nil
+	}
+	homeDir, err := os.UserHomeDir()
+	if err != nil {
+		return "", fmt.Errorf("insufficient permissions to create data storage in %s: %w", system, err)
+	}
+	fallbackDir := filepath.Join(homeDir, "."+name)
+	log.Printf("Notice: Insufficient permissions for %s, falling back to %s", system, fallbackDir)
+	if err := os.MkdirAll(fallbackDir, 0750); err != nil || !isWritable(fallbackDir) {
+		return "", fmt.Errorf("insufficient permissions to create data storage in %s or %s", system, fallbackDir)
+	}
+	return fallbackDir, nil
 }
 
 func (c *Config) parseMaxBytes() error {
