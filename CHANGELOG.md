@@ -33,6 +33,7 @@ Types of changes: Added, Changed, Deprecated, Removed, Fixed, Security
 - go: update to 1.27.5 (building from source needs it)
 - go: update golang.org/x/crypto to 0.62.0
 - `check.sh` and CI run their tools (govulncheck, golangci-lint, Semgrep, zizmor) pinned by version and checksum
+- docker: the images of the showcase are pinned by digest
 - web: the access log also shows requests refused by auth, the origin check or CORS
 - web: requests with more than 32 KB of headers are refused (was 1 MB)
 
