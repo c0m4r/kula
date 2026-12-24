@@ -288,7 +288,8 @@ step away, and without user-namespace remapping container root is host root to t
 a branch you do not trust, use rootless Docker or `userns-remap`, and `--clean-cache` afterwards
 so the shared Go and npm caches it could have written are not reused. `addons/ci-local/` itself
 belongs to the checkout, so an untrusted branch also brings its own image definition. The image
-build verifies Go and Node.js archives against the checksums their publishers list, and pins
-Google's package signing key by fingerprint (`GOOGLE_LINUX_SIGNER_FPR`).
+is built on an Ubuntu image pinned by digest (`UBUNTU_IMAGE`). Its build verifies the Go, Node.js
+and Python archives against the checksums their publishers list, and pins Google's package signing
+key by fingerprint (`GOOGLE_LINUX_SIGNER_FPR`).
 
 Next: [Collector Subsystem](04-collector.md).

@@ -10,8 +10,9 @@
 # to the newest matching release when its layer is built, so --rebuild
 # refreshes them the way GitHub refreshes its images.
 
-ARG UBUNTU_VERSION=24.04
-FROM ubuntu:${UBUNTU_VERSION}
+# noble-20261120.1. ci-local.sh names another image only for CI_LOCAL_UBUNTU.
+ARG UBUNTU_IMAGE=ubuntu:24.04@sha256:168a88cc61bdd95c8f871e3903d4e0a525e340c2b28a70dadd6d1503ecc7c391
+FROM ${UBUNTU_IMAGE}
 
 SHELL ["/bin/bash", "-euo", "pipefail", "-c"]
 
@@ -58,8 +59,8 @@ RUN if [ "$(dpkg --print-architecture)" = amd64 ]; then \
         echo "Google Chrome has no $(dpkg --print-architecture) build; skipping it" >&2; \
     fi
 
-# The actions/python-versions builds setup-python installs, placed by their
-# own setup.sh. The manifest publishes no checksums.
+# The actions/python-versions builds setup-python installs, checked against
+# the hashes.sha256 of their release and placed by their own setup.sh.
 ARG PYTHON_VERSIONS=""
 RUN . /etc/os-release; \
     arch=$(dpkg --print-architecture | sed 's/^amd64$/x64/'); \
@@ -71,9 +72,13 @@ RUN . /etc/os-release; \
                    | select(.platform == "linux" and .arch == $a and .platform_version == $pv)) | .download_url' \
             <<<"$manifest"); \
         [ -n "$url" ] || { echo "No actions/python-versions build of Python $spec for Ubuntu $VERSION_ID $arch" >&2; exit 1; }; \
+        file=${url##*/}; \
         work=$(mktemp -d); \
-        curl -fsSL "$url" | tar -xz -C "$work"; \
-        (cd "$work" && bash ./setup.sh >/dev/null); \
+        curl -fsSL -o "$work/$file" "$url"; \
+        curl -fsSL "${url%/*}/hashes.sha256" | grep " $file\$" | (cd "$work" && sha256sum -c --quiet -); \
+        mkdir "$work/python"; \
+        tar -xz -C "$work/python" -f "$work/$file"; \
+        (cd "$work/python" && bash ./setup.sh >/dev/null); \
         rm -rf "$work"; \
     done; \
     chown -R runner:runner "$RUNNER_TOOL_CACHE"

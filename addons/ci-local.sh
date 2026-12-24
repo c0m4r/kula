@@ -17,7 +17,8 @@
 #
 # Options (before or after the command):
 #   --rebuild          rebuild the image, re-resolving the toolcache versions
-#   --pull             refresh the Ubuntu/Chrome layers from the registry
+#   --pull             pull the base image again when the image is built (only
+#                      for CI_LOCAL_UBUNTU=RELEASE; the default is a digest)
 #   --clean-cache      drop the Go/npm/pip cache volumes before running
 #   --step PATTERN     run only the `run` steps whose name contains PATTERN
 #                      (repeatable); setup actions always run
@@ -133,9 +134,9 @@ build_image() {
     local extra=()
     [ "$FORCE_REBUILD" = "1" ] && extra+=(--no-cache)
     [ "$PULL" = "1" ] && extra+=(--pull)
+    [ -n "${CI_LOCAL_UBUNTU:-}" ] && extra+=(--build-arg "UBUNTU_IMAGE=ubuntu:$CI_LOCAL_UBUNTU")
     docker build \
         --file addons/ci-local/Dockerfile \
-        --build-arg "UBUNTU_VERSION=$UBUNTU_VERSION" \
         --build-arg "GO_VERSIONS=$GO_VERSION" \
         --build-arg "NODE_VERSIONS=$NODE_VERSION" \
         --build-arg "PYTHON_VERSIONS=$PYTHON_VERSION" \
