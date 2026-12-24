@@ -52,8 +52,17 @@ if [ "$ARG" == "cross" ] || [ "$ARG" == "all" ]; then
             -o "dist/kula-$os-$VERSION-$arch" \
             ./cmd/kula/
 
-        # kula-scan ships as its own release asset. Its name must not match
-        # kula-linux-*, which release.sh bundles and the packages install.
+        # kula-hub and kula-scan ship as release assets of their own. Their
+        # names must not match kula-linux-*, which release.sh bundles and the
+        # packages install.
+        echo "Building kula-hub for $os/$arch..."
+        CGO_ENABLED=0 GOOS="$os" GOARCH="$arch" go build \
+            -trimpath \
+            -ldflags="-s -w" \
+            -buildvcs=false \
+            -o "dist/kula-hub-$os-$VERSION-$arch" \
+            ./cmd/kula-hub/
+
         echo "Building kula-scan for $os/$arch..."
         CGO_ENABLED=0 GOOS="$os" GOARCH="$arch" go build \
             -trimpath \
@@ -70,6 +79,15 @@ else
         -buildvcs=false \
         -o kula \
         ./cmd/kula/
+
+    echo "Building kula-hub..."
+
+    CGO_ENABLED=0 go build \
+        -trimpath \
+        -ldflags="-s -w" \
+        -buildvcs=false \
+        -o kula-hub \
+        ./cmd/kula-hub/
 
     echo "Building kula-scan..."
 

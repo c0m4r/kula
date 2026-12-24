@@ -1,8 +1,8 @@
 # Browser regressions for the dashboard, kept out of the main CI workflow so a
 # hung browser cannot hold up vet, test and lint results. Each suite runs as its
 # own step with a timeout several times its normal duration (local: dashboard
-# ~45s, performance ~2s, live ~40s, session expiry ~20s, AI panel ~30s), and
-# the job has an overall ceiling.
+# ~45s, performance ~2s, live ~40s, session expiry ~20s, AI panel ~30s, hub
+# ~15s), and the job has an overall ceiling.
 #
 # Same security model as ci.yml: read-only token, no persisted credentials,
 # only first-party actions/* pinned to full commit SHAs.
@@ -16,6 +16,7 @@ on:
       # What the pages and the server under them are built from: no Go tests,
       # and none of the commands and packages no fixture reaches.
       - 'cmd/kula/**'
+      - 'cmd/kula-hub/**'
       - 'internal/**'
       - '!internal/backup/**'
       - '!internal/tui/**'
@@ -100,3 +101,10 @@ jobs:
         env:
           KULA_BINARY: ./kula
         run: node --experimental-websocket internal/web/testdata/ai_panel_test.mjs
+
+      - name: kula-hub against two instances of kula serve
+        timeout-minutes: 2
+        env:
+          KULA_BINARY: ./kula
+          KULA_HUB_BINARY: ./kula-hub
+        run: node --experimental-websocket internal/hub/testdata/hub_test.mjs

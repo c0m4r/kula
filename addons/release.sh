@@ -45,9 +45,10 @@ for f in kula-linux-* ; do
     rm -rf kula
 done
 
-# kula-scan ships alone as a gzipped single binary per arch: an operator tool,
-# kept out of the kula bundle, the packages and the Docker image.
-for f in kula-scan-linux-* ; do
+# kula-hub and kula-scan ship alone, each as a gzipped single binary per arch:
+# programs of their own, kept out of the kula bundle, the packages and the
+# Docker image.
+for f in kula-hub-linux-* kula-scan-linux-* ; do
     gzip -nc "$f" > "${f}.gz"
 done
 
@@ -66,6 +67,7 @@ done
 # Remove the uncompressed raw binaries; we ship the .gz/.tar.gz/.deb/.rpm only.
 for arch in "${ARCHS[@]}"; do
     rm -f "dist/kula-linux-${VERSION}-${arch}"
+    rm -f "dist/kula-hub-linux-${VERSION}-${arch}"
     rm -f "dist/kula-scan-linux-${VERSION}-${arch}"
 done
 

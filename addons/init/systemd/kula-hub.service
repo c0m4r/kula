@@ -1,0 +1,53 @@
+[Unit]
+Description=Kula Hub - Many Kula instances in one place
+Documentation=https://github.com/c0m4r/kula
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+ExecStart=/usr/local/bin/kula-hub -config /etc/kula-hub/config.yaml
+Restart=on-failure
+RestartSec=5s
+User=kula-hub
+Group=kula-hub
+WorkingDirectory=/var/lib/kula-hub
+
+# The list of instances, with the passwords the hub signs in with, is kept in
+# /var/lib/kula-hub: a user of its own, and nobody else, may read it.
+StateDirectory=kula-hub
+StateDirectoryMode=0700
+RuntimeDirectory=kula-hub
+RuntimeDirectoryMode=0750
+
+# Hardening on top of the hub's built-in Landlock sandbox. A hub measures
+# nothing, so unlike kula.service it needs no view of the host's processes.
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+ReadOnlyPaths=/etc/kula-hub
+PrivateTmp=true
+PrivateDevices=true
+ProtectProc=invisible
+ProtectClock=true
+ProtectHostname=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
+ProtectControlGroups=true
+RestrictNamespaces=true
+RestrictRealtime=true
+RestrictSUIDSGID=true
+LockPersonality=true
+MemoryDenyWriteExecute=true
+RemoveIPC=true
+CapabilityBoundingSet=
+AmbientCapabilities=
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+SystemCallArchitectures=native
+UMask=0077
+
+LimitNOFILE=8192
+
+[Install]
+WantedBy=multi-user.target

@@ -16,6 +16,8 @@ if command -v node &>/dev/null && { [ -n "${KULA_CHROMIUM:-}" ] || command -v ch
     node --experimental-websocket internal/web/testdata/live_dashboard_test.mjs
     node --experimental-websocket internal/web/testdata/session_expiry_test.mjs
     node --experimental-websocket internal/web/testdata/ai_panel_test.mjs
+    # Builds kula-hub too, unless KULA_HUB_BINARY names a binary.
+    node --experimental-websocket internal/hub/testdata/hub_test.mjs
 else
     echo -e "${CYAN}Skipping frontend browser regressions (Node.js or Chromium/Chrome not installed)${RESET}"
 fi
