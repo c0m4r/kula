@@ -36,7 +36,7 @@ For operators and administrators who deploy and use Kula.
 | 15 | [Service Management](user/15-service-management.md) | systemd, OpenRC, runit |
 | 16 | [Troubleshooting](user/16-troubleshooting.md) | Common problems and fixes |
 | 17 | [HTTPS](user/17-https.md) | Native HTTPS (`web.tls`), HSTS, its self-signed certificate, key types, making your own certificate or your own CA (and a script that does), certbot, Docker, the snap |
-| 18 | [Kula Hub](user/18-kula-hub.md) | Many instances in one place: the `kula-hub` program |
+| 18 | [Kula Hub](user/18-kula-hub.md) | Many instances in one place: the `kula-hub` program (beta) |
 
 ## 🛠️ Developer Guide
 

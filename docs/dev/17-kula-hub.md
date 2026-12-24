@@ -4,6 +4,11 @@
 one place. This page is about how it is built; the [user guide](../user/18-kula-hub.md) is about
 running it.
 
+> [!IMPORTANT]
+> Kula Hub is in beta, and says so in its page, in `--help`, `-version` and the log
+> ([`main.go`](../../cmd/kula-hub/main.go)), in its example config, and in the README, the changelog
+> and the docs. Change them together once it is not.
+
 ## The idea
 
 The hub serves **Kula's own dashboard, from its own build**, once for each instance, below

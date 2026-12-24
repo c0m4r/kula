@@ -1,6 +1,8 @@
 # Kula Hub configuration
 # https://github.com/c0m4r/kula
 #
+# Kula Hub is in beta: settings may still change.
+#
 # The instances are not listed here: add them in the hub's page. The hub keeps
 # them, with the passwords to sign in to them, in
 # <storage.directory>/instances.json, which only its own user can read.

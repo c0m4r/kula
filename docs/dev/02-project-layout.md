@@ -7,7 +7,7 @@ kula/
 │   │   ├── main.go         # Subcommand dispatch, serve/tui loops, password prompt
 │   │   ├── disks.go        # `kula disks` listing of disks/partitions + persistent IDs
 │   │   └── system_info.go  # OS name + kernel version readers
-│   ├── kula-hub/           # Many instances in one place (separate binary)
+│   ├── kula-hub/           # Many instances in one place (separate binary, beta)
 │   ├── kula-scan/          # Black-box security scanner (separate binary)
 │   └── gen-mock-data/      # Mock timeseries generator for storage tests
 │

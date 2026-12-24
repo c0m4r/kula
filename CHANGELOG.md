@@ -16,7 +16,7 @@ Types of changes: Added, Changed, Deprecated, Removed, Fixed, Security
 
 ### Added
 
-- `kula-hub`, a separate program that shows and manages the dashboards of many Kula instances in one place
+- `kula-hub` (beta), a separate program that shows and manages the dashboards of many Kula instances in one place
 - Native HTTPS with `web.tls`: TLS 1.3 only, post-quantum key exchange and HTTP/2
 - Self-signed certificate for `kula.local` and `localhost` when `web.tls` names no `cert` and `key`
 - Plain HTTP on the HTTPS port is redirected to `https://` (`web.tls.redirect_http`); HSTS is opt-in with `web.tls.hsts`

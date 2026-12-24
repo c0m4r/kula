@@ -52,6 +52,22 @@
     text-align: center;
 }
 
+.hub-beta {
+    display: inline-block;
+    padding: 0.1rem 0.45rem;
+    border: 1px solid var(--accent-yellow);
+    border-radius: 100px;
+    color: var(--text-primary);
+    font-size: 0.7rem;
+    font-weight: 600;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+}
+
+.login-card .hub-beta {
+    margin-bottom: 0.5rem;
+}
+
 /* ---- Buttons and lists ---- */
 .hub-button {
     display: inline-flex;

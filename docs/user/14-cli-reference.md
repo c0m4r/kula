@@ -158,8 +158,8 @@ kula hash-password
 
 ## kula-hub
 
-[`kula-hub`](18-kula-hub.md), which shows many instances in one place, is a binary of its own with
-two commands: `serve` (the default) and `hash-password`. `-config` names its config file
+[`kula-hub`](18-kula-hub.md) (beta), which shows many instances in one place, is a binary of its
+own with two commands: `serve` (the default) and `hash-password`. `-config` names its config file
 (`kula-hub.yaml` in the current directory by default); `kula-hub --help` lists the rest.
 
 Next: [Service Management](15-service-management.md).

@@ -321,6 +321,7 @@ the root `kula` package, for its version).
 
 `cmd/kula-hub`, `internal/hub`, on `internal/web/site.go`. The hub shows an instance with Kula's
 dashboard from its own build, so whoever controls one instance does not get the hub's session.
+It is in beta for now; `docs/dev/17-kula-hub.md` lists where that is said.
 
 - Pass on a route of an instance only through `proxied` (`proxy.go`), and nothing of its headers but
   what `passOn` picks. Never serve HTML, a script or a redirect of an instance

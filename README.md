@@ -66,7 +66,7 @@ Monitoring NVIDIA GPUs might require additional setup — see [GPU troubleshooti
   HTTP/2, with your certificate (a renewed one is picked up without a restart) or a self-signed
   one Kula makes. A reverse proxy works too.
 - **[Backups][backups]** — scheduled snapshots of the storage tiers.
-- **[Kula Hub][hub]** — optional second binary, `kula-hub`: many Kula instances in one place, with a
+- **[Kula Hub][hub]** (beta) — optional second binary, `kula-hub`: many Kula instances in one place, with a
   live overview and their full dashboards side by side.
 - **Secure by default** — strict headers, CSRF protection, rate limits, DNS rebinding
   protection, and a [Landlock sandbox][sandbox] that confines file and network access. See the

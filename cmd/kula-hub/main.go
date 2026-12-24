@@ -32,7 +32,9 @@ var exampleConfig []byte
 const defaultConfigPath = "kula-hub.yaml"
 
 func usage(w io.Writer) {
-	_, _ = fmt.Fprintf(w, `Kula Hub v%s — many Kula instances in one place
+	_, _ = fmt.Fprintf(w, `Kula Hub v%s (beta) — many Kula instances in one place
+
+Its settings, files and API may still change.
 
 Usage:
   kula-hub [flags] [command]
@@ -99,7 +101,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 	case err != nil:
 		return 2
 	case opts.version:
-		_, _ = fmt.Fprintf(stdout, "Kula Hub v%s\n", kula.Version)
+		_, _ = fmt.Fprintf(stdout, "Kula Hub v%s (beta)\n", kula.Version)
 		return 0
 	}
 	if opts.configGiven {
@@ -138,7 +140,7 @@ func hashPassword(opts options, stderr io.Writer) int {
 
 // serve runs the hub until ctx ends, and returns the exit code.
 func serve(ctx context.Context, cfg *config.HubConfig, configPath string) int {
-	log.Printf("Kula Hub v%s starting...", kula.Version)
+	log.Printf("Kula Hub v%s (beta) starting...", kula.Version)
 
 	// As for kula serve: a hardening layer, not a requirement.
 	if err := sandbox.EnforceHub(configPath, cfg.Storage.Directory, cfg.Server(), cfg.Instances.CAFile); err != nil {

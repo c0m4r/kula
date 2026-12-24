@@ -1,5 +1,10 @@
 # Kula Hub
 
+> [!IMPORTANT]
+> Kula Hub is in beta. Its settings, files and API may still change in any release. It keeps the
+> passwords of your instances, so read [Security](#security) before you rely on it. Kula itself is
+> not affected: it works the same with or without a hub.
+
 `kula-hub` shows many Kula instances in one place. It is a program of its own: it runs on one
 host, connects to the Kulas you add in its page, and gives you
 
