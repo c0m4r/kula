@@ -141,6 +141,8 @@ func newUpstream(in Instance, roots *x509.CertPool) *upstream {
 // tlsConfig returns how an instance's certificate is judged: against roots and
 // its host name, or, when a user accepted one, by being that certificate.
 func tlsConfig(in Instance, roots *x509.CertPool) *tls.Config {
+	// Semgrep reports the check turned off below here, where cfg is made.
+	// nosemgrep: bypass-tls-verification
 	cfg := &tls.Config{MinVersion: tls.VersionTLS12, RootCAs: roots}
 	if in.Fingerprint != "" {
 		// The check below is stricter than the one this turns off: it accepts

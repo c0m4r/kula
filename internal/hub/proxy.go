@@ -159,6 +159,8 @@ func (h *Hub) passOn(w http.ResponseWriter, resp *http.Response, stream bool) {
 	for {
 		n, err := resp.Body.Read(buf)
 		if n > 0 {
+			// An event stream or JSON, with nosniff (not text/html); the XSS rule doesn't apply.
+			// nosemgrep: no-direct-write-to-responsewriter
 			if _, writeErr := w.Write(buf[:n]); writeErr != nil {
 				return
 			}

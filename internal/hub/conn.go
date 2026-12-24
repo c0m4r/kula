@@ -6,7 +6,7 @@ import (
 	"errors"
 	"io"
 	"log"
-	"math/rand/v2"
+	"math/rand/v2" // nosemgrep: go.lang.security.audit.crypto.math_random.math-random-used -- spreads the reconnects; no secret depends on it
 	"net/http"
 	"net/url"
 	"sync"
