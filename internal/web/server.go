@@ -61,7 +61,9 @@ type Server struct {
 	ollama          *ollamaClient
 	ollamaLimiter   *chatRateLimiter
 	ollamaMetaLim   *chatRateLimiter
-	hosts           *hostPolicy // nil: every Host is answered (see host_check.go)
+	hosts           *hostPolicy       // nil: every Host is answered (see host_check.go)
+	site            *Site             // what is served in place of Kula's dashboard and API; nil in Kula (see site.go)
+	locales         map[string][]byte // a site's translations by language, Kula's among them
 
 	// What Listen opened for Serve: the listeners, with web.tls each wrapped
 	// to speak TLS only, the plain side of each for the redirect server, and
@@ -360,7 +362,7 @@ func (w *gzipResponseWriter) finish() {
 // matches routes on the path below basePath.
 func gzipMiddleware(next http.Handler, basePath string, limits *connLimiter) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if strings.HasPrefix(strings.TrimPrefix(r.URL.Path, basePath), "/api/ollama/") ||
+		if streamsChat(strings.TrimPrefix(r.URL.Path, basePath)) ||
 			compressedFormat(r.URL.Path) {
 			next.ServeHTTP(w, r)
 			return
@@ -641,7 +643,9 @@ func (s *Server) buildHandler() http.Handler {
 		return loggingMiddleware(s.cfg, "API", s.corsMiddleware(h))
 	}
 
-	if s.cfg.UI {
+	if s.site != nil {
+		s.siteRoutes(mux, logged)
+	} else if s.cfg.UI {
 		mux.Handle("/api/login", logged(csrfAPI))
 		mux.Handle("/api/logout", logged(csrfAPI))
 		mux.Handle("/api/auth/status", logged(csrfAPI))
@@ -1441,11 +1445,11 @@ func (s *Server) handleI18n(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	data, err := i18n.GetRawLocale(lang)
+	data, err := s.locale(lang)
 	if err != nil {
 		// Fallback to English if language not found
 		if lang != "en" {
-			data, err = i18n.GetRawLocale("en")
+			data, err = s.locale("en")
 		}
 		if err != nil {
 			jsonError(w, "translation not found", http.StatusNotFound)
@@ -1465,6 +1469,9 @@ type wsHub struct {
 	clients map[*wsClient]bool
 	regCh   chan *wsClient
 	unregCh chan *wsClient
+	// done, once closed, ends run and the connection of every client. Kula's
+	// own stream lasts as long as the process and never closes it.
+	done chan struct{}
 }
 
 func newWSHub() *wsHub {
@@ -1472,12 +1479,15 @@ func newWSHub() *wsHub {
 		clients: make(map[*wsClient]bool),
 		regCh:   make(chan *wsClient, 16),
 		unregCh: make(chan *wsClient, 16),
+		done:    make(chan struct{}),
 	}
 }
 
 func (h *wsHub) run() {
 	for {
 		select {
+		case <-h.done:
+			return
 		case client := <-h.regCh:
 			h.mu.Lock()
 			// Never resurrect a client that has already been unregistered.
@@ -1739,7 +1749,11 @@ func forwardedAddr(entry string) (string, bool) {
 func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 	w.WriteHeader(http.StatusOK)
-	_, _ = w.Write([]byte("kula is healthy"))
+	name := "kula"
+	if s.site != nil {
+		name = s.site.Name
+	}
+	_, _ = w.Write([]byte(name + " is healthy"))
 }
 
 func (s *Server) handleIndex(w http.ResponseWriter, r *http.Request) {
@@ -1837,6 +1851,20 @@ func (s *Server) handleStatic(w http.ResponseWriter, r *http.Request) {
 	_, _ = w.Write(data)
 }
 
+// pageData is what the page templates are rendered with.
+type pageData struct {
+	Nonce        string
+	SRI          map[string]string
+	AuthEnabled  bool // the page carries the login form
+	AIPanel      bool
+	LangForce    bool
+	EasterEgg    bool
+	BasePath     string
+	PrefScope    string // set by kula-hub: whose dashboard it is, for prefs.js
+	GameScoreURL string
+	DefaultTheme string
+}
+
 func (s *Server) renderTemplate(w http.ResponseWriter, r *http.Request, templateName string) {
 	nonce, ok := r.Context().Value(nonceKey).(string)
 	if !ok {
@@ -1849,17 +1877,7 @@ func (s *Server) renderTemplate(w http.ResponseWriter, r *http.Request, template
 	// visitor whether the assistant is enabled, so it always carries them;
 	// without auth /api/config tells anyone anyway.
 	aiPanel := s.cfg.Auth.Enabled || (s.ollama != nil && s.ollama.cfg.Enabled)
-	data := struct {
-		Nonce        string
-		SRI          map[string]string
-		AuthEnabled  bool
-		AIPanel      bool
-		LangForce    bool
-		EasterEgg    bool
-		BasePath     string
-		GameScoreURL string
-		DefaultTheme string
-	}{
+	s.render(w, templateName, pageData{
 		Nonce:        nonce,
 		SRI:          s.sriHashes,
 		AuthEnabled:  s.cfg.Auth.Enabled,
@@ -1869,8 +1887,11 @@ func (s *Server) renderTemplate(w http.ResponseWriter, r *http.Request, template
 		BasePath:     s.cfg.BasePath,
 		GameScoreURL: s.gameScoreURL,
 		DefaultTheme: s.global.DefaultTheme,
-	}
+	})
+}
 
+// render answers with the page templateName makes of data.
+func (s *Server) render(w http.ResponseWriter, templateName string, data pageData) {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	// The page carries this response's CSP nonce, which must never be served
 	// twice: neither the browser nor a shared cache may keep a copy.

@@ -48,6 +48,9 @@ export function requireLogin() {
     disconnectWS();
     closeSystemInfo({ useHistory: false });
     state.csrfToken = null;
+    // A dashboard of kula-hub has no login form. In the hub's page that page
+    // shows one; in a tab of its own, the hub sends this one there.
+    if (window.KULA_PREF_SCOPE && window.top === window) location.reload();
     document.getElementById('btn-logout')?.classList.add('hidden');
     document.getElementById('login-overlay')?.classList.remove('hidden');
     document.getElementById('dashboard').style.filter = 'blur(8px)';

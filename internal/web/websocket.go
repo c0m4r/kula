@@ -93,6 +93,22 @@ func (s *Server) newUpgrader() websocket.Upgrader {
 }
 
 func (s *Server) handleWebSocket(w http.ResponseWriter, r *http.Request) {
+	s.serveWebSocket(w, r, s.hub, func() []byte {
+		sample := s.collector.Latest()
+		if sample == nil {
+			return nil
+		}
+		data, err := json.Marshal(sample)
+		if err != nil {
+			return nil // BroadcastSample logs it
+		}
+		return data
+	})
+}
+
+// serveWebSocket upgrades r and sends the client what hub broadcasts, after
+// what latest returns then (nothing for nil).
+func (s *Server) serveWebSocket(w http.ResponseWriter, r *http.Request, hub *wsHub, latest func() []byte) {
 	ip := getClientIP(r, s.cfg.TrustProxy)
 
 	// Remember which session authorized this upgrade. AuthMiddleware has already
@@ -168,11 +184,17 @@ func (s *Server) handleWebSocket(w http.ResponseWriter, r *http.Request) {
 			// here would race a broadcast that is still iterating the clients
 			// map. The write pump below still learns of the close through the
 			// `!ok` receive, just via the hub.
-			s.hub.unregCh <- client
+			select {
+			case hub.unregCh <- client:
+			case <-hub.done:
+			}
 		})
 	}
 
-	s.hub.regCh <- client
+	select {
+	case hub.regCh <- client:
+	case <-hub.done: // the write pump below sees it too, and ends the connection
+	}
 	defer func() {
 		unregister()
 		_ = conn.Close()
@@ -180,13 +202,10 @@ func (s *Server) handleWebSocket(w http.ResponseWriter, r *http.Request) {
 
 	// Send initial current data, under the same write deadline as every
 	// later write: a client that never reads must not hold the handler.
-	if sample := s.collector.Latest(); sample != nil {
-		data, err := json.Marshal(sample)
-		if err == nil {
-			_ = conn.SetWriteDeadline(time.Now().Add(10 * time.Second))
-			if err := conn.WriteMessage(websocket.TextMessage, data); err != nil {
-				return
-			}
+	if data := latest(); data != nil {
+		_ = conn.SetWriteDeadline(time.Now().Add(10 * time.Second))
+		if err := conn.WriteMessage(websocket.TextMessage, data); err != nil {
+			return
 		}
 	}
 
@@ -238,6 +257,11 @@ func (s *Server) handleWebSocket(w http.ResponseWriter, r *http.Request) {
 
 	for {
 		select {
+		case <-hub.done:
+			_ = conn.SetWriteDeadline(time.Now().Add(10 * time.Second))
+			_ = conn.WriteMessage(websocket.CloseMessage,
+				websocket.FormatCloseMessage(websocket.CloseGoingAway, "stream ended"))
+			return
 		case data, ok := <-client.sendCh:
 			_ = conn.SetWriteDeadline(time.Now().Add(10 * time.Second))
 			if !ok {

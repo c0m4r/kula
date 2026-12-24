@@ -10,11 +10,23 @@
 // Values whose write failed, so this page still sees what it last stored.
 const unsaved = new Map();
 
+// kula-hub shows the dashboards of many hosts under one origin, and so in one
+// storage, and names the host in window.KULA_PREF_SCOPE. What a preference
+// says of one host's devices is kept apart by it: the selected interfaces and
+// disks, the split charts and the graph bounds. The rest (theme, language,
+// layout, card order) is the visitor's everywhere.
+const SCOPE = (typeof window !== 'undefined' && window.KULA_PREF_SCOPE) || '';
+const PER_HOST = /^kula_(?:sel_|split_|graphs_max$)/;
+
+function storageKey(key) {
+    return SCOPE && PER_HOST.test(key) ? `${key}@${SCOPE}` : key;
+}
+
 /** The stored string for key, or null when there is none or storage is blocked. */
 export function readPref(key) {
     if (unsaved.has(key)) return unsaved.get(key);
     try {
-        return localStorage.getItem(key);
+        return localStorage.getItem(storageKey(key));
     } catch (_error) {
         return null;
     }
@@ -34,7 +46,7 @@ export function readJsonPref(key, fallback) {
 export function writePref(key, value) {
     const text = String(value);
     try {
-        localStorage.setItem(key, text);
+        localStorage.setItem(storageKey(key), text);
         unsaved.delete(key);
     } catch (_error) {
         unsaved.set(key, text);
@@ -48,6 +60,6 @@ export function writeJsonPref(key, value) {
 export function removePref(key) {
     unsaved.delete(key);
     try {
-        localStorage.removeItem(key);
+        localStorage.removeItem(storageKey(key));
     } catch (_error) { /* storage blocked: nothing was stored */ }
 }

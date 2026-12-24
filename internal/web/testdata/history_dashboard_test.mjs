@@ -71,7 +71,7 @@ const server = http.createServer((req, res) => {
             let html = source(variant, 'internal/web/static/index.html').toString();
             html = html.replace(/\{\{if \.BasePath\}\}[\s\S]*?\{\{end\}\}/g, `<base href="/${variant}/">`)
                 .replace(/\{\{if \.AuthEnabled\}\}([\s\S]*?)\{\{end\}\}/g, '$1')
-                .replace(/\{\{if \.EasterEgg\}\}[\s\S]*?\{\{end\}\}/g, '')
+                .replace(/\{\{if \.(?:EasterEgg|PrefScope)\}\}[\s\S]*?\{\{end\}\}/g, '')
                 .replace(/window.KULA_BASE_PATH = \{\{\.BasePath\}\}/, `window.KULA_BASE_PATH = "/${variant}"`)
                 .replace(/\s*integrity="[^"]*"/g, '').replace(/\{\{[^}]*\}\}/g, '')
                 .replace(/<script type="module"[\s\S]*?<\/script>/, `<script type="module" src="audit-client.js"></script>`);

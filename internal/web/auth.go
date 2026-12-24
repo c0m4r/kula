@@ -37,6 +37,7 @@ type AuthManager struct {
 	UserLimiter *RateLimiter
 	trustProxy  bool
 	basePath    string // web.base_path, which decides the session cookie's name
+	cookie      string // the cookie's name without a prefix; empty: sessionCookie
 	security    config.SecurityConfig
 	// secureOnly makes LoadSessions drop a session whose cookie was issued
 	// without the Secure flag. Set with web.tls on, where every new session
@@ -521,24 +522,34 @@ func (a *AuthManager) RevokeSession(token string) {
 // from https:// only, and __Host- also only for the whole host (Path=/),
 // which web.base_path is not.
 const (
-	sessionCookie       = "kula_session" // over plain HTTP
-	sessionCookieHost   = "__Host-" + sessionCookie
-	sessionCookieSecure = "__Secure-" + sessionCookie
+	sessionCookie      = "kula_session" // over plain HTTP
+	cookiePrefixHost   = "__Host-"
+	cookiePrefixSecure = "__Secure-"
 )
+
+// plainCookieName is the session cookie's name over plain HTTP. kula-hub has
+// one of its own: cookies ignore the port too, so with one name a Kula and a
+// hub on the same host would sign each other's users out.
+func (a *AuthManager) plainCookieName() string {
+	if a.cookie == "" {
+		return sessionCookie
+	}
+	return a.cookie
+}
 
 // sessionCookieName returns the name of the session cookie issued to r.
 func (a *AuthManager) sessionCookieName(r *http.Request) string {
 	if !requestIsHTTPS(r, a.trustProxy) {
-		return sessionCookie
+		return a.plainCookieName()
 	}
 	return a.protectedCookieName()
 }
 
 func (a *AuthManager) protectedCookieName() string {
 	if a.basePath == "" {
-		return sessionCookieHost
+		return cookiePrefixHost + a.plainCookieName()
 	}
-	return sessionCookieSecure
+	return cookiePrefixSecure + a.plainCookieName()
 }
 
 // sessionCookies returns the values of the session cookies r carries. Over
@@ -550,7 +561,7 @@ func (a *AuthManager) protectedCookieName() string {
 func (a *AuthManager) sessionCookies(r *http.Request) []string {
 	cookies := r.CookiesNamed(a.protectedCookieName())
 	if !requestIsHTTPS(r, a.trustProxy) {
-		cookies = append(cookies, r.CookiesNamed(sessionCookie)...)
+		cookies = append(cookies, r.CookiesNamed(a.plainCookieName())...)
 	}
 	tokens := make([]string, len(cookies))
 	for i, c := range cookies {
