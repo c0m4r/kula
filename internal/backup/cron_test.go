@@ -67,6 +67,10 @@ func TestScheduleMatches(t *testing.T) {
 		{"0 0 1 * 4", midnight, true},
 		{"0 0 4 * 1", midnight, true},
 		{"0 0 1 * 1", midnight, false},
+		// A day field that starts with * is not restricted -> both must match.
+		{"0 0 */2 * 4", midnight, false}, // a Thursday, but not an odd day
+		{"0 0 */3 * 4", midnight, true},  // 1, 4, 7...
+		{"0 0 5 * */2", midnight, false}, // Sun, Tue, Thu, Sat, but not the 5th
 		{"0 9-12 * * *", noon, true},
 		{"0 9-11,13 * * *", noon, false},
 		{"5/10 * * * *", min15, true}, // 5, 15, 25...

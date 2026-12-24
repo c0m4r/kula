@@ -14,8 +14,9 @@ import (
 //
 // Each field supports "*", lists ("a,b"), ranges ("a-b"), and steps ("*/n",
 // "a-b/n", "a/n"). Day-of-month and day-of-week follow the conventional Vixie
-// cron rule: when both are restricted (neither is "*") a tick matches if either
-// field matches; otherwise both must match.
+// cron rule: when both are restricted (neither starts with "*") a tick matches
+// if either field matches; otherwise both must match, so "*/2" narrows the days
+// the other field names.
 type Schedule struct {
 	minute  uint64 // bits 0-59
 	hour    uint64 // bits 0-23
@@ -87,23 +88,17 @@ func (s *Schedule) Matches(t time.Time) bool {
 	domMatch := s.dom&(1<<uint(t.Day())) != 0
 	dowMatch := s.dow&(1<<uint(int(t.Weekday()))) != 0
 
-	switch {
-	case s.domStar && s.dowStar:
-		return true
-	case s.domStar:
-		return dowMatch
-	case s.dowStar:
-		return domMatch
-	default:
-		// Both restricted: OR semantics (classic Vixie cron behavior).
-		return domMatch || dowMatch
+	if s.domStar || s.dowStar {
+		return domMatch && dowMatch
 	}
+	// Both restricted: OR semantics (classic Vixie cron behavior).
+	return domMatch || dowMatch
 }
 
 // parseField parses a single crontab field into a bitmask over [min, max] and
-// reports whether the field is a bare "*" (relevant only for dom/dow).
+// reports whether the field starts with "*" (relevant only for dom/dow).
 func parseField(field string, minVal, maxVal int) (uint64, bool, error) {
-	star := field == "*"
+	star := strings.HasPrefix(field, "*")
 	var bits uint64
 
 	for _, part := range strings.Split(field, ",") {

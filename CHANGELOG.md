@@ -57,6 +57,8 @@ Types of changes: Added, Changed, Deprecated, Removed, Fixed, Security
 - AI assistant: an answer cut at `ollama.timeout` says so
 - AI assistant: conversations are dropped at sign-out
 - A negative, non-numeric or oversized `max_size` or `backup.retention` is refused at startup, as is text after a size's unit
+- `backup.cron`: a step of 1 after a single value (`0/1`) is no longer ignored (#55)
+- `backup.cron`: `*/2` in a day field narrows the other day field, as in cron, instead of adding days
 
 ## [0.22.0] - 2026-11-14
 

@@ -30,7 +30,8 @@ backup:
 - **`enabled`** — turn scheduled backups on. An invalid `cron` expression fails fast at
   startup (before the server starts), so a typo won't silently disable backups.
 - **`cron`** — minute, hour, day-of-month, month, day-of-week. Default `0 0 * * *` runs at
-  midnight.
+  midnight. With both day fields set, a day that matches either one is enough; when one of
+  them starts with `*` (`*/2` too), both must match.
 - **`maxtier`** — counting from the raw tier:
   - `1` = `tier_0.dat` only (raw 1-second data)
   - `2` = `tier_0` + `tier_1`
