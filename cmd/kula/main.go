@@ -1,34 +1,30 @@
 package main
 
 import (
-	"bufio"
 	"context"
 	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
 	"io"
-	"io/fs"
 	"log"
 	"math"
 	"os"
 	"os/signal"
 	"path/filepath"
 	"runtime"
-	"strings"
 	"syscall"
 	"time"
 
 	"kula"
 	"kula/internal/backup"
+	"kula/internal/cli"
 	"kula/internal/collector"
 	"kula/internal/config"
 	"kula/internal/sandbox"
 	"kula/internal/storage"
 	"kula/internal/tui"
 	"kula/internal/web"
-
-	"github.com/charmbracelet/x/term"
 )
 
 var version = kula.Version
@@ -228,7 +224,7 @@ func main() {
 	}
 
 	if cmd == "hash-password" {
-		password := readPasswordWithAsterisks()
+		password := cli.ReadPassword()
 		if password == "" {
 			// A config holding the hash of nothing would accept an empty
 			// password, as after a scripted run with an unset variable.
@@ -277,30 +273,8 @@ func main() {
 }
 
 // seedExplicitConfig prepares a config path given with -config, which Kula
-// then must read: one that does not exist is created from the packaged
-// example, as on a first run. When that fails, it is an error — never a
-// start on built-in defaults, which would serve with auth off. The file is
-// created exclusively, so a link left at the path is not followed.
-func seedExplicitConfig(path string) error {
-	if _, err := os.Lstat(path); !errors.Is(err, fs.ErrNotExist) {
-		return nil // exists, or cannot be looked at: loading reports it
-	}
-	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
-	if err != nil {
-		return fmt.Errorf("config %q does not exist and cannot be created from the packaged example: %w", path, err)
-	}
-	if _, err = f.Write(kula.ExampleConfig); err == nil {
-		err = f.Close()
-	} else {
-		_ = f.Close()
-	}
-	if err != nil {
-		_ = os.Remove(path)
-		return fmt.Errorf("config %q does not exist and cannot be created from the packaged example: %w", path, err)
-	}
-	log.Printf("Warning: config %q did not exist; seeded it from the packaged example", path)
-	return nil
-}
+// then must read (see cli.SeedConfig).
+func seedExplicitConfig(path string) error { return cli.SeedConfig(path, kula.ExampleConfig) }
 
 // collectionStopTimeout bounds how long a shutdown waits for the collection
 // loop to finish the sample it is on.
@@ -497,51 +471,6 @@ func runTUI(cfg *config.Config, osName, kernelVersion, cpuArch string) {
 	if err := tui.RunHeadless(coll, opts); err != nil {
 		log.Fatalf("TUI error: %v", err)
 	}
-}
-
-func readPasswordWithAsterisks() string {
-	fmt.Print("Enter password: ")
-	fd := uintptr(syscall.Stdin)
-	oldState, err := term.MakeRaw(fd)
-	if err != nil {
-		// Not a terminal: read one line. Only its line ending is dropped, so
-		// the hash is of exactly the password a login will send.
-		reader := bufio.NewReader(os.Stdin)
-		password, _ := reader.ReadString('\n')
-		return strings.TrimRight(password, "\r\n")
-	}
-	defer func() { _ = term.Restore(fd, oldState) }()
-
-	var password []byte
-	b := make([]byte, 1)
-	for {
-		n, err := os.Stdin.Read(b)
-		if err != nil || n == 0 {
-			break
-		}
-
-		if b[0] == '\n' || b[0] == '\r' {
-			fmt.Print("\n\r")
-			break
-		}
-
-		if b[0] == 3 { // Ctrl+C
-			_ = term.Restore(fd, oldState)
-			os.Exit(1)
-		}
-
-		if b[0] == 127 || b[0] == '\b' { // Backspace
-			if len(password) > 0 {
-				password = password[:len(password)-1]
-				fmt.Print("\b \b")
-			}
-			continue
-		}
-
-		password = append(password, b[0])
-		fmt.Print("*")
-	}
-	return string(password)
 }
 
 // errTierNotInspected is returned by runInspectTier when a tier file exists
