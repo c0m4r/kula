@@ -9,17 +9,14 @@ RESET="\033[0m"
 
 cd "$(dirname "$0")/.."
 
-echo -e 
-if [ -x ~/go/bin/govulncheck ]; then
-    echo -e "${CYAN}Running local govulncheck...${RESET}"
-    ~/go/bin/govulncheck ./...
-elif command -v govulncheck &>/dev/null; then
-    echo -e "${CYAN}Running system govulncheck...${RESET}"
-    govulncheck ./...
-else
-    echo "Skipping govulncheck: not found"
-    echo "Install with: go install golang.org/x/vuln/cmd/govulncheck@latest" ; sleep 3
-fi
+# Runs a tool at the version and hashes pinned in addons/tools/, never one that
+# is installed. Go fetches and builds it the first time, and keeps it.
+pinned() { # NAME ARGS...
+    go tool -modfile="addons/tools/$1.mod" "$@"
+}
+
+echo -e "${CYAN}Running govulncheck...${RESET}"
+pinned govulncheck ./...
 
 echo -e "${CYAN}Checking gofmt...${RESET}"
 unformatted=$(gofmt -l .)
@@ -42,15 +39,7 @@ real_kula='^(TestScanJudgesTheRealKula|TestScanJudgesAKulaWithoutTheUI|TestWebSo
 go test -v -race -skip "$real_kula" ./...
 go test -v -race -run "$real_kula" ./cmd/kula-scan
 
-if [ -x ~/go/bin/golangci-lint ]; then
-    echo -e "${CYAN}Running local golangci-lint...${RESET}"
-    ~/go/bin/golangci-lint run ./...
-elif command -v golangci-lint &>/dev/null; then
-    echo -e "${CYAN}Running system golangci-lint...${RESET}"
-    golangci-lint run ./...
-else
-    echo -e "${CYAN}Skipping golangci-lint (not installed)${RESET}"
-    echo "  Install: https://golangci-lint.run/welcome/install/"
-fi
+echo -e "${CYAN}Running golangci-lint...${RESET}"
+pinned golangci-lint run ./...
 
 echo -e "\n🎉 All checks ${GREEN}passed!${RESET}"

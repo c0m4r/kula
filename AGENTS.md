@@ -22,9 +22,13 @@ runtime dependency.
 | Packaging helpers still leave a tree that vets and passes the web tests | `./addons/packaging/check_helpers.sh` |
 
 `./addons/check.sh` runs, in order: `govulncheck` → `gofmt -l .` → `go vet ./...` →
-`go test -v -race ./...` → `golangci-lint`. govulncheck and golangci-lint print "Skipping" when
-not installed; gofmt, vet and the race tests always run and must be clean. Run `gofmt -w .`
+`go test -v -race ./...` → `golangci-lint`. All of it must be clean. Run `gofmt -w .`
 before the gate. Tests run with `-race` — a plain `go test ./...` pass is not the gate.
+
+It and CI run govulncheck and golangci-lint from `addons/tools/`, which pins each tool and every
+module it is built from by version and hash, and never an installed one. Change a pin only with
+`./addons/go_modules_updates.py --pin-tool PACKAGE@vX.Y.Z`; do not use `go install tool@version`,
+which checks nothing against the repository.
 
 ## Invariants
 

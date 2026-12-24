@@ -3,9 +3,10 @@
 ## Prerequisites
 
 - **Go** — the version pinned in [go.mod](../../go.mod).
-- Optional dev tools used by `check.sh`:
-  - [`govulncheck`](https://golang.org/x/vuln/cmd/govulncheck)
-  - [`golangci-lint`](https://golangci-lint.run/)
+- Nothing to install for `check.sh`: Go fetches and builds
+  [`govulncheck`](https://golang.org/x/vuln/cmd/govulncheck) and
+  [`golangci-lint`](https://golangci-lint.run/) at [their pinned versions](#pinned-tools) the
+  first time it runs, which needs the network.
 
 The binary is **CGO-free** (`CGO_ENABLED=0`) and fully static.
 
@@ -49,12 +50,11 @@ Supported targets: `linux/amd64`, `linux/arm64`, `linux/riscv64`.
 
 [`addons/check.sh`](../../addons/check.sh) is the canonical pre-commit gate. It runs, in order:
 
-1. **`govulncheck ./...`** — known-vulnerability scan (prefers `~/go/bin`, then system; skips
-   with a hint if absent).
+1. **`govulncheck ./...`** — known-vulnerability scan ([pinned](#pinned-tools)).
 2. **`gofmt -l .`** — fails on any unformatted file (run `gofmt -w .` to fix).
 3. **`go vet ./...`**.
 4. **`go test -v -race ./...`** — full test suite with the race detector.
-5. **`golangci-lint run ./...`** — linting (skips with a hint if absent).
+5. **`golangci-lint run ./...`** — linting ([pinned](#pinned-tools)).
 
 ```bash
 ./addons/check.sh
@@ -84,7 +84,7 @@ See [Testing & QA](12-testing.md) for what's covered.
 ## Updating dependencies
 
 ```bash
-./addons/go_modules_updates.py           # report outdated used modules and their release dates (check-only)
+./addons/go_modules_updates.py           # report outdated used modules and pinned tools, with release dates
 go get example.com/module@v1.2.3         # the versions it lists as at least 14 days old
 go mod tidy
 ```
@@ -97,6 +97,31 @@ prints the `go get` line for the rest. Check what they pull in with `git diff go
 `govulncheck` reports for Kula is the exception: take it when it is out. `go.sum` and the
 checksum database keep a version from changing once fetched; they cannot tell a malicious
 release from a good one.
+
+`go.mod` names versions and `go.sum` has the SHA-256 hash of each one's content (`h1:`), so the
+two together are what a tag with a digest is for an image. Go stops with `checksum mismatch` when
+a module it downloads, or the record of one it has, differs from `go.sum`, and with `missing
+go.sum entry` when there is no hash to compare. A hash enters `go.sum` only once the checksum
+database, a public append-only log, confirms it. A build does not hash the files already unpacked
+in the module cache again; `go mod verify` does.
+
+### Pinned tools
+
+`go install tool@version` reads no `go.sum`: the checksum database alone vouches for the tool and
+its dependencies. The tools `check.sh` and CI run are therefore pinned in
+[`addons/tools/`](../../addons/tools/), each with a `.mod` that has the version of the tool and of
+every module it is built from, and a `.sum` with their hashes. Go checks them as it does Kula's
+own, and builds the tool with the Go in use:
+
+```bash
+go tool -modfile=addons/tools/golangci-lint.mod golangci-lint run ./...
+./addons/go_modules_updates.py --pin-tool golang.org/x/vuln/cmd/govulncheck@v1.10.0   # change a pin
+```
+
+`go_modules_updates.py` lists the updates of these tools too, and prints the `--pin-tool` line for
+each at least 14 days old. It writes both files from nothing, with the checksum database on
+whatever the local Go settings are. They are not named `go.mod`, so that no scanner takes the
+tools' dependencies for Kula's.
 
 There are companion scripts: [`addons/chartjs-updates.py`](../../addons/chartjs-updates.py)
 (report newer Chart.js/plugin releases than the bundled ones), and

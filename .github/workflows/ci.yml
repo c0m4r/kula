@@ -14,9 +14,10 @@
 #   * No third-party actions.
 #       Only first-party actions/* are used, each pinned to a full commit
 #       SHA (tags are mutable and can be re-pointed; a SHA cannot).
-#   * Dev tools (govulncheck, golangci-lint) are installed from pinned
-#       versions via the Go toolchain. Within the read-only sandbox above
-#       they have no path to the remote repo regardless of what they do.
+#   * Dev tools (govulncheck, golangci-lint) are built by the Go toolchain
+#       from addons/tools/, which pins each, and every module it is built
+#       from, by version and hash. Within the read-only sandbox above they
+#       have no path to the remote repo regardless of what they do.
 #   * The chartjs-bundle job installs the npm packages locked in
 #       addons/chartjs/package-lock.json, with install scripts off, only
 #       after verify-lock.js has matched each to the registry's own tarball
@@ -40,6 +41,7 @@ on:
       - 'VERSION'
       - 'addons/check.sh'
       - 'addons/build.sh'
+      - 'addons/tools/**'
       - 'addons/ci-local/**'
       - 'addons/chartjs/**'
       - 'addons/build-chartjs.sh'
@@ -93,14 +95,9 @@ jobs:
         with:
           go-version-file: go.mod # tracks the version declared in go.mod
 
-      - name: Put go-installed tools on PATH
-        run: echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
-
       # ── Checks (mirror addons/check.sh) ──────────────────────────────────
       - name: govulncheck
-        run: |
-          go install golang.org/x/vuln/cmd/govulncheck@v1.3.0
-          govulncheck ./...
+        run: go tool -modfile=addons/tools/govulncheck.mod govulncheck ./...
 
       - name: go vet
         run: go vet ./...
@@ -110,9 +107,7 @@ jobs:
         run: go test -v -race ./...
 
       - name: golangci-lint
-        run: |
-          go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.15.0
-          golangci-lint run ./...
+        run: go tool -modfile=addons/tools/golangci-lint.mod golangci-lint run ./...
 
       - name: ci-local runner tests
         # The runner's expression semantics decide which local CI steps run;
