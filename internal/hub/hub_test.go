@@ -248,6 +248,11 @@ func TestHubShowsARealKula(t *testing.T) {
 	if untrusted.State != stateUntrusted || !fingerprintForm.MatchString(untrusted.Fingerprint) {
 		t.Fatalf("a self-signed certificate: %+v, want it untrusted, with its fingerprint", untrusted)
 	}
+	other := strings.Repeat("00:", 31) + "00"
+	resp, body = h.request("POST", "/api/hub/instances", `{`+at+`,"password":"the kula password","fingerprint":"`+other+`"}`)
+	if p := problemOf(t, resp, body); p.State != stateUntrusted || p.Fingerprint != untrusted.Fingerprint {
+		t.Fatalf("another certificate than the one accepted: %+v, want it untrusted, with its fingerprint", p)
+	}
 	at += fmt.Sprintf(`,"fingerprint":%q`, untrusted.Fingerprint)
 	resp, body = h.request("POST", "/api/hub/instances", `{`+at+`,"password":"wrong"}`)
 	if p := problemOf(t, resp, body); p.State != stateSignIn {

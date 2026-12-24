@@ -109,9 +109,11 @@ try {
     const pending = new Map();
     socket.onmessage = event => {
         const message = JSON.parse(event.data);
-        if (message.id) {
-            pending.get(message.id)?.(message);
+        if (pending.has(message.id)) {
+            const { resolve, reject } = pending.get(message.id);
             pending.delete(message.id);
+            if (message.error) reject(new Error(message.error.message));
+            else resolve(message.result);
             return;
         }
         if (message.method === 'Runtime.exceptionThrown') {
@@ -122,7 +124,7 @@ try {
         if (violation) cspViolations.push(violation);
     };
     const call = (method, params = {}) => new Promise((resolve, reject) => {
-        pending.set(++nextID, message => message.error ? reject(new Error(message.error.message)) : resolve(message.result));
+        pending.set(++nextID, { resolve, reject });
         socket.send(JSON.stringify({ id: nextID, method, params }));
     });
     const evaluate = async expression => {

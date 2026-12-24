@@ -145,20 +145,25 @@ func tlsConfig(in Instance, roots *x509.CertPool) *tls.Config {
 	// nosemgrep: bypass-tls-verification
 	cfg := &tls.Config{MinVersion: tls.VersionTLS12, RootCAs: roots}
 	if in.Fingerprint != "" {
-		// The check below is stricter than the one this turns off: it accepts
-		// one certificate, where a CA can issue any number for the name.
-		cfg.InsecureSkipVerify = true //nolint:gosec // the pinned certificate is checked below
-		cfg.VerifyConnection = func(cs tls.ConnectionState) error {
-			got := fingerprint(cs.PeerCertificates[0])
-			if got == in.Fingerprint {
-				return nil
-			}
-			p := newProblem(stateUntrusted, "the certificate is not the one that was accepted")
-			p.Fingerprint = got
-			return p
-		}
+		trustOnly(cfg, in.Fingerprint)
 	}
 	return cfg
+}
+
+// trustOnly has cfg accept the one certificate with the fingerprint accepted,
+// whoever issued it, for whatever name. That is stricter than the check it
+// turns off: a CA can issue any number of certificates for a name.
+func trustOnly(cfg *tls.Config, accepted string) {
+	cfg.InsecureSkipVerify = true //nolint:gosec // the pinned certificate is checked below
+	cfg.VerifyConnection = func(cs tls.ConnectionState) error {
+		got := fingerprint(cs.PeerCertificates[0])
+		if got == accepted {
+			return nil
+		}
+		p := newProblem(stateUntrusted, "the certificate is not the one that was accepted")
+		p.Fingerprint = got
+		return p
+	}
 }
 
 func (u *upstream) session() string {
@@ -284,7 +289,7 @@ func (u *upstream) signIn(ctx context.Context) error {
 	case !*status.Required || status.Authenticated:
 		return nil
 	case u.in.Username == "":
-		return newProblem(stateSignIn, "it asks for a username and password")
+		return &problem{State: stateSignIn, Detail: "it asks for a username and password"}
 	}
 	u.setSession("")
 	body, err := json.Marshal(map[string]string{"username": u.in.Username, "password": u.in.Password})
@@ -294,7 +299,7 @@ func (u *upstream) signIn(ctx context.Context) error {
 	cookies, err := u.call(ctx, http.MethodPost, "/api/login", body, nil)
 	if err != nil {
 		if p := asProblem(err); p.State == stateSignIn {
-			return newProblem(stateSignIn, "it refuses the username or password")
+			return &problem{State: stateSignIn, Detail: "it refuses the username or password"}
 		}
 		return err
 	}
