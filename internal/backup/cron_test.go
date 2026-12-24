@@ -71,6 +71,8 @@ func TestScheduleMatches(t *testing.T) {
 		{"0 9-11,13 * * *", noon, false},
 		{"5/10 * * * *", min15, true}, // 5, 15, 25...
 		{"5/10 * * * *", min16, false},
+		{"15/1 * * * *", min16, true},
+		{"15/1 * * * *", min15, true},
 	}
 	for _, c := range cases {
 		got := mustParse(c.expr).Matches(c.t)

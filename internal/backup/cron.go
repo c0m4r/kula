@@ -113,7 +113,8 @@ func parseField(field string, minVal, maxVal int) (uint64, bool, error) {
 
 		step := 1
 		rng := part
-		if slash := strings.Index(part, "/"); slash >= 0 {
+		slash := strings.Index(part, "/")
+		if slash >= 0 {
 			rng = part[:slash]
 			st, err := strconv.Atoi(part[slash+1:])
 			if err != nil || st < 1 {
@@ -141,7 +142,7 @@ func parseField(field string, minVal, maxVal int) (uint64, bool, error) {
 			}
 			lo = v
 			// A single value with a step ("a/n") means "a, a+n, ... up to max".
-			if step > 1 {
+			if slash >= 0 {
 				hi = maxVal
 			} else {
 				hi = v
