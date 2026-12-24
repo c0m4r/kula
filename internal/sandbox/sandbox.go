@@ -96,6 +96,8 @@ type ruleset struct {
 	// abstractUsers name the targets reached through an abstract Unix
 	// socket, which keep that scope open.
 	abstractUsers []string
+	// anyTCPConnect leaves TCP connects unrestricted, for kula-hub.
+	anyTCPConnect bool
 
 	hosts map[string]bool // names the hosts file answers, read on first use
 }
@@ -126,17 +128,22 @@ func (rs *ruleset) addSystemReads() {
 		landlock.RODirs("/proc"),
 		landlock.RODirs("/sys").IgnoreIfMissing(),
 
-		// Name resolution: Go's resolver reads these for every lookup,
-		// including one that /etc/hosts answers.
-		landlock.ROFiles(hostsPath).IgnoreIfMissing(),
-		landlock.ROFiles(resolvConfPath).IgnoreIfMissing(),
-		landlock.ROFiles(nsswitchPath).IgnoreIfMissing(),
-
 		// Logged-in user count: utmp, or systemd-logind's session files
 		// where a distribution no longer keeps utmp.
 		landlock.ROFiles("/run/utmp").IgnoreIfMissing(),
 		landlock.ROFiles("/var/run/utmp").IgnoreIfMissing(),
 		landlock.RODirs("/run/systemd/sessions").IgnoreIfMissing(),
+	)
+	rs.addResolverReads()
+}
+
+// addResolverReads grants the files Go's resolver reads for every lookup,
+// including one that /etc/hosts answers.
+func (rs *ruleset) addResolverReads() {
+	rs.add(
+		landlock.ROFiles(hostsPath).IgnoreIfMissing(),
+		landlock.ROFiles(resolvConfPath).IgnoreIfMissing(),
+		landlock.ROFiles(nsswitchPath).IgnoreIfMissing(),
 	)
 }
 
@@ -474,7 +481,10 @@ func (rs *ruleset) addDNS() {
 	if len(rs.dnsNames) == 0 {
 		return
 	}
-	rs.add(landlock.BindUDP(0), landlock.ConnectSendUDP(53), landlock.ConnectTCP(53))
+	rs.add(landlock.BindUDP(0), landlock.ConnectSendUDP(53))
+	if !rs.anyTCPConnect { // a rule on what is not restricted is refused
+		rs.add(landlock.ConnectTCP(53))
+	}
 	// Go rereads resolv.conf when it changes. A file replaced by rename is a
 	// new inode the rule on resolv.conf does not cover; when resolv.conf is a
 	// symlink into a directory of its own (systemd-resolved's
@@ -493,8 +503,8 @@ func (rs *ruleset) addDNS() {
 // first use, and then caches them; the CA bundle, and the
 // distribution-specific tree its symlinks point into, is not readable under
 // the sandbox, so every verification would fail for lack of roots.
-func (rs *ruleset) loadSystemRoots(appCfg config.ApplicationsConfig, ollamaCfg config.OllamaConfig) {
-	if !needsSystemRoots(appCfg, ollamaCfg) {
+func (rs *ruleset) loadSystemRoots(needed bool) {
+	if !needed {
 		return
 	}
 	if pool, err := x509.SystemCertPool(); err != nil || len(pool.Subjects()) == 0 { //nolint:staticcheck // Subjects only counts the roots here
@@ -511,6 +521,9 @@ func (rs *ruleset) config() landlock.Config {
 		// A database reached at an abstract address ("@name") is a process
 		// outside the sandbox: keep abstract Unix sockets unscoped.
 		cfg.Scoped &^= llsyscall.ScopeAbstractUnixSocket
+	}
+	if rs.anyTCPConnect {
+		cfg.HandledAccessNet &^= llsyscall.AccessNetConnectTCP
 	}
 	return cfg.BestEffort()
 }
@@ -567,6 +580,9 @@ func (rs *ruleset) coverage() (confined, missing []string) {
 		{10, "UDP"},
 	} {
 		switch {
+		case feature.name == "TCP" && rs.anyTCPConnect && rs.abi >= feature.abi:
+			confined = append(confined, "TCP listeners")
+			missing = append(missing, "TCP connections (to the instances)")
 		case feature.name == "abstract Unix sockets" && len(rs.abstractUsers) > 0:
 			missing = append(missing, feature.name+" (used by "+strings.Join(rs.abstractUsers, ", ")+")")
 		case rs.abi >= feature.abi:
@@ -619,19 +635,36 @@ func Enforce(configPath string, storageDir string, webCfg config.WebConfig, appC
 // paths and the listener granted, as the log line lists them. A grant left
 // out with a warning is not among them.
 func (rs *ruleset) addServe(configPath string, storageDir string, webCfg config.WebConfig, appCfg config.ApplicationsConfig, ollamaCfg config.OllamaConfig) (string, error) {
+	rs.addSystemReads()
+	paths, webStatus, err := rs.addServer(configPath, storageDir, webCfg)
+	if err != nil {
+		return "", err
+	}
+	rs.addApplications(appCfg)
+	if ollamaCfg.Enabled && ollamaCfg.URL != "" {
+		rs.addURL("ollama", ollamaCfg.URL)
+	}
+	rs.addDNS()
+	rs.loadSystemRoots(needsSystemRoots(appCfg, ollamaCfg))
+
+	return "paths: " + strings.Join(append([]string{"/proc[ro]", "/sys[ro]"}, paths...), " ") + webStatus, nil
+}
+
+// addServer gathers what a web server of Kula's needs whatever it serves: its
+// config file, its storage directory, its listener and the certificate of
+// web.tls. It returns the paths and the listener as the log line lists them.
+func (rs *ruleset) addServer(configPath string, storageDir string, webCfg config.WebConfig) (paths []string, webStatus string, err error) {
 	// Resolve paths to absolute to satisfy Landlock requirements
 	absConfigPath, err := filepath.Abs(configPath)
 	if err != nil {
-		return "", fmt.Errorf("sandbox: resolving config path: %w", err)
+		return nil, "", fmt.Errorf("sandbox: resolving config path: %w", err)
 	}
 
 	absStorageDir, err := filepath.Abs(storageDir)
 	if err != nil {
-		return "", fmt.Errorf("sandbox: resolving storage dir: %w", err)
+		return nil, "", fmt.Errorf("sandbox: resolving storage dir: %w", err)
 	}
 
-	rs.addSystemReads()
-	paths := []string{"/proc[ro]", "/sys[ro]"}
 	// Config file: read-only. Without one, Kula runs on its defaults.
 	rs.add(landlock.ROFiles(absConfigPath).IgnoreIfMissing())
 	if _, err := os.Stat(absConfigPath); err == nil {
@@ -647,13 +680,13 @@ func (rs *ruleset) addServe(configPath string, storageDir string, webCfg config.
 		paths = append(paths, absStorageDir+"[rw]")
 	}
 
-	webStatus := ", net: disabled"
+	webStatus = ", net: disabled"
 	if webCfg.Enabled {
 		webStatus = ", net: no listener"
 		if webCfg.UnixSocket != "" {
 			absSock, err := filepath.Abs(webCfg.UnixSocket)
 			if err != nil {
-				return "", fmt.Errorf("sandbox: resolving web unix_socket: %w", err)
+				return nil, "", fmt.Errorf("sandbox: resolving web unix_socket: %w", err)
 			}
 			sockDir := filepath.Dir(absSock)
 			if info, err := os.Stat(sockDir); err != nil {
@@ -684,13 +717,47 @@ func (rs *ruleset) addServe(configPath string, storageDir string, webCfg config.
 		}
 	}
 
-	rs.addApplications(appCfg)
-	if ollamaCfg.Enabled && ollamaCfg.URL != "" {
-		rs.addURL("ollama", ollamaCfg.URL)
-	}
-	rs.addDNS()
-	rs.loadSystemRoots(appCfg, ollamaCfg)
+	return paths, webStatus, nil
+}
 
+// EnforceHub applies the Landlock restrictions of kula-hub to the current
+// process: its config file, CA file and web.tls certificate read-only, its storage
+// directory read-write, its listener, and DNS. Nothing of /proc and /sys: a hub
+// measures nothing.
+//
+// It may connect to any TCP port. Landlock rules name ports, and a user adds
+// instances on any of them while the hub runs, when no grant can be added.
+// Semantics as for Enforce otherwise.
+func EnforceHub(configPath string, storageDir string, webCfg config.WebConfig, caFile string) error {
+	rs := newRuleset()
+	if rs.unsupported("") {
+		return nil
+	}
+	granted, err := rs.addHub(configPath, storageDir, webCfg, caFile)
+	if err != nil {
+		return err
+	}
+	return rs.restrict("", granted)
+}
+
+// addHub gathers the grants of kula-hub (see EnforceHub) and returns them as
+// the log line lists them.
+func (rs *ruleset) addHub(configPath string, storageDir string, webCfg config.WebConfig, caFile string) (string, error) {
+	rs.addResolverReads()
+	// Go reads the length of the backlog there when it listens.
+	rs.add(landlock.ROFiles("/proc/sys/net/core/somaxconn").IgnoreIfMissing())
+	paths, webStatus, err := rs.addServer(configPath, storageDir, webCfg)
+	if err != nil {
+		return "", err
+	}
+	if caFile != "" {
+		rs.add(landlock.ROFiles(caFile).IgnoreIfMissing())
+		paths = append(paths, caFile+"[ro]")
+	}
+	rs.anyTCPConnect = true
+	rs.dnsNames = append(rs.dnsNames, "instances")
+	rs.addDNS()
+	rs.loadSystemRoots(true)
 	return "paths: " + strings.Join(paths, " ") + webStatus, nil
 }
 
@@ -740,7 +807,7 @@ func (rs *ruleset) addTUI(storageDir string, appCfg config.ApplicationsConfig) (
 	rs.add(landlock.PathAccess(accessTerminal, "/dev/tty").IgnoreIfMissing())
 	rs.addApplications(appCfg)
 	rs.addDNS()
-	rs.loadSystemRoots(appCfg, config.OllamaConfig{})
+	rs.loadSystemRoots(needsSystemRoots(appCfg, config.OllamaConfig{}))
 
 	return "paths: " + strings.Join(paths, " ") + ", net: no listener", nil
 }
