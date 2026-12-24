@@ -314,7 +314,7 @@ func (s *Scanner) insecureProbeConfig(minVersion, maxVersion uint16, suites []ui
 	cfg.MinVersion, cfg.MaxVersion = minVersion, maxVersion
 	cfg.CipherSuites = suites
 	// The probe sends no data and judges no certificate (see above).
-	cfg.InsecureSkipVerify = true // nosemgrep: bypass-tls-verification -- a version/suite probe sends no data; the modern handshake and TLS-004 verify the certificate
+	cfg.InsecureSkipVerify = true //nolint:gosec // nosemgrep: bypass-tls-verification -- a version/suite probe sends no data; the modern handshake and TLS-004 verify the certificate
 	return cfg
 }
 

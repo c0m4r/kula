@@ -52,10 +52,10 @@ func mysqlTLSConfig(sslmode, sslrootcert, host string) (*tls.Config, error) {
 	case sslmode == "verify-ca" || (sslmode == "require" && roots != nil):
 		// crypto/tls checks the chain only together with the name, so the
 		// chain is checked here instead.
-		cfg.InsecureSkipVerify = true // the chain is verified by VerifyConnection below
+		cfg.InsecureSkipVerify = true //nolint:gosec // the chain is verified by VerifyConnection below
 		cfg.VerifyConnection = func(cs tls.ConnectionState) error { return verifyMysqlChain(cs, roots) }
 	case sslmode == "require":
-		cfg.InsecureSkipVerify = true // require is the explicit opt-in to an unchecked certificate
+		cfg.InsecureSkipVerify = true //nolint:gosec // require is the explicit opt-in to an unchecked certificate
 	default:
 		return nil, fmt.Errorf("sslmode %q is not one of disable, require, verify-ca, verify-full", sslmode)
 	}

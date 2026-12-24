@@ -147,7 +147,7 @@ func tlsConfig(in Instance, roots *x509.CertPool) *tls.Config {
 	if in.Fingerprint != "" {
 		// The check below is stricter than the one this turns off: it accepts
 		// one certificate, where a CA can issue any number for the name.
-		cfg.InsecureSkipVerify = true
+		cfg.InsecureSkipVerify = true //nolint:gosec // the pinned certificate is checked below
 		cfg.VerifyConnection = func(cs tls.ConnectionState) error {
 			got := fingerprint(cs.PeerCertificates[0])
 			if got == in.Fingerprint {
