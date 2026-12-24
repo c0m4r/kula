@@ -198,14 +198,14 @@ func (c *conn) follow(ctx context.Context) error {
 		if err := json.Unmarshal(data, &s); err != nil || s.Time.IsZero() {
 			return newProblem(stateNotKula, "its live stream carries something that is not a sample of Kula's")
 		}
+		c.observe(&s, time.Since(read))
+		read = time.Now()
 		if !online {
-			// Only now: a dashboard opened on it has a sample to show.
+			// Only now: the overview and a dashboard opened on it have a sample to show.
 			online = true
 			c.setOnline(info, stream)
 			go c.loadTrend(ctx, s.Time)
 		}
-		c.observe(&s, time.Since(read))
-		read = time.Now()
 	}
 }
 

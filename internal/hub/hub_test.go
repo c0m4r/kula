@@ -600,6 +600,22 @@ func TestSaveNamesWhatIsWrong(t *testing.T) {
 	}
 }
 
+// TestAnInstanceComesOnlineWithItsSummary: the overview is sent out at once
+// when an instance comes online, and its card needs figures to show.
+func TestAnInstanceComesOnlineWithItsSummary(t *testing.T) {
+	fake := startFake(t)
+	made, first := make(chan *conn, 1), make(chan view, 1)
+	var once sync.Once
+	c := connect(newUpstream(Instance{ID: "a", URL: fake.URL}, nil), func() {
+		once.Do(func() { first <- (<-made).view() })
+	})
+	defer c.close()
+	made <- c
+	if v := <-first; v.State != stateOnline || v.Summary == nil {
+		t.Errorf("announced as %q (%+v) with the summary %+v, want it online with one", v.State, v.Problem, v.Summary)
+	}
+}
+
 // TestAnInstanceThatComesBack: the hub finds its way back by itself, and after
 // a session that ended signs in once, not at every try.
 func TestAnInstanceThatComesBack(t *testing.T) {
