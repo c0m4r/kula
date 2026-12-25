@@ -141,8 +141,8 @@ rm -f "${KULA_INSTALL}"
 ### Standalone
 
 ```bash
-wget https://github.com/c0m4r/kula/releases/download/0.22.0/kula-0.22.0-amd64.tar.gz
-echo "5faada3a6a187b7f850c0556cd4e3dc0b6df56ddfb9c9a460b3cccd12e35405d kula-0.22.0-amd64.tar.gz" | sha256sum -c && tar -xvf kula-0.22.0-amd64.tar.gz
+wget https://github.com/c0m4r/kula/releases/download/0.23.0/kula-0.23.0-amd64.tar.gz
+echo "<sha256> kula-0.23.0-amd64.tar.gz" | sha256sum -c && tar -xvf kula-0.23.0-amd64.tar.gz
 cd kula
 ./kula
 ```
@@ -155,12 +155,12 @@ fixed image, name the version and its digest in place of `c0m4r/kula:latest`, an
 to upgrade:
 
 ```text
-c0m4r/kula:0.22.0@sha256:<digest>
+c0m4r/kula:0.23.0@sha256:<digest>
 ```
 
-`<digest>` is a placeholder. `docker buildx imagetools inspect c0m4r/kula:0.22.0` prints the
+`<digest>` is a placeholder. `docker buildx imagetools inspect c0m4r/kula:0.23.0` prints the
 release's digest, which covers every architecture, on its `Digest:` line, and
-`docker inspect --format '{{index .RepoDigests 0}}' c0m4r/kula:0.22.0` prints it after a
+`docker inspect --format '{{index .RepoDigests 0}}' c0m4r/kula:0.23.0` prints it after a
 `docker pull`. See [Image digests](https://docs.docker.com/dhi/explore/security-concepts/digests/).
 
 Kula needs the host's PID, network and cgroup namespaces and a read-only `/proc`, and no
@@ -201,16 +201,16 @@ More in [Installation → Docker][install-docker].
 ### Debian / Ubuntu (.deb)
 
 ```bash
-wget https://github.com/c0m4r/kula/releases/download/0.22.0/kula-0.22.0-amd64.deb
-echo "d5e06e1f6e58d35fa245163e70571d61c2b601ba79038955dc9d980425372b8e kula-0.22.0-amd64.deb" | sha256sum -c && sudo dpkg -i kula-0.22.0-amd64.deb
+wget https://github.com/c0m4r/kula/releases/download/0.23.0/kula-0.23.0-amd64.deb
+echo "<sha256> kula-0.23.0-amd64.deb" | sha256sum -c && sudo dpkg -i kula-0.23.0-amd64.deb
 journalctl -f -t kula
 ```
 
 ### RHEL / Fedora / CentOS / Rocky / Alma (.rpm)
 
 ```bash
-wget https://github.com/c0m4r/kula/releases/download/0.22.0/kula-0.22.0-x86_64.rpm
-echo "81c98938afc722e446cd07832f3f5cd0629e65337f0df0801d3a896c56de8792 kula-0.22.0-x86_64.rpm" | sha256sum -c && sudo rpm -i kula-0.22.0-x86_64.rpm
+wget https://github.com/c0m4r/kula/releases/download/0.23.0/kula-0.23.0-x86_64.rpm
+echo "<sha256> kula-0.23.0-x86_64.rpm" | sha256sum -c && sudo rpm -i kula-0.23.0-x86_64.rpm
 journalctl -f -t kula
 ```
 
