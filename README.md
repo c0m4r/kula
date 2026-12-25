@@ -142,7 +142,7 @@ rm -f "${KULA_INSTALL}"
 
 ```bash
 wget https://github.com/c0m4r/kula/releases/download/0.23.0/kula-0.23.0-amd64.tar.gz
-echo "<sha256> kula-0.23.0-amd64.tar.gz" | sha256sum -c && tar -xvf kula-0.23.0-amd64.tar.gz
+echo "4863ece0d644bc2d1338b5b38cfe521238664e767f3dd9bae364adff93bdcbe2 kula-0.23.0-amd64.tar.gz" | sha256sum -c && tar -xvf kula-0.23.0-amd64.tar.gz
 cd kula
 ./kula
 ```
@@ -202,7 +202,7 @@ More in [Installation → Docker][install-docker].
 
 ```bash
 wget https://github.com/c0m4r/kula/releases/download/0.23.0/kula-0.23.0-amd64.deb
-echo "<sha256> kula-0.23.0-amd64.deb" | sha256sum -c && sudo dpkg -i kula-0.23.0-amd64.deb
+echo "e6b35be1ac03858fffd4cf342b2d33b8b994d498ab4fdb07bb49303061bac795 kula-0.23.0-amd64.deb" | sha256sum -c && sudo dpkg -i kula-0.23.0-amd64.deb
 journalctl -f -t kula
 ```
 
@@ -210,7 +210,7 @@ journalctl -f -t kula
 
 ```bash
 wget https://github.com/c0m4r/kula/releases/download/0.23.0/kula-0.23.0-x86_64.rpm
-echo "<sha256> kula-0.23.0-x86_64.rpm" | sha256sum -c && sudo rpm -i kula-0.23.0-x86_64.rpm
+echo "71e99a27a23ff4dc6c50cda1cc18e8b959a3d60e3720a20309278dd0530bd94a kula-0.23.0-x86_64.rpm" | sha256sum -c && sudo rpm -i kula-0.23.0-x86_64.rpm
 journalctl -f -t kula
 ```
 
