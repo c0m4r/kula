@@ -148,6 +148,7 @@ parts:
         -o "${CRAFT_PART_INSTALL}/bin/kula" ./cmd/kula/
       install -D -m 0644 config.example.yaml \
         "${CRAFT_PART_INSTALL}/etc/kula/config.example.yaml"
+      install -D -m 0644 LICENSE "${CRAFT_PART_INSTALL}/usr/share/kula/LICENSE"
       craftctl set version="$(cat VERSION)"
 
   # Runtime launcher shared by both apps: seeds the config on first run and
