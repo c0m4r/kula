@@ -1,0 +1,89 @@
+<!DOCTYPE html>
+<!--
+  Source of social-preview.png, the repository's social preview on GitHub.
+  Render it from the repository root:
+
+  chromium -headless -hide-scrollbars -allow-file-access-from-files -window-size=1280,640 \
+    -screenshot=.github/social-preview.png .github/social-preview.html
+
+  GitHub may crop the outer 80px: keep text and logo within x 80-1200, y 80-560.
+-->
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Kula social preview</title>
+<style>
+  @font-face {
+    font-family: Inter;
+    src: url("../internal/web/static/fonts/Inter/Inter-VariableFont_opsz,wght.woff2") format("woff2");
+    font-weight: 100 900;
+  }
+  * { margin: 0; box-sizing: border-box; }
+  body {
+    position: relative;
+    width: 1280px;
+    height: 640px;
+    overflow: hidden;
+    font-family: Inter, sans-serif;
+    color: #f1f5f9;
+    background:
+      radial-gradient(circle 560px at 985px 320px, rgba(90, 18, 200, .30), rgba(90, 18, 200, 0)),
+      #0a0e17;
+  }
+  svg, .logo, .name, .what, .how { position: absolute; }
+  svg { inset: 0; }
+  .logo { left: 745px; top: 80px; width: 480px; height: 480px; }
+  .name {
+    left: 70px; top: 116px;
+    font-size: 184px; line-height: 1; font-weight: 700; letter-spacing: .03em;
+  }
+  .what {
+    left: 80px; top: 372px;
+    font-size: 47px; line-height: 1.2; font-weight: 600; letter-spacing: -.015em;
+  }
+  .what sup { font-size: .45em; line-height: 0; vertical-align: .75em; font-weight: 500; }
+  .how {
+    left: 80px; top: 511px;
+    font-size: 27px; line-height: 1.2; color: #a9b6c8;
+  }
+</style>
+</head>
+<body>
+  <svg viewBox="0 0 1280 640" fill="none">
+    <g stroke="#94a3b8" stroke-opacity=".075">
+      <path d="M0 87.5H1280M0 167.5H1280M0 247.5H1280M0 327.5H1280M0 407.5H1280M0 487.5H1280M0 567.5H1280"/>
+    </g>
+  </svg>
+
+  <img class="logo" src="../landing/kula.svg" alt="">
+
+  <!-- The logo's trace, carried on to both edges: its baseline is y 327.5 here -->
+  <svg viewBox="0 0 1280 640" fill="none">
+    <defs>
+      <linearGradient id="in" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="816" y2="0">
+        <stop offset="0" stop-color="#00f5ff" stop-opacity=".12"/>
+        <stop offset=".7" stop-color="#00f5ff" stop-opacity=".94"/>
+        <stop offset=".976" stop-color="#00f5ff" stop-opacity=".94"/>
+        <stop offset="1" stop-color="#00f5ff" stop-opacity="0"/>
+      </linearGradient>
+      <linearGradient id="out" gradientUnits="userSpaceOnUse" x1="1154" y1="0" x2="1280" y2="0">
+        <stop offset="0" stop-color="#00f5ff" stop-opacity="0"/>
+        <stop offset=".17" stop-color="#00f5ff" stop-opacity=".94"/>
+        <stop offset="1" stop-color="#00f5ff" stop-opacity=".5"/>
+      </linearGradient>
+      <filter id="glow" filterUnits="userSpaceOnUse" x="0" y="150" width="1280" height="300">
+        <feGaussianBlur stdDeviation="2.1" result="b"/>
+        <feMerge><feMergeNode in="b"/><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge>
+      </filter>
+    </defs>
+    <g stroke-width="4.9" stroke-linejoin="round" filter="url(#glow)">
+      <path stroke="url(#in)" d="M-10 327.5H588C595 327.5 598 309 605 309C612 309 615 327.5 622 327.5H640L654 334L674 238L689 346L708 327.5H724C732 327.5 735 304 744 304C753 304 756 327.5 765 327.5H816"/>
+      <path stroke="url(#out)" d="M1154 327.5H1290"/>
+    </g>
+  </svg>
+
+  <div class="name">KULA</div>
+  <div class="what">Real-time, self-contained<br>Linux<sup>®</sup> server monitoring</div>
+  <div class="how">Single binary. Zero dependencies. No external databases.</div>
+</body>
+</html>
