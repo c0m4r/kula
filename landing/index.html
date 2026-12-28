@@ -4,9 +4,9 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title data-i18n="seo_title">Kula — Lightweight Linux Server Monitoring</title>
+    <title data-i18n="seo_title">Kula — Real-Time Linux Server Monitoring</title>
     <meta name="description" id="meta-desc" data-i18n-meta="seo_description"
-        content="Zero-dependency, self-contained Linux server monitoring. Single binary, real-time dashboard, built-in storage engine. Just deploy and go.">
+        content="Real-time, self-contained Linux server monitoring. One lightweight binary, no account, no cloud, no telemetry: your metrics stay on your machine.">
     <link rel="icon" href="kula.svg">
     <link rel="manifest" href="manifest.json">
     <meta name="theme-color" content="#0a0a0a">
@@ -109,10 +109,9 @@
         <section class="hero" id="hero">
             <img src="kula.svg" alt="Kula" class="hero-logo">
             <h1>K U L A</h1>
-            <p class="hero-tagline" data-i18n-html="hero_tagline">Lightweight, self-contained Linux® server
-                monitoring.</p>
-            <p class="hero-sub" data-i18n="hero_sub">Zero dependencies. No external databases. Single binary. Just
-                deploy and go.</p>
+            <p class="hero-tagline" data-i18n-html="hero_tagline">Real-time, self-contained Linux® monitoring.</p>
+            <p class="hero-sub" data-i18n-html="hero_sub">One binary, nothing else to install. No account, no cloud,
+                no telemetry.<br>Kula never phones home: your metrics stay on your machine, under your control.</p>
             <div class="hero-buttons">
                 <a href="https://demo.kula.ovh/" class="btn btn-hero" rel="noopener noreferrer"><span role="img"
                         aria-label="eye">👀</span> <span data-i18n="btn_demo">Live
@@ -144,7 +143,7 @@
                         <span class="toggle-label" data-i18n="install_verify">SHA-256</span>
                     </label>
                 </div>
-                <div class="command-box">
+                <div class="command-box" dir="ltr">
                     <pre><code id="install-command">bash -c "$(curl -fsSL https://raw.githubusercontent.com/c0m4r/kula/refs/heads/main/addons/install_v3.sh)"</code><button class="copy-btn" id="copy-install-btn" data-i18n="btn_copy">Copy</button></pre>
                 </div>
             </div>
@@ -158,13 +157,6 @@
             <h2 class="section-heading" data-i18n="heading_foundation">Everything in One Binary</h2>
             <div class="features-grid">
                 <div class="feature-card">
-                    <div class="feature-icon"><span role="img" aria-label="lightning">⚡</span></div>
-                    <h3 data-i18n="feature_zero_title">Zero Dependencies</h3>
-                    <p data-i18n="feature_zero_desc">No databases, no agents, no runtime. Upload one binary to your
-                        server and start monitoring in
-                        seconds.</p>
-                </div>
-                <div class="feature-card">
                     <div class="feature-icon"><span role="img" aria-label="chart">📊</span></div>
                     <h3 data-i18n="feature_dash_title">Real-Time Dashboard</h3>
                     <p data-i18n="feature_dash_desc">WebSocket-powered live charts with Chart.js, SVG gauges,
@@ -173,18 +165,31 @@
                         themes.</p>
                 </div>
                 <div class="feature-card">
+                    <div class="feature-icon"><span role="img" aria-label="lock">🔒</span></div>
+                    <h3 data-i18n="feature_privacy_title">Privacy First</h3>
+                    <p data-i18n="feature_privacy_desc">Works on closed networks. No calls to external services. No
+                        cloud APIs. No tracking.</p>
+                </div>
+                <div class="feature-card">
+                    <div class="feature-icon"><span role="img" aria-label="feather">🪶</span></div>
+                    <h3 data-i18n="feature_light_title">Lightweight</h3>
+                    <p data-i18n="feature_light_desc">Samples every second, yet uses very little CPU and memory. Your
+                        server's resources stay free for your workload.</p>
+                </div>
+                <div class="feature-card">
+                    <div class="feature-icon"><span role="img" aria-label="lightning">⚡</span></div>
+                    <h3 data-i18n="feature_zero_title">Zero Dependencies</h3>
+                    <p data-i18n="feature_zero_desc">No databases, no agents, no runtime. Upload one binary to your
+                        server and start monitoring in
+                        seconds.</p>
+                </div>
+                <div class="feature-card">
                     <div class="feature-icon"><span role="img" aria-label="disk">💾</span></div>
                     <h3 data-i18n="feature_storage_title">Built-In Storage</h3>
                     <p data-i18n="feature_storage_desc">Tiered ring-buffer engine with predictable disk usage. 1s, 1m,
                         and 5m resolution tiers — no
                         cleanup
                         needed.</p>
-                </div>
-                <div class="feature-card">
-                    <div class="feature-icon"><span role="img" aria-label="lock">🔒</span></div>
-                    <h3 data-i18n="feature_privacy_title">Privacy First</h3>
-                    <p data-i18n="feature_privacy_desc">Works on closed networks. No calls to external services. No
-                        cloud APIs. No tracking.</p>
                 </div>
                 <div class="feature-card">
                     <div class="feature-icon"><span role="img" aria-label="gift">🎁</span></div>
@@ -331,7 +336,7 @@
         </div>
     </footer>
 
-    <script src="landing.js" integrity="sha384-+4Gb6Nnt3nKPfEXFsHctRxVn97TdmEjh4TVwFzcAMh9zQJBh8ztnAN2bJm+oqjZ8"
+    <script src="landing.js" integrity="sha384-uPLij11qtVRPIZylCkQnL5YWsox+mlofkcbR1/2ANqBYRpSsaaxbGFtsNiTp/rBC"
         crossorigin="anonymous"></script>
 </body>
 

@@ -196,6 +196,7 @@ body.light-mode .nav {
     padding: 0.4rem 0.9rem;
     border-radius: var(--radius-sm);
     transition: all 0.2s;
+    white-space: nowrap;
 }
 
 /* The header has no room for it in every language; the footer has it too. */
@@ -260,7 +261,7 @@ body.light-mode .github-icon {
     font-size: 0.75rem;
     font-family: var(--font-mono);
     color: var(--accent-cyan);
-    margin-left: 0.2rem;
+    margin-inline-start: 0.2rem;
     white-space: nowrap;
 }
 
@@ -414,7 +415,7 @@ body.light-mode .btn-outline .stars-badge {
 }
 
 .btn-outline .github-icon {
-    margin-right: 0.2rem;
+    margin-inline-end: 0.2rem;
 }
 
 .btn-docker {
@@ -536,7 +537,7 @@ body.light-mode .preview-frame {
 }
 
 .metrics-table th {
-    text-align: left;
+    text-align: start;
     padding: 1rem 1.2rem;
     font-weight: 600;
     font-size: 0.85rem;
@@ -904,7 +905,7 @@ body.light-mode .tool-tabs {
     height: 16px;
     background: #fff;
     border-radius: 50%;
-    left: 2px;
+    inset-inline-start: 2px;
     top: 2px;
     transition: all 0.3s cubic-bezier(0.68, -0.55, 0.265, 1.55);
 }
@@ -916,6 +917,10 @@ body.light-mode .tool-tabs {
 
 .checksum-toggle input:checked+.toggle-slider::before {
     transform: translateX(22px);
+}
+
+[dir="rtl"] .checksum-toggle input:checked+.toggle-slider::before {
+    transform: translateX(-22px);
 }
 
 .toggle-label {
@@ -981,6 +986,24 @@ body.light-mode .command-box pre {
 
 
 /* ---- Responsive ---- */
+/* The header fits every language: tighter first, then without the links to
+   the sections. */
+@media (max-width: 1000px) {
+    .nav-links a:not(.btn-primary):not(.github-link) {
+        padding: 0.4rem 0.5rem;
+    }
+
+    .github-link span:not(.stars-badge) {
+        display: none;
+    }
+}
+
+@media (max-width: 880px) {
+    .nav-links a:not(.btn-primary):not(.github-link) {
+        display: none;
+    }
+}
+
 @media (max-width: 900px) {
     .features-grid {
         grid-template-columns: repeat(2, 1fr);
@@ -1018,10 +1041,6 @@ body.light-mode .command-box pre {
         padding: 0.7rem 1rem;
     }
 
-    .nav-links a:not(.btn-primary):not(.github-link) {
-        display: none;
-    }
-
     .nav-brand span {
         font-size: 0.95rem;
     }
@@ -1052,11 +1071,28 @@ body.light-mode .command-box pre {
         #install {
             display: none;
         }
+
+        .metrics {
+            padding-inline: 1rem;
+        }
+
+        .metrics-table th,
+        .metrics-table td {
+            padding-inline: 0.7rem;
+        }
     }
 
     @media (max-width: 380px) {
         .nav-links {
             width: auto;
+        }
+
+        .section-heading {
+            font-size: 1.8rem;
+        }
+
+        .metrics-table {
+            font-size: 0.85rem;
         }
     }
 
@@ -1069,16 +1105,18 @@ body.light-mode .command-box pre {
         padding: 0.45rem 0.6rem;
     }
 
-    .github-link span:not(.stars-badge) {
-        display: none;
+    .stars-badge {
+        margin-inline-start: 0;
     }
 
-    .stars-badge {
-        margin-left: 0;
+    .metrics-table td {
+        overflow-wrap: anywhere;
     }
 
     .metrics-table td:first-child {
         width: auto;
+        white-space: normal;
+        overflow-wrap: normal;
     }
 }
 
@@ -1087,7 +1125,7 @@ body.light-mode .command-box pre {
     position: relative;
     display: inline-flex;
     align-items: center;
-    margin-right: 12px;
+    margin-inline-end: 12px;
 }
 
 .lang-select {
@@ -1095,7 +1133,7 @@ body.light-mode .command-box pre {
     border: 1px solid rgba(255, 255, 255, 0.15);
     color: #fff;
     padding: 6px 12px;
-    padding-right: 32px;
+    padding-inline-end: 32px;
     border-radius: 8px;
     cursor: pointer;
     font-size: 0.85rem;
@@ -1112,13 +1150,20 @@ body.light-mode .command-box pre {
     min-width: 140px;
 }
 
+[dir="rtl"] .lang-select {
+    background-position: left 12px center !important;
+}
+
 @media (max-width: 480px) {
     .lang-select {
         min-width: 90px;
-        padding-left: 6px;
-        padding-right: 24px;
+        padding-inline: 6px 24px;
         background-position: right 6px center !important;
         font-size: 0.8rem;
+    }
+
+    [dir="rtl"] .lang-select {
+        background-position: left 6px center !important;
     }
 }
 
@@ -1153,4 +1198,10 @@ body.light-mode .command-box pre {
 [data-i18n-html] {
     display: inline-block;
     width: 100%;
+}
+
+/* Spacing would pull the joined letters of Arabic and Urdu apart. */
+[dir="rtl"] .section-label,
+[dir="rtl"] .metrics-table th {
+    letter-spacing: 0;
 }

@@ -243,6 +243,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
     // ---- i18n Logic ----
     const langSelect = document.getElementById('lang-select');
+    const rtlLangs = ['ar', 'he', 'ur'];
 
     async function loadLocale(lang) {
         try {
@@ -251,6 +252,7 @@ document.addEventListener('DOMContentLoaded', () => {
             currentTranslations = await response.json();
             applyTranslations();
             document.documentElement.lang = lang;
+            document.documentElement.dir = rtlLangs.includes(lang) ? 'rtl' : 'ltr';
             localStorage.setItem('kula-lang', lang);
             langSelect.value = lang;
         } catch (error) {

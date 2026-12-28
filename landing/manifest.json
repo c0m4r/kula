@@ -1,7 +1,7 @@
 {
-  "name": "Kula — Lightweight Linux Server Monitoring",
+  "name": "Kula — Real-Time Linux Server Monitoring",
   "short_name": "Kula",
-  "description": "Zero-dependency, self-contained Linux server monitoring with real-time dashboard.",
+  "description": "Real-time, self-contained Linux server monitoring. One lightweight binary, your metrics stay on your machine.",
   "start_url": "/index.html",
   "display": "standalone",
   "background_color": "#0a0a0a",
