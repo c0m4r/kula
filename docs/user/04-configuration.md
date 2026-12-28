@@ -73,7 +73,7 @@ global:
   show_system_details: false   # Also show storage, network, devices and sensors
   show_version: true           # Show Kula version in UI
   default_theme: auto          # Web UI theme: light, dark, or auto
-  easter_egg: true             # Show the Space Invaders button in the UI
+  easter_egg: true             # Show the Zombie Processes button in the UI
   game_score_url: ""           # Optional http(s) URL that receives the game's final score
 ```
 
@@ -88,7 +88,7 @@ Network, Connected devices and Sensors tabs, their overview summaries, the GPU a
 readings, and the matching `/api/system-info` entries are omitted. IP and MAC addresses are never
 collected, regardless of this option.
 
-When `game_score_url` is set, the Space Invaders easter egg POSTs the final score as
+When `game_score_url` is set, the Zombie Processes easter egg POSTs the final score as
 `{"score": <n>}` to that URL when a game ends (a run abandoned with Restart is not sent), and its
 origin is added to the `connect-src` CSP directive of the game page only. The URL must use http
 or https and must not carry credentials or a fragment.

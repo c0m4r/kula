@@ -13,6 +13,7 @@ Types of changes: Added, Changed, Deprecated, Removed, Fixed, Security
 ### Changed
 
 - Processes are counted every 5 s, set with `collection.process_interval`
+- Space Invaders renamed to Zombie Processes
 
 ### Fixed
 

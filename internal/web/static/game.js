@@ -1,5 +1,5 @@
 /* ============================================================
-   Space Invaders – Game Engine
+   Zombie Processes – Game Engine
    Vanilla JS, Canvas 2D, Web Audio API
    ============================================================ */
 
@@ -56,6 +56,7 @@
     // -------------------------------------------------------
     // localStorage throws on every access when site data is blocked; the game
     // then keeps its settings and high score until reload.
+    // The keys keep the prefix of the game's former name, so that saved scores survive.
     function readStored(key) {
         try {
             return localStorage.getItem(key);

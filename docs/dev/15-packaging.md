@@ -209,7 +209,7 @@ A published installer never changes. To change the installer, copy the current o
 
 [`addons/packaging/`](../../addons/packaging/) holds optional helpers for distro packagers and
 constrained builds, run against the source tree before building: `remove_fonts.sh` drops the
-bundled fonts in favor of system fonts, `remove_game.sh` strips the Space Invaders easter egg
+bundled fonts in favor of system fonts, `remove_game.sh` strips the Zombie Processes easter egg
 along with its routes, tests and font, and `replace_chartjs.sh` swaps the vendored Chart.js
 bundle for the distro-provided `chart.umd.min.js` +
 `chartjs-adapter-date-fns.bundle.min.js` + `chartjs-plugin-zoom.min.js` trio (found via

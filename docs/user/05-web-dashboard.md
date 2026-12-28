@@ -14,7 +14,7 @@ and `/status` remain.
 - **Header** — hostname, chart search, connection status, pause, the **System Info** 📡 page
   button, the alerts 🔔 bell, theme toggle, Focus Mode 🎯 (with an optional TV mode), layout
   toggle, **Customization** ⚙️,
-  the language selector, and (when enabled) the AI assistant 🤖 button and the Space Invaders
+  the language selector, and (when enabled) the AI assistant 🤖 button and the Zombie Processes
   easter-egg button.
 - **Gauges** — at-a-glance circular gauges for the headline metrics (CPU, memory, etc.).
   Gauges and chart cards can be put in any order; see [Rearranging cards](#rearranging-cards).
@@ -349,11 +349,11 @@ data controls are enabled.
 When Ollama is enabled, a 🤖 button opens a local AI analysis panel. See
 [AI Assistant](10-ai-assistant.md).
 
-### Space Invaders
+### Zombie Processes
 
-With `global.easter_egg` enabled, the header's game button opens a Space Invaders clone. Move with
-<kbd>←</kbd>/<kbd>→</kbd> (or <kbd>A</kbd>/<kbd>D</kbd>), shoot with <kbd>Space</kbd>, and pause
-with <kbd>Esc</kbd>. The pause menu offers **Resume**, **Restart** and **Graphics**. <kbd>R</kbd>
+With `global.easter_egg` enabled, the header's game button opens Zombie Processes, an arcade
+shooter. Move with <kbd>←</kbd>/<kbd>→</kbd> (or <kbd>A</kbd>/<kbd>D</kbd>), shoot with
+<kbd>Space</kbd>, and pause with <kbd>Esc</kbd>. The pause menu offers **Resume**, **Restart** and **Graphics**. <kbd>R</kbd>
 restarts from the pause menu or the game over screen. A restarted run still counts toward the high
 score, but it is not sent to `game_score_url`.
 

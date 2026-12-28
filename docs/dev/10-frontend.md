@@ -20,7 +20,7 @@ static/
 ├── index.html              # main dashboard template (CSP nonce + SRI injected by server)
 ├── style.css               # dashboard styles
 ├── kula.svg / favicon.ico  # branding
-├── game.html / game.css / game.js   # Space Invaders easter egg
+├── game.html / game.css / game.js   # Zombie Processes easter egg
 ├── fonts/
 │   ├── Inter/              # UI font, variable WOFF2 (OFL-1.1)
 │   └── Press_Start_2P/     # game font (OFL-1.1)
@@ -438,10 +438,11 @@ hidden section falls back to the System tab.
 
 ### Easter egg
 
-A Space Invaders clone (`game.html`/`game.js`, Press Start 2P font) is reachable from a header
-button when `global.easter_egg` is true. It is a classic (non-module) script and is not
-translated. It reads and writes `localStorage` through its own `readStored()`/`writeStored()`,
-so with storage blocked it runs and keeps settings and the high score until reload.
+Zombie Processes, an arcade shooter (`game.html`/`game.js`, Press Start 2P font), is reachable
+from a header button when `global.easter_egg` is true. It is a classic (non-module) script and is
+not translated. It reads and writes `localStorage` through its own `readStored()`/`writeStored()`,
+so with storage blocked it runs and keeps settings and the high score until reload. Its keys keep
+the prefix `kula_invaders_` of the game's former name, so that saved scores and settings survive.
 
 - **Graphics settings** live in the `gfx` object. Every option is a string enum listed in
   `GFX_OPTIONS`, and `GFX_PRESETS` holds low/medium/high. Low reproduces the original mobile look
