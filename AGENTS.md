@@ -1,6 +1,6 @@
 # Kula
 
-Lightweight, self-contained Linux® server monitoring tool. A single CGO-free Go binary samples
+Real-time, lightweight and  self-contained Linux® monitoring tool. A single CGO-free Go binary samples
 `/proc` and `/sys` every second, stores samples in a tiered ring-buffer storage engine, and
 serves a web dashboard, a terminal UI, and a Prometheus endpoint. No external database and no
 runtime dependency.

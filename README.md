@@ -4,18 +4,18 @@
 
 # K U L A
 
-**Lightweight, self-contained Linux® server monitoring tool.**
+**Real-time, self-contained Linux® monitoring tool.**
 
 ![Linux](https://img.shields.io/badge/made%20for-linux-yellow?logo=linux&logoColor=ffffff)
-![Go](https://img.shields.io/badge/go%20go-power%20rangers-blue?logo=go&logoColor=ffffff)
+![Go](https://img.shields.io/badge/with-go-blue?logo=go&logoColor=ffffff)
 ![JS](https://img.shields.io/badge/some%20-js-orange?logo=javascript&logoColor=ffffff)
 ![Bash](https://img.shields.io/badge/and%20a%20pinch%20of-bash-green?logo=linux&logoColor=ffffff)
 [![License: GPL v3](https://img.shields.io/badge/License-AGPLv3-red.svg)](https://www.gnu.org/licenses/agpl-3.0)
 
 [💾 Installation](https://github.com/c0m4r/kula#-installation) | [🌏 Website](https://kula.ovh) | [👀 Demo](https://demo.kula.ovh/) | [🐋 Docker Hub](https://hub.docker.com/r/c0m4r/kula)
 
-Zero dependencies. No external databases. Single binary. Just deploy and go.
-
+One binary, nothing else to install. No account, no cloud, no telemetry.<br>
+Kula never phones home: your metrics stay on your machine, under your control.
 
 <a href="https://kula.ovh#gh-light-mode-only">
   <img src="https://kula.ovh/light.png" alt="Kula" />

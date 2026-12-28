@@ -48,7 +48,7 @@ fi
 # Configuration
 PKG_NAME="kula"
 MAINTAINER="c0m4r"
-DESCRIPTION="Lightweight system monitoring daemon."
+DESCRIPTION="Real-time system monitoring daemon."
 BUILD_DIR="build_deb"
 PKG_DIR="${BUILD_DIR}/${PKG_NAME}-${VERSION}-${ARCH}"
 

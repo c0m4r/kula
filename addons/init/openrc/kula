@@ -1,8 +1,8 @@
 #!/sbin/openrc-run
-# Kula - Lightweight Linux Server Monitor
+# Kula - Real-time Linux Server Monitor
 
 name="kula"
-description="Kula server monitoring daemon"
+description="Kula real-time monitoring daemon"
 
 command="/usr/bin/kula"
 command_args="--config /etc/kula/config.yaml serve"

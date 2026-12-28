@@ -57,7 +57,7 @@ fi
 # Configuration
 PKG_NAME="kula"
 MAINTAINER="c0m4r"
-DESCRIPTION="Lightweight system monitoring daemon."
+DESCRIPTION="Real-time system monitoring daemon."
 BUILD_DIR="build_rpm"
 RPM_ROOT="${PWD}/${BUILD_DIR}/rpmbuild/${PKG_NAME}-${VERSION}-${ARCH}"
 

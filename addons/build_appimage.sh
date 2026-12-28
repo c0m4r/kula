@@ -66,7 +66,7 @@ Exec=kula
 Icon=kula
 Type=Application
 Categories=System;Monitor;
-Comment=Lightweight system monitoring tool
+Comment=Real-time system monitoring tool
 EOF
 
 # Icon

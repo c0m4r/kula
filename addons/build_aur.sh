@@ -88,7 +88,7 @@ if [ "${SOURCE_CHOICE}" = "2" ]; then
 pkgname=${PKG_NAME}
 pkgver=${VERSION}
 pkgrel=1
-pkgdesc="Lightweight, self-contained monitoring tool"
+pkgdesc="Real-time, self-contained monitoring tool"
 arch=('x86_64')
 url="${GITHUB_URL}"
 license=('AGPL-3.0')
@@ -166,7 +166,7 @@ else
 pkgname=kula
 pkgver=VERSION_PLACEHOLDER
 pkgrel=1
-pkgdesc="Lightweight, self-contained monitoring tool"
+pkgdesc="Real-time, self-contained monitoring tool"
 arch=('x86_64')
 url="https://github.com/c0m4r/kula"
 license=('AGPL-3.0')

@@ -25,9 +25,9 @@
 name: kula
 title: Kula
 adopt-info: kula
-summary: Lightweight, self-contained Linux server monitoring tool
+summary: Real-time Linux monitoring tool
 description: |
-  Kula is a lightweight, single-binary Linux server monitor. It collects
+  Kula is a real-time, lightweight, single-binary Linux monitor. It collects
   system metrics every second straight from /proc and /sys, stores them in a
   built-in tiered ring-buffer engine, and serves them over a real-time web UI
   dashboard and a terminal TUI. Zero external dependencies, no external

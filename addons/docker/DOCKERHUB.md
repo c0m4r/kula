@@ -1,8 +1,9 @@
 # Kula
 
-**Lightweight, self-contained Linux® server monitoring tool.**
+**Real-time, self-contained Linux® monitoring tool.**
 
-Zero dependencies. No external databases. Single binary. Just deploy and go.
+One binary, nothing else to install. No account, no cloud, no telemetry.<br>
+Kula never phones home: your metrics stay on your machine, under your control.
 
 🌏 [Website](https://kula.ovh) · 👀 [Demo](https://demo.kula.ovh/) · 💻 [Source](https://github.com/c0m4r/kula) · 📚 [Documentation](https://github.com/c0m4r/kula/blob/main/docs/README.md) · 📝 [Changelog](https://github.com/c0m4r/kula/blob/main/CHANGELOG.md)
 
