@@ -1,6 +1,25 @@
 #!/usr/bin/env bash
+# addons/check.sh - The full gate: govulncheck, gofmt, go vet, the tests with the
+# race detector, golangci-lint. All of it must pass before a change is done.
 
 set -e
+
+usage() {
+    echo "Usage: ./addons/check.sh [-v|--verbose]"
+    echo ""
+    echo "Options:"
+    echo "  -v, --verbose  List every test, the skipped ones too (go test -v)"
+    echo "  -h, --help     Show this help message"
+}
+
+test_flags=(-race)
+for arg in "$@"; do
+    case "$arg" in
+        -v|--verbose) test_flags+=(-v) ;;
+        -h|--help) usage; exit 0 ;;
+        *) echo "Unknown option: $arg" >&2; usage >&2; exit 2 ;;
+    esac
+done
 
 GREEN="\033[0;32m"
 CYAN="\033[0;36m"
@@ -36,8 +55,8 @@ echo -e "${CYAN}Running go test...${RESET}"
 # it: in a run of their own, a change to Kula repeats them alone, not the rest
 # of the scanner's. Every test is in exactly one of the two runs.
 real_kula='^(TestScanJudgesTheRealKula|TestScanJudgesAKulaWithoutTheUI|TestWebSocketChecksFitInOneSlot)$'
-go test -v -race -skip "$real_kula" ./...
-go test -v -race -run "$real_kula" ./cmd/kula-scan
+go test "${test_flags[@]}" -skip "$real_kula" ./...
+go test "${test_flags[@]}" -run "$real_kula" ./cmd/kula-scan
 
 echo -e "${CYAN}Running golangci-lint...${RESET}"
 pinned golangci-lint run ./...
