@@ -53,11 +53,12 @@ Supported targets: `linux/amd64`, `linux/arm64`, `linux/riscv64`.
 1. **`govulncheck ./...`** — known-vulnerability scan ([pinned](#pinned-tools)).
 2. **`gofmt -l .`** — fails on any unformatted file (run `gofmt -w .` to fix).
 3. **`go vet ./...`**.
-4. **`go test -v -race ./...`** — full test suite with the race detector.
+4. **`go test -race ./...`** — full test suite with the race detector.
 5. **`golangci-lint run ./...`** — linting ([pinned](#pinned-tools)).
 
 ```bash
-./addons/check.sh
+./addons/check.sh       # a line per package, and the output of a test that fails
+./addons/check.sh -v    # or --verbose: lists every test, the skipped ones too
 ```
 
 > All five checks must pass before merging. The

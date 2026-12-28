@@ -16,7 +16,7 @@ especially for anything touching the storage codec, security, or the public API.
 From [`AGENTS.md`](../../AGENTS.md):
 
 1. **Build:** `./addons/build.sh`
-2. **Test:** `./addons/check.sh` — runs `govulncheck`, `gofmt -l .`, `go vet`, `go test -v -race`,
+2. **Test:** `./addons/check.sh` — runs `govulncheck`, `gofmt -l .`, `go vet`, `go test -race`,
    and `golangci-lint`, in that order. **All must pass** before a change is mergeable.
 
 ## Workflow

@@ -7,7 +7,7 @@ The canonical gate is `./addons/check.sh`.
 ## The check gate
 
 ```bash
-./addons/check.sh
+./addons/check.sh       # -v or --verbose lists every test, the skipped ones too
 ```
 
 Runs, in order (all must pass):
@@ -15,7 +15,7 @@ Runs, in order (all must pass):
 1. `govulncheck ./...` — known-vulnerability scan.
 2. `gofmt -l .` — fails on any unformatted file.
 3. `go vet ./...`.
-4. `go test -v -race ./...` — full suite with the race detector, the `kula-scan` tests that start a
+4. `go test -race ./...` — full suite with the race detector, the `kula-scan` tests that start a
    real Kula in a run of their own.
 5. `golangci-lint run ./...`.
 
@@ -498,8 +498,8 @@ signing out must leave no card behind. `KULA_HUB_BINARY` names a built hub. It t
 
 Run all six fixtures with
 [`addons/test-frontend-regressions.sh`](../../addons/test-frontend-regressions.sh), which needs
-Node.js 22+, a Chromium/Chrome executable and Go. It reports the skipped optional local
-dependency when Node.js or the browser is missing. `./addons/check.sh` does not run the
+Node.js 22+, a Chromium/Chrome executable and Go. Without Node.js or the browser it runs nothing,
+names what is missing and exits with status 1. `./addons/check.sh` does not run the
 fixtures. Set `KULA_CHROMIUM` when the browser lives at a non-standard path.
 
 CI runs them in the separate Frontend workflow, so a hung browser cannot delay the main CI

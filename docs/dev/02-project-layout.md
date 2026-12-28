@@ -68,7 +68,7 @@ kula/
 ├── VERSION                 # Current version string
 ├── CHANGELOG.md            # Detailed changelog
 ├── README.md               # Project README
-├── AGENTS.md               # Instructions for AI agents (commands + invariants)
+├── AGENTS.md               # Instructions for AI agents; internal/{storage,web,hub} and cmd/kula-scan have their own
 ├── SECURITY.md             # Security policy
 ├── LICENSE                 # GNU AGPLv3
 ├── .dockerignore           # Keeps history and local files out of the Docker build context
