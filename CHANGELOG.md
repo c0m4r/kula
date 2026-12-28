@@ -15,6 +15,10 @@ Types of changes: Added, Changed, Deprecated, Removed, Fixed, Security
 - Processes are counted every 5 s, set with `collection.process_interval`
 - Space Invaders renamed to Zombie Processes
 
+### Removed
+
+- The "Underline links" setting (`underline_links` in a config is ignored)
+
 ### Fixed
 
 - i18n: fix language errors in all translations

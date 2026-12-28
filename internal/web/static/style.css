@@ -3543,7 +3543,7 @@ html.tv-mode.tv-idle * {
 
 .footer-links a {
     color: var(--text-muted);
-    text-decoration: none;
+    text-underline-offset: 0.15em;
     transition: color 0.15s;
 }
 
@@ -4946,14 +4946,6 @@ html.a11y-reduce-motion *::after {
         transition-duration: 0.001ms !important;
         scroll-behavior: auto !important;
     }
-}
-
-/* ---- Accessibility: underlined links ---- */
-/* Icon buttons are anchors too (the game link); underlining them looks broken
-   and adds nothing, since they are not prose links. */
-html.a11y-underline-links a:not(.btn-icon) {
-    text-decoration: underline;
-    text-underline-offset: 0.15em;
 }
 
 /* ---- Accessibility: strong focus outline ---- */

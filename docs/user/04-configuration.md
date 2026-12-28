@@ -498,11 +498,10 @@ Min/Max values remain visible in the surrounding history band. Existing explicit
 
 ```yaml
   accessibility:
-    high_contrast: false    # raise text, border and chart-grid contrast in both themes
-    reduce_motion: false    # disable transitions, animations and smooth scrolling
-    text_size: 100          # root font size as a percentage of the default (50-300)
-    underline_links: false  # underline links so they do not rely on color alone
-    focus_outline: false    # thick outline around the focused element for keyboard navigation
+    high_contrast: false  # raise text, border and chart-grid contrast in both themes
+    reduce_motion: false  # disable transitions, animations and smooth scrolling
+    text_size: 100        # root font size as a percentage of the default (50-300)
+    focus_outline: false  # thick outline around the focused element for keyboard navigation
 ```
 
 Both sections are server-side defaults only: each visitor can override them for their own
@@ -510,6 +509,7 @@ browser from the customization menu in the dashboard header, and the override is
 that browser. Changing a value here moves everyone who never opted out. `reduce_motion` is also
 applied whenever the browser reports `prefers-reduced-motion`, regardless of this setting. A
 `text_size` outside 50-300 is rejected at config load time; the customization menu steps by 10.
+`underline_links`, removed in 0.24.0, is still accepted and does nothing.
 
 ### `web.logging`
 

@@ -325,8 +325,8 @@ The ⚙️ button in the header opens the **Customization** menu:
 
 - **Appearance** — sticky top bar, gauge row visibility, and
   [Rearrange cards](#rearranging-cards).
-- **Accessibility** — high contrast, text size (− / reset / +), reduce motion, underlined links,
-  and a strong focus outline.
+- **Accessibility** — high contrast, text size (− / reset / +), reduce motion, and a strong focus
+  outline.
 - **Charts** — chart data controls, detailed chart tooltips, Min–Max bands for all series, and
   the display time zone (Local or UTC).
 - **Reset to defaults** restores the built-in values.

@@ -18,7 +18,6 @@ function isLight() {
 const CLASSES = {
     high_contrast: 'a11y-contrast',
     reduce_motion: 'a11y-reduce-motion',
-    underline_links: 'a11y-underline-links',
     focus_outline: 'a11y-focus-outline',
 };
 const BASE_FONT_PX = 14; // html { font-size } in style.css

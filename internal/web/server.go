@@ -1249,11 +1249,10 @@ func (s *Server) handleConfig(w http.ResponseWriter, r *http.Request) {
 			"gauges":        s.cfg.Appearance.Gauges,
 		},
 		"accessibility": map[string]interface{}{
-			"high_contrast":   s.cfg.Accessibility.HighContrast,
-			"reduce_motion":   s.cfg.Accessibility.ReduceMotion,
-			"text_size":       s.cfg.Accessibility.TextSize,
-			"underline_links": s.cfg.Accessibility.UnderlineLinks,
-			"focus_outline":   s.cfg.Accessibility.FocusOutline,
+			"high_contrast": s.cfg.Accessibility.HighContrast,
+			"reduce_motion": s.cfg.Accessibility.ReduceMotion,
+			"text_size":     s.cfg.Accessibility.TextSize,
+			"focus_outline": s.cfg.Accessibility.FocusOutline,
 			"text_size_range": map[string]interface{}{
 				"min":  config.MinTextSize,
 				"max":  config.MaxTextSize,

@@ -268,12 +268,13 @@ type AccessibilityConfig struct {
 	// layout, as a percentage of the default. 100 leaves it unchanged.
 	// Values outside MinTextSize..MaxTextSize are rejected at load time.
 	TextSize int `yaml:"text_size"`
-	// UnderlineLinks underlines links so they are distinguishable without
-	// relying on color alone. Default false.
-	UnderlineLinks bool `yaml:"underline_links"`
 	// FocusOutline draws a thick, high-visibility outline around the focused
 	// element for keyboard navigation. Default false.
 	FocusOutline bool `yaml:"focus_outline"`
+	// RemovedUnderlineLinks takes the underline_links setting of Kula before
+	// 0.24.0, whose example config had it, and does nothing: without it, a
+	// config made from that example would be refused.
+	RemovedUnderlineLinks bool `yaml:"underline_links,omitempty"`
 }
 
 type GraphConfig struct {
@@ -521,11 +522,10 @@ func DefaultConfig() *Config {
 				Gauges:       true,
 			},
 			Accessibility: AccessibilityConfig{
-				HighContrast:   false,
-				ReduceMotion:   false,
-				TextSize:       DefaultTextSize,
-				UnderlineLinks: false,
-				FocusOutline:   false,
+				HighContrast: false,
+				ReduceMotion: false,
+				TextSize:     DefaultTextSize,
+				FocusOutline: false,
 			},
 			Lang: LangConfig{
 				Default: "en",

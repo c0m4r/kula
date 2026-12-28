@@ -601,12 +601,11 @@ func TestHandleConfigExposesUISettings(t *testing.T) {
 			Ranges               []storage.RetainedRange `json:"ranges"`
 		} `json:"history"`
 		Accessibility struct {
-			HighContrast   bool `json:"high_contrast"`
-			ReduceMotion   bool `json:"reduce_motion"`
-			UnderlineLinks bool `json:"underline_links"`
-			FocusOutline   bool `json:"focus_outline"`
-			TextSize       int  `json:"text_size"`
-			TextSizeRange  struct {
+			HighContrast  bool `json:"high_contrast"`
+			ReduceMotion  bool `json:"reduce_motion"`
+			FocusOutline  bool `json:"focus_outline"`
+			TextSize      int  `json:"text_size"`
+			TextSizeRange struct {
 				Min  int `json:"min"`
 				Max  int `json:"max"`
 				Step int `json:"step"`
@@ -625,7 +624,7 @@ func TestHandleConfigExposesUISettings(t *testing.T) {
 		t.Errorf("appearance = %v, want %v", got.Appearance, wantAppearance)
 	}
 	a := got.Accessibility
-	if !a.HighContrast || a.ReduceMotion || a.UnderlineLinks || a.FocusOutline {
+	if !a.HighContrast || a.ReduceMotion || a.FocusOutline {
 		t.Errorf("accessibility toggles = %+v, want only high_contrast on", a)
 	}
 	if a.TextSize != 120 {

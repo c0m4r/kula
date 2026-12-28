@@ -166,6 +166,8 @@ func TestLoadShowSystemDetails(t *testing.T) {
 
 // The appearance settings default to true, so an explicit `false` in the
 // config file only survives because Load unmarshals over DefaultConfig().
+// underline_links, gone since 0.24.0, stands in configs made from an older
+// example, which must still load.
 func TestLoadAppearanceAndAccessibility(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "config.yaml")
@@ -180,6 +182,7 @@ web:
   accessibility:
     high_contrast: true
     text_size: 120
+    underline_links: false
 `
 	if err := os.WriteFile(path, []byte(yaml), 0644); err != nil {
 		t.Fatal(err)
@@ -202,7 +205,7 @@ web:
 		t.Errorf("Web.Accessibility.TextSize = %d, want 120", cfg.Web.Accessibility.TextSize)
 	}
 	// Options absent from the file keep their (false) defaults.
-	if cfg.Web.Accessibility.ReduceMotion || cfg.Web.Accessibility.UnderlineLinks || cfg.Web.Accessibility.FocusOutline {
+	if cfg.Web.Accessibility.ReduceMotion || cfg.Web.Accessibility.FocusOutline {
 		t.Errorf("unset accessibility options changed: %+v", cfg.Web.Accessibility)
 	}
 }

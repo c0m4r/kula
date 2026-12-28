@@ -106,7 +106,6 @@ export const SETTINGS = [
     { key: 'gauges', group: 'appearance', fallback: true, cls: 'no-gauges', whenFalse: true, input: 'set-gauges' },
     { key: 'high_contrast', group: 'accessibility', fallback: false, cls: 'a11y-contrast', input: 'set-high-contrast' },
     { key: 'reduce_motion', group: 'accessibility', fallback: false, cls: 'a11y-reduce-motion', input: 'set-reduce-motion' },
-    { key: 'underline_links', group: 'accessibility', fallback: false, cls: 'a11y-underline-links', input: 'set-underline-links' },
     { key: 'focus_outline', group: 'accessibility', fallback: false, cls: 'a11y-focus-outline', input: 'set-focus-outline' },
     {
         key: 'text_size', group: 'accessibility', type: 'number', fallback: 100,
