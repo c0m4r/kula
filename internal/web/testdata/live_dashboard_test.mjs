@@ -280,6 +280,49 @@ try {
         localStorage.removeItem('kula_card_order')`);
     await call('Page.navigate', { url: `${base}/?range=300` });
     await settle(s => s.lastAge <= 2.5, 'the dashboard did not load for rearranging');
+
+    // The top bar stays in place while the page scrolls, but only with room for
+    // it: not at 400 % zoom (320 px wide), nor with large text at no zoom. While
+    // it stays, a control that takes the focus does not end up under it, and one
+    // in the bar does not scroll the page.
+    const topbar = (width, height, textSize = '') => resize(width, height).then(() => evaluate(`(async () => {
+        const frames = () => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+        const bar = document.querySelector('.sticky-topbar');
+        const control = document.querySelector('#card-memory .btn-expand-chart');
+        document.documentElement.style.scrollBehavior = 'auto';
+        document.documentElement.style.fontSize = '${textSize}';
+        await frames();
+        window.scrollBy(0, control.getBoundingClientRect().top - 5);
+        await frames();
+        const start = scrollY;
+        document.getElementById('chart-search').focus({ preventScroll: ${width < 500} });
+        await frames();
+        const inBar = scrollY - start;
+        control.focus();
+        await frames();
+        const under = Math.max(0, bar.getBoundingClientRect().bottom);
+        const result = { width: ${width}, share: bar.offsetHeight / innerHeight, start, inBar, under,
+            control: control.getBoundingClientRect().top };
+        document.documentElement.style.fontSize = '';
+        document.documentElement.style.scrollBehavior = '';
+        return result;
+    })()`));
+    const roomy = await topbar(1366, 768);
+    check(roomy.start > 0 && roomy.under > 0 && roomy.control >= roomy.under && roomy.inBar === 0,
+        'the top bar does not stay, or hides the focused control', roomy);
+    for (const cramped of [await topbar(320, 256), await topbar(1366, 768, '42px')]) {
+        check(cramped.start > 0 && cramped.share > 1 / 3 && cramped.under === 0 && cramped.control >= 0,
+            'the top bar covers a window without room for it', cramped);
+    }
+    // Rearrange mode can make the bar too tall; its buttons are then scrolled to.
+    await resize(683, 384);
+    await evaluate(`window.scrollTo({ top: 1000, behavior: 'instant' }); document.getElementById('btn-rearrange').click()`);
+    await waitFor(() => evaluate(`(() => {
+        const done = document.getElementById('btn-rearrange-done').getBoundingClientRect();
+        return document.documentElement.classList.contains('topbar-too-tall') && done.top >= 0 && done.bottom <= innerHeight;
+    })()`), 'Rearrange mode left its buttons out of sight');
+    await evaluate(`document.getElementById('btn-rearrange-cancel').click()`);
+    await resize(1920, 2600);
     const cardLayout = () => evaluate(`(() => {
         window.scrollTo(0, 0);
         const ids = selector => Array.from(document.querySelectorAll(selector))

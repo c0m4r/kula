@@ -506,12 +506,14 @@ Min/Max values remain visible in the surrounding history band. Existing explicit
 
 Both sections are server-side defaults only: each visitor can override them for their own
 browser from the customization menu in the dashboard header, and the override is remembered in
-that browser. Changing a value here moves everyone who never opted out. `high_contrast` is also
-on, regardless of this setting, when the browser reports `prefers-contrast: more` and the visitor
-has not turned it off in the menu. `reduce_motion` is also applied whenever the browser reports
-`prefers-reduced-motion`, regardless of this setting. A `text_size` outside 50-300 is rejected at
-config load time; the customization menu steps by 10. `underline_links`, removed in 0.24.0, is
-still accepted and does nothing.
+that browser. Changing a value here moves everyone who never opted out. The top bar stays pinned
+only while it takes at most a third of the window's height: at a high zoom or text size, or in a
+small window, it scrolls away with the page. `high_contrast` is also on, regardless of this
+setting, when the browser reports `prefers-contrast: more` and the visitor has not turned it off in
+the menu. `reduce_motion` is also applied whenever the browser reports `prefers-reduced-motion`,
+regardless of this setting. A `text_size` outside 50-300 is rejected at config load time; the
+customization menu steps by 10. `underline_links`, removed in 0.24.0, is still accepted and does
+nothing.
 
 ### `web.logging`
 

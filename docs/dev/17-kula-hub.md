@@ -118,9 +118,10 @@ certificate, its fingerprint; `force` saves regardless.
 
 ## The page
 
-[`hub.html`](../../internal/hub/static/hub.html) loads Kula's `style.css`, `i18n.js` and `prefs.js`, and the modules
-under `static/hub/`. `overview.js` draws the cards, `viewer.js` the frames, `editor.js` the form, and
-`main.js` routes between them by the address: `#/` and `#/view/<id>[,<id>…]`.
+[`hub.html`](../../internal/hub/static/hub.html) loads Kula's `style.css`, `i18n.js`, `prefs.js` and
+`topbar.js`, and the modules under `static/hub/`. `overview.js` draws the cards, `viewer.js` the
+frames, `editor.js` the form, and `main.js` routes between them by the address: `#/` and
+`#/view/<id>[,<id>…]`.
 
 A frame is kept as long as its instance is shown, whatever changes beside it. Theme and language are
 plain preferences of the origin, so the page and every frame follow each other through `storage`

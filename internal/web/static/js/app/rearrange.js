@@ -20,6 +20,7 @@ import {
 } from './card-layout.js';
 import { collapseExpandedCards } from './chart-card-actions.js';
 import { closeSettingsMenu } from './settings.js';
+import { fitTopbar } from './topbar.js';
 
 const DRAG_THRESHOLD_PX = 4;
 const EDGE_SCROLL_PX = 48;
@@ -417,7 +418,10 @@ export function enterRearrange() {
     if (focusButton) focusButton.disabled = true;
     buildBar();
     allCards().forEach(decorate);
-    bar.focus({ preventScroll: true });
+    // With this bar the top bar may be too tall to stay in place. Then the page
+    // scrolls to it, or the buttons that end the mode would be out of sight.
+    fitTopbar();
+    bar.focus({ preventScroll: topEdge() > 0 });
 }
 
 /** Leave Rearrange mode; restore puts back the order it was entered with. */

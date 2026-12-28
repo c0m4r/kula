@@ -23,6 +23,7 @@ Types of changes: Added, Changed, Deprecated, Removed, Fixed, Security
 ### Fixed
 
 - i18n: fix language errors in all translations
+- The sticky top bar no longer covers the page at high zoom or text size, or the focused control
 
 ## [0.23.0] - 2026-12-25
 

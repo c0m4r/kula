@@ -234,7 +234,8 @@ type MetricsConfig struct {
 // values, so changing them here moves everyone who never opted out.
 type AppearanceConfig struct {
 	// StickyTopbar keeps the header and the time/aggregation controls pinned
-	// to the top of the viewport while scrolling. Default true.
+	// to the top of the viewport while scrolling, unless they would take more
+	// than a third of its height. Default true.
 	StickyTopbar bool `yaml:"sticky_topbar"`
 	// Gauges shows the CPU/RAM/SWAP/load/network gauge row above the charts.
 	// Default true.

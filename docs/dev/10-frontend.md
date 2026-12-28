@@ -105,6 +105,7 @@ those charts the same way (`applySpanGaps()`).
 | `gauges.js` | Bar gauges, sparkline backgrounds, live gauge updates |
 | `controls.js` | Pause/resume, layout toggle, time-range selection, history fetch |
 | `focus-mode.js` | Select/persist a subset of chart cards; `card-layout.js` combines them into one grid |
+| `topbar.js` | Import-free: lets the sticky top bar scroll away with the page when it is too tall for the window; the hub's header too |
 | `tv-mode.js` | Import-free TV mode over Focus Mode: viewport-filling grid, idle cursor, wake lock, full screen |
 | `section-utils.js` | Resolves section titles to their charts grid, including the Applications header wrapper |
 | `split.js` | Per-device/interface graph splitting |
@@ -415,6 +416,15 @@ script at the top of `<body>` resolves the theme the way `settings.js` does (sto
 else that default, else `auto` via `prefers-color-scheme`) and adds `light-mode` before anything
 paints. `state.js` starts from the same default, so the first `applyTheme()` agrees with it
 instead of waiting for `/api/config`. Change the resolution in both places together.
+
+### Sticky top bar
+
+`topbar.js` measures the bar whenever it or the window changes size. Above a third of the window's
+height, `<html>` gets `topbar-too-tall` and the bar scrolls away with the page. No media query can
+decide this: the bar also grows with the text size, the language, wrapping and Rearrange mode.
+While the bar sticks, the controls of the page have a `scroll-margin-top` of its height
+(`--topbar-height`), so one that takes the focus is not left under it. `scroll-padding-top` on the
+page would do that too, but then the page scrolls whenever a control in the bar takes the focus.
 
 ### High contrast and series colors
 

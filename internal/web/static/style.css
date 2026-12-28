@@ -1489,6 +1489,14 @@ body {
     background: transparent;
 }
 
+/* A control that takes the focus must not stay hidden under the bar. A margin on
+   the controls, not scroll-padding on the page, with which the page scrolls when
+   a control in the bar takes the focus. topbar.js measures the bar. */
+html:not(.no-sticky-topbar, .topbar-too-tall) :is(#dashboard-home, #system-info-page, .hub-main)
+    :is(a, button, input, select, textarea, canvas, [tabindex], .chart-card) {
+    scroll-margin-top: calc(var(--topbar-height, 0px) + 0.5rem);
+}
+
 /* ---- Header ---- */
 .header {
     display: flex;
@@ -4837,7 +4845,8 @@ html.tv-mode.tv-idle * {
 /* ---- Appearance ---- */
 /* Both appearance settings default to on, so the class is only ever present
    when the visitor (or the config) turned the feature off. */
-html.no-sticky-topbar .sticky-topbar {
+html.no-sticky-topbar .sticky-topbar,
+html.topbar-too-tall .sticky-topbar {
     position: relative;
 }
 

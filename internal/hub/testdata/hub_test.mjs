@@ -176,6 +176,14 @@ try {
     assert.deepEqual(await evaluate("[...document.querySelectorAll('.hub-card-link')].map(a => a.textContent)"), ['closed-host']);
     await fill({ 'hub-search': '' });
 
+    // The bar at the top stays, but not at 400 % zoom, where it has no room.
+    const headerPosition = "getComputedStyle(document.querySelector('.hub-header')).position";
+    assert.equal(await evaluate(headerPosition), 'sticky');
+    await call('Emulation.setDeviceMetricsOverride', { width: 320, height: 256, deviceScaleFactor: 1, mobile: false });
+    await becomes(`${headerPosition} === 'relative'`, 'the header covers a window without room for it');
+    await call('Emulation.clearDeviceMetricsOverride');
+    await becomes(`${headerPosition} === 'sticky'`, 'the header does not stay again');
+
     // Two dashboards beside each other, each live with its own host.
     await evaluate(`${card('open-host')}.querySelector('a').click()`);
     const live = (i, host) => `${frame(i)}.contentDocument.getElementById('hostname').textContent === '${host}' &&

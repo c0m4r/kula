@@ -40,6 +40,7 @@ import { checkAuth, handleLogin, handleLogout } from './auth.js';
 import { aggregationField } from './history-data.js';
 import { addExpandButton, addSaveImageButton, attachHoverPauseToCard } from './chart-card-actions.js';
 import { toggleFocusMode, applyStoredFocusMode } from './focus-mode.js';
+import { initTopbar } from './topbar.js';
 import { applyStoredTvMode, initTvMode } from './tv-mode.js';
 import { initSplitModule } from './split.js';
 import { arrangeCards, initCardLayout } from './card-layout.js';
@@ -435,6 +436,7 @@ async function init() {
     });
     document.getElementById('btn-focus').addEventListener('click', toggleFocusMode);
     initSettingsMenu();
+    initTopbar('.sticky-topbar');
     initRearrange();
     document.getElementById('login-form')?.addEventListener('submit', handleLogin);
     document.getElementById('btn-logout')?.addEventListener('click', handleLogout);

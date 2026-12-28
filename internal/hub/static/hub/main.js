@@ -5,6 +5,7 @@
    ============================================================ */
 'use strict';
 import { i18n } from '../js/app/i18n.js';
+import { initTopbar } from '../js/app/topbar.js';
 import { byId, setText, show } from './dom.js';
 import { Editor } from './editor.js';
 import { applyLooks, toggleTheme } from './looks.js';
@@ -104,6 +105,7 @@ window.addEventListener('storage', async event => {
 });
 
 applyLooks();
+initTopbar('.hub-header');
 await i18n.init();
 route();
 loadConfig();

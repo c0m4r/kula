@@ -138,6 +138,10 @@
     gap: 0.75rem;
 }
 
+html.topbar-too-tall .hub-header {
+    position: relative;
+}
+
 .hub-header .chart-search-input {
     width: 180px;
     height: 1.75rem;

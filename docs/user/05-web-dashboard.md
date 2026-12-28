@@ -324,7 +324,8 @@ The dashboard raises in-UI alerts for:
 The ⚙️ button in the header opens the **Customization** menu:
 
 - **Appearance** — sticky top bar, gauge row visibility, and
-  [Rearrange cards](#rearranging-cards).
+  [Rearrange cards](#rearranging-cards). The top bar stays in place only while it takes at most a
+  third of the window's height, so it does not cover the page at a high zoom or text size.
 - **Accessibility** — high contrast, text size (− / reset / +), reduce motion, and a strong focus
   outline. High contrast is on by default when your browser or system asks for more contrast.
 - **Charts** — chart data controls, detailed chart tooltips, Min–Max bands for all series, and
