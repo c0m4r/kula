@@ -262,7 +262,9 @@ web:
   # Default accessibility options for the web dashboard.
   # Also overridable per browser from the customization menu.
   accessibility:
-    # Raise text, border and chart-grid contrast in both themes (default: false)
+    # Raise text, border and chart contrast in both themes (default: false).
+    # On regardless of this setting when the browser reports
+    # prefers-contrast: more, until the visitor turns it off.
     high_contrast: false
     # Disable transitions, animations and smooth scrolling (default: false).
     # Applied regardless of this setting when the browser reports

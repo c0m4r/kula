@@ -255,11 +255,13 @@ const (
 // accessibility options. Like AppearanceConfig these are defaults only and are
 // overridable per browser from the customization menu. All default to false:
 // each one trades some visual density for legibility, so they are opt-in --
-// except reduced motion, which is also applied whenever the browser reports
-// prefers-reduced-motion regardless of this setting.
+// except two that are also on, whatever is set here, when the browser asks for
+// them: high contrast (prefers-contrast: more), until the visitor turns it off,
+// and reduced motion (prefers-reduced-motion).
 type AccessibilityConfig struct {
 	// HighContrast raises text, border and chart-grid contrast in both the
-	// dark and the light theme. Default false.
+	// dark and the light theme, and darkens the chart lines in the light one.
+	// Default false.
 	HighContrast bool `yaml:"high_contrast"`
 	// ReduceMotion disables transitions, animations and smooth scrolling.
 	// Default false.

@@ -3,7 +3,7 @@
    per metric type) + multi-select application filter.
    ============================================================ */
 'use strict';
-import { state, colors } from './state.js';
+import { state, colors, hexToRgba } from './state.js';
 import { readJsonPref, removePref, writeJsonPref } from './prefs.js';
 import { formatBytesShort, formatMetricNumber } from './format.js';
 import { createTimeSeriesChart } from './charts-init.js';
@@ -13,10 +13,10 @@ import { queueChartUpdate } from './chart-controller.js';
 import { appendEnvelopePoint, dropDatasets, hasEnvelopeData } from './chart-envelope.js';
 import { updateChartUI } from './chart-ui.js';
 
-// Palette for assigning a stable color per container/app.
+// Palette for assigning a stable color per container/app: names in `colors`.
 const CONTAINER_COLOR_LIST = [
-    colors.blue, colors.green, colors.orange, colors.purple, colors.cyan,
-    colors.red, colors.yellow, colors.pink, colors.teal, colors.lime,
+    'blue', 'green', 'orange', 'purple', 'cyan',
+    'red', 'yellow', 'pink', 'teal', 'lime',
 ];
 
 // Dash patterns disambiguate series once the palette wraps around, so the
@@ -137,6 +137,11 @@ function retranslateContainerUI() {
 // Re-apply titles when the user switches language.
 if (typeof document !== 'undefined') {
     document.addEventListener('kula-i18n-changed', retranslateContainerUI);
+    // The swatches take the new colors with the lines, also while paused.
+    document.addEventListener('kula-palette-changed', () => {
+        renderSharedLegend();
+        renderFilterList();
+    });
 }
 
 const FILTER_STORAGE_KEY = 'kula_container_filter';
@@ -169,15 +174,6 @@ function containerSeriesKey(ct) {
 
 function containerDisplayName(ct) {
     return (ct.name && String(ct.name).trim()) || ct.id || 'unknown';
-}
-
-function hexToRgba(hex, alpha) {
-    const h = String(hex).replace('#', '');
-    if (h.length !== 6) return `rgba(59, 130, 246, ${alpha})`;
-    const r = parseInt(h.slice(0, 2), 16);
-    const g = parseInt(h.slice(2, 4), 16);
-    const b = parseInt(h.slice(4, 6), 16);
-    return `rgba(${r}, ${g}, ${b}, ${alpha})`;
 }
 
 // ---- Filter state: exclusions (not selections) ----
@@ -259,7 +255,7 @@ function ensureContainerApp(key, label, id, tsMs) {
         label,
         id: id || '',
         slot,
-        color: CONTAINER_COLOR_LIST[colorIndex],
+        get color() { return colors[CONTAINER_COLOR_LIST[colorIndex]]; },
         dash: CONTAINER_DASH_LIST[dashIndex],
         dashIndex,
         lastSeen: tsMs,

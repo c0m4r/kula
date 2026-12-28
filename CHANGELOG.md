@@ -14,6 +14,7 @@ Types of changes: Added, Changed, Deprecated, Removed, Fixed, Security
 
 - Processes are counted every 5 s, set with `collection.process_interval`
 - Space Invaders renamed to Zombie Processes
+- High contrast is on by default when the browser asks for it, and darkens chart lines in the light theme
 
 ### Removed
 

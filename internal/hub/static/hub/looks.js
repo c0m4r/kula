@@ -8,6 +8,7 @@ import { readPref, readJsonPref, writePref } from '../js/app/prefs.js';
 
 let serverTheme = document.body.dataset.defaultTheme || 'auto';
 const prefersLight = matchMedia('(prefers-color-scheme: light)');
+const prefersContrast = matchMedia('(prefers-contrast: more)');
 
 function isLight() {
     const theme = readPref('kula_theme') || serverTheme;
@@ -24,7 +25,8 @@ const BASE_FONT_PX = 14; // html { font-size } in style.css
 
 export function applyLooks() {
     document.body.classList.toggle('light-mode', isLight());
-    const settings = readJsonPref('kula_ui_settings', {}) || {};
+    // High contrast is on when the browser asks for it and the visitor has not chosen.
+    const settings = { high_contrast: prefersContrast.matches, ...readJsonPref('kula_ui_settings', {}) };
     for (const [key, name] of Object.entries(CLASSES)) {
         document.documentElement.classList.toggle(name, settings[key] === true);
     }
@@ -38,3 +40,4 @@ export function toggleTheme() {
 }
 
 prefersLight.addEventListener('change', applyLooks);
+prefersContrast.addEventListener('change', applyLooks);

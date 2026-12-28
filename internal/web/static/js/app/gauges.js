@@ -15,8 +15,8 @@ const sparklineData = {
 };
 
 const sparklineColors = {
-    dl: colors.blue,
-    ul: colors.pink,
+    dl: 'blue',
+    ul: 'pink',
 };
 
 function drawSparkline(card, key, value, max) {
@@ -63,7 +63,7 @@ function drawSparkline(card, key, value, max) {
     const stepX = (w - padding * 2) / (SPARKLINE_MAX_POINTS - 1);
     const startX = padding + (SPARKLINE_MAX_POINTS - buf.length) * stepX;
 
-    const color = sparklineColors[key];
+    const color = colors[sparklineColors[key]];
 
     // Draw filled area + line
     ctx.beginPath();

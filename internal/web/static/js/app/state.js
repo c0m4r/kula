@@ -130,7 +130,7 @@ export const state = {
 };
 
 // ---- Color Palette ----
-export const colors = {
+const SERIES_COLORS = {
     blue: '#3b82f6',
     cyan: '#06b6d4',
     green: '#10b981',
@@ -141,15 +141,50 @@ export const colors = {
     pink: '#ec4899',
     teal: '#14b8a6',
     lime: '#84cc16',
-    blueAlpha: 'rgba(59, 130, 246, 0.15)',
-    cyanAlpha: 'rgba(6, 182, 212, 0.15)',
-    greenAlpha: 'rgba(16, 185, 129, 0.15)',
-    redAlpha: 'rgba(239, 68, 68, 0.15)',
-    purpleAlpha: 'rgba(139, 92, 246, 0.15)',
-    yellowAlpha: 'rgba(245, 158, 11, 0.15)',
-    orangeAlpha: 'rgba(249, 115, 22, 0.15)',
-    pinkAlpha: 'rgba(236, 72, 153, 0.15)',
 };
+
+// High contrast in the light theme, where the ones above have 2:1 to 4:1. These
+// have at least 4.5:1 on white, and series are about as easy to tell apart as
+// with the ones above, also for color-blind people. With a plain darker shade of
+// each they are not.
+const DARK_SERIES_COLORS = {
+    blue: '#2549ab',
+    cyan: '#0981a1',
+    green: '#046b55',
+    yellow: '#a16200',
+    orange: '#a33600',
+    red: '#830006',
+    purple: '#6f40f6',
+    pink: '#88005e',
+    teal: '#007874',
+    lime: '#268900',
+};
+
+export function hexToRgba(hex, alpha) {
+    const [r, g, b] = [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16));
+    return `rgba(${r}, ${g}, ${b}, ${alpha})`;
+}
+
+/**
+ * The series colors in use, each with its translucent fill (`blueAlpha`). They
+ * change with the theme and high contrast: read them where they are used, and
+ * keep no copy but in a dataset, which applyTheme() recolors.
+ */
+export const colors = {};
+
+/** Take the dark or the standard series colors; returns the replaced ones, or null. */
+export function useSeriesColors(dark) {
+    const next = dark ? DARK_SERIES_COLORS : SERIES_COLORS;
+    if (colors.blue === next.blue) return null;
+    const replaced = new Map();
+    for (const [name, hex] of Object.entries(next)) {
+        replaced.set(colors[name], hex);
+        colors[name] = hex;
+        colors[name + 'Alpha'] = hexToRgba(hex, 0.15);
+    }
+    return replaced;
+}
+useSeriesColors(false);
 
 // ---- Chart.js Global Config ----
 Chart.defaults.color = '#94a3b8';

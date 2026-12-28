@@ -416,6 +416,20 @@ else that default, else `auto` via `prefers-color-scheme`) and adds `light-mode`
 paints. `state.js` starts from the same default, so the first `applyTheme()` agrees with it
 instead of waiting for `/api/config`. Change the resolution in both places together.
 
+### High contrast and series colors
+
+`high_contrast` is on when the visitor chose it, or when they chose nothing and the browser
+matches `prefers-contrast: more` or the server's default is on (`getSetting()` in `settings.js`;
+the hub's `looks.js` does the same without a server default).
+
+A canvas takes no CSS variables, so `applyTheme()` also picks the series colors: `colors` in
+`state.js` changes in place to a darker set for high contrast in the light theme, the series of
+every registered chart are recolored, and `kula-palette-changed` tells what else shows them (the
+gauges, the container legend and filter). Read `colors.x` where a chart is built; a copy made when
+a module loads keeps the old color. Each color of the dark set has at least 4.5:1 on white, and
+the set keeps the distances between series of the standard one, also for color-blind people.
+Check both before changing one.
+
 ### Adding a chart for a new metric type
 
 When you add an application metric type, the frontend side is: add the group to `APP_GROUPS` in

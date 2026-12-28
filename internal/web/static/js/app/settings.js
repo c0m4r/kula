@@ -9,7 +9,7 @@
    who never opened the menu.
    ============================================================ */
 'use strict';
-import { state } from './state.js';
+import { hexToRgba, state, useSeriesColors } from './state.js';
 import { readJsonPref, removePref, writeJsonPref, writePref } from './prefs.js';
 import { forEachRegisteredChart, queueChartUpdate } from './chart-controller.js';
 
@@ -25,6 +25,17 @@ function resolveTheme() {
 function cssVar(name, fallback) {
     const value = getComputedStyle(document.body).getPropertyValue(name).trim();
     return value || fallback;
+}
+
+/** Give the series of a chart the colors that replaced theirs, fills as translucent as before. */
+function recolorSeries(chart, replaced) {
+    for (const dataset of chart.data.datasets) {
+        const color = replaced.get(dataset.borderColor);
+        if (!color) continue;
+        dataset.borderColor = color;
+        const alpha = /^rgba\(.*, ([\d.]+)\)$/.exec(dataset.backgroundColor)?.[1];
+        if (alpha) dataset.backgroundColor = hexToRgba(color, alpha);
+    }
 }
 
 export function applyTheme() {
@@ -46,8 +57,10 @@ export function applyTheme() {
     Chart.defaults.plugins.tooltip.borderColor = tooltipBorder;
     Chart.defaults.plugins.tooltip.borderWidth = 1;
 
+    const replaced = useSeriesColors(isLight && getSetting('high_contrast'));
     forEachRegisteredChart(chart => {
         if (!chart) return;
+        if (replaced) recolorSeries(chart, replaced);
         if (chart.options.scales.x) {
             chart.options.scales.x.grid.color = gridColor;
             chart.options.scales.x.ticks.color = textColor;
@@ -70,6 +83,7 @@ export function applyTheme() {
         }
         queueChartUpdate(chart);
     });
+    if (replaced) document.dispatchEvent(new CustomEvent('kula-palette-changed'));
 }
 
 export function toggleTheme() {
@@ -97,14 +111,16 @@ const clamp = (n, lo, hi) => Math.min(hi, Math.max(lo, n));
 // `whenFalse` marks settings whose class is applied when the value is off
 // (the on state is the plain stylesheet, so nothing is added in the common
 // case). Classes live on <html> so the palette overrides outrank
-// `body.light-mode` in both themes.
+// `body.light-mode` in both themes. `media` names a preference of the browser
+// that turns the setting on for a visitor who has not chosen. The hub's
+// looks.js follows it too.
 export const SETTINGS = [
     { key: 'sticky_topbar', group: 'appearance', fallback: true, cls: 'no-sticky-topbar', whenFalse: true, input: 'set-sticky-topbar' },
     { key: 'chart_data_controls', group: 'charts', fallback: false, cls: 'chart-data-controls', input: 'set-chart-data-controls' },
     { key: 'chart_tooltip_details', group: 'charts', fallback: false, cls: 'chart-tooltip-details', input: 'set-chart-tooltip-details' },
     { key: 'all_series_envelopes', group: 'charts', fallback: false, cls: 'all-series-envelopes', input: 'set-all-series-envelopes' },
     { key: 'gauges', group: 'appearance', fallback: true, cls: 'no-gauges', whenFalse: true, input: 'set-gauges' },
-    { key: 'high_contrast', group: 'accessibility', fallback: false, cls: 'a11y-contrast', input: 'set-high-contrast' },
+    { key: 'high_contrast', group: 'accessibility', fallback: false, cls: 'a11y-contrast', media: '(prefers-contrast: more)', input: 'set-high-contrast' },
     { key: 'reduce_motion', group: 'accessibility', fallback: false, cls: 'a11y-reduce-motion', input: 'set-reduce-motion' },
     { key: 'focus_outline', group: 'accessibility', fallback: false, cls: 'a11y-focus-outline', input: 'set-focus-outline' },
     {
@@ -152,9 +168,14 @@ function writeOverrides() {
     else writeJsonPref(STORAGE_KEY, overrides);
 }
 
-/** Effective value: browser override, else server default, else built-in. */
+/**
+ * Effective value: the visitor's choice, else on when the browser asks for it,
+ * else the server default, else built-in.
+ */
 export function getSetting(key) {
     if (Object.prototype.hasOwnProperty.call(overrides, key)) return overrides[key];
+    const media = byKey.get(key)?.media;
+    if (media && window.matchMedia(media).matches) return true;
     const fromServer = sanitize(key, serverDefaults[key]);
     if (fromServer !== undefined) return fromServer;
     return byKey.get(key)?.fallback ?? false;

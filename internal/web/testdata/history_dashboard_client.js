@@ -559,7 +559,26 @@ const { applyTheme } = await import('./js/app/settings.js');
 state.theme = 'light'; applyTheme(); await frame();
 check(cpu.options.plugins.tooltip.footerColor === cpu.options.plugins.tooltip.bodyColor, 'Tooltip footer does not follow light theme');
 check(cpu.options.plugins.tooltip.footerColor !== '#fff', 'Tooltip footer stayed white in light theme');
+// High contrast in the light theme draws the series in darker colors, in the
+// charts there are and in the swatches made from `colors`, and only there.
+const { colors } = await import('./js/app/state.js');
+const seriesColors = () => cpu.data.datasets.map(ds => [ds.borderColor, ds.backgroundColor].join());
+const onWhite = hex => 1.05 / (0.05 + [0.2126, 0.7152, 0.0722].reduce((sum, weight, i) => {
+    const c = parseInt(hex.slice(1 + 2 * i, 3 + 2 * i), 16) / 255;
+    return sum + weight * (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4);
+}, 0));
+const standardSeries = seriesColors();
+const highContrast = document.getElementById('set-high-contrast');
+highContrast.checked = true;
+highContrast.dispatchEvent(new Event('change', { bubbles: true }));
+const pale = Object.entries(colors).filter(([name, value]) => !name.endsWith('Alpha') && onWhite(value) < 4.5);
+check(pale.length === 0, `High contrast leaves series pale on white: ${pale}`);
+check(cpu.data.datasets[0].borderColor === colors.blue && cpu.data.datasets[0].backgroundColor === colors.blueAlpha,
+    'High contrast did not recolor the series of a chart');
 state.theme = 'dark'; applyTheme(); await frame();
+check(seriesColors().join() === standardSeries.join(), 'The dark theme did not get the standard series colors back');
+highContrast.checked = false;
+highContrast.dispatchEvent(new Event('change', { bubbles: true }));
 tooltipDetails.checked = false;
 tooltipDetails.dispatchEvent(new Event('change', { bubbles: true }));
 

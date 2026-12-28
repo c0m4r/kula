@@ -194,6 +194,21 @@ try {
         `splitting the network chart of one host is kept as ${stored}`);
     assert.deepEqual(stored.filter(key => /^kula_(sel_|split_)/.test(key) && !key.includes('@')), []);
 
+    // High contrast is on when the browser asks for more, in the hub and in its
+    // dashboards, until the visitor turns it off in one of them.
+    const dashboard = `${frame(0)}.contentDocument`;
+    const contrast = page => `${page}.documentElement.classList.contains('a11y-contrast')`;
+    const box = `${dashboard}.getElementById('set-high-contrast')`;
+    assert.equal(await evaluate(`${contrast('document')} || ${contrast(dashboard)}`), false, 'high contrast without a reason');
+    await call('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-contrast', value: 'more' }] });
+    await becomes(`${contrast('document')} && ${contrast(dashboard)} && ${box}.checked`, 'high contrast does not follow the browser');
+    await evaluate(`${box}.click()`);
+    await becomes(`!${contrast('document')} && !${contrast(dashboard)}`, 'high contrast stays on against the choice of the visitor');
+    await evaluate(`${dashboard}.getElementById('btn-settings-reset').click()`);
+    await becomes(`${contrast('document')} && ${contrast(dashboard)}`, 'after a reset, high contrast does not follow the browser');
+    await call('Emulation.setEmulatedMedia', { features: [] });
+    await becomes(`!${contrast('document')} && !${contrast(dashboard)}`, 'high contrast stays on when the browser no longer asks for it');
+
     // An instance goes away and comes back, under the same dashboard.
     await stopProcess(open.child, open.closed);
     await becomes("document.querySelector('.hub-pane-notice:not(.hidden)')?.textContent.includes('Not reachable')", 'nothing says that it is gone');

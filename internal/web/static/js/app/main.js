@@ -404,6 +404,11 @@ async function init() {
     window.matchMedia('(prefers-color-scheme: light)').addEventListener('change', () => {
         if (state.theme === 'auto') applyTheme();
     });
+    // The same for contrast (only effective when the visitor has not chosen)
+    window.matchMedia('(prefers-contrast: more)').addEventListener('change', () => {
+        applySettings();
+        applyTheme();
+    });
 
     // Apply stored focus mode, then the TV mode presented on top of it
     applyStoredFocusMode();
@@ -550,6 +555,11 @@ async function init() {
             updateChartAccessibility(chart);
         });
         updateAllCharts();
+        if (state.lastSample) updateGauges(state.lastSample);
+    });
+
+    // The gauges take the new series colors now, not with the next sample.
+    document.addEventListener('kula-palette-changed', () => {
         if (state.lastSample) updateGauges(state.lastSample);
     });
 
