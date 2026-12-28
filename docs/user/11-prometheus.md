@@ -197,9 +197,9 @@ as in history (see [Containers](08-application-monitoring.md#containers-docker--
 container series are bounded by the collector's cap of 1,024 containers.
 
 Disk temperatures and power-supply metrics change every `collection.disk_temp_interval` and
-`collection.power_supply_interval` (10 s by default), PostgreSQL's dead/live tuples,
-autovacuum count and database size once a minute; a scrape in between returns the last
-reading.
+`collection.power_supply_interval` (10 s by default), process and thread counts every
+`collection.process_interval` (5 s by default), PostgreSQL's dead/live tuples, autovacuum count
+and database size once a minute; a scrape in between returns the last reading.
 
 Disk I/O and temperature metrics use the **persistent disk ID** as their `device` label value,
 so a drive's history follows it across reboots and kernel renames. `kula_disk_info` maps that

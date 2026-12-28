@@ -103,6 +103,7 @@ collection:
   mounts_detection: auto  # auto | host | self
   # disk_temp_interval: 10s     # how often disk temperatures are read
   # power_supply_interval: 10s  # how often batteries and other power supplies are read
+  # process_interval: 5s        # how often processes are counted
   # devices: ["wwid:eui.0011223344556677"]  # override auto-detected disks; prefer the
   #                                   # persistent IDs printed by `kula disks`
   #                                   # (legacy kernel names still work; a partition is
@@ -126,6 +127,12 @@ collection:
   keeps its last reading for three of its intervals, then drops out of the sample until it
   answers again, with a log line each way. The System Info page reads its sensors and power
   supplies no more often than these intervals, and not at all while `show_system_details` is off.
+- **`process_interval`** sets how often processes and threads are counted, in the TUI too. It
+  defaults to `5s`, rounded down to a multiple of `interval` (`4s` at `2s`), or to `interval`
+  when that is longer, and must be a multiple of `interval`. The samples in between repeat the
+  last count. Counting opens a file for every process, which is most of what a sample costs, so
+  a longer interval saves the most CPU on hosts with many processes. Set it to `interval` to
+  count on every sample and catch processes that run or block only briefly.
 - The `devices`/`mountpoints`/`interfaces` lists let you pin exactly what is monitored,
   bypassing auto-discovery. Write a mount point as its real path (`"/mnt/my disk"`), not in
   the escaped form `/proc/mounts` shows (`/mnt/my\040disk`).

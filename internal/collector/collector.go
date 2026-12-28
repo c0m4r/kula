@@ -39,6 +39,8 @@ type Collector struct {
 	mounts       mountStats                  // statfs off the collection path
 	diskTemps    cadence[diskTemp]           // disk temperatures at their own interval
 	psuReads     cadence[[]PowerSupplyStats] // power supplies at their own interval
+	procs        ProcessStats                // the last process count; see processes
+	procsAt      time.Time                   // the tick that took procs
 	gpus         []GPUInfo
 	gpuScanAt    time.Time // last discovery that found no GPU; see gpuRescan
 	storageDir   string
@@ -215,7 +217,7 @@ func (c *Collector) Collect() *Sample {
 	s.Network = c.collectNetwork(elapsed)
 	s.Disks = c.collectDisks(elapsed)
 	s.System = c.collectSystem()
-	s.Process = collectProcesses()
+	s.Process = c.processes(now)
 	s.Self = c.collectSelf(elapsed)
 	s.GPU = c.collectGPUs(elapsed)
 	s.PSU = c.powerSupplies()

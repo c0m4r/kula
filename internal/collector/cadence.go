@@ -68,7 +68,7 @@ func newCadenceSchedule(configured, interval time.Duration) cadenceSchedule {
 	if interval <= 0 {
 		interval = time.Second
 	}
-	every := config.ReadingInterval(configured, interval)
+	every := config.ReadingInterval(configured, config.DefaultReadingInterval, interval)
 	return cadenceSchedule{
 		every: every,
 		slack: interval / 2,

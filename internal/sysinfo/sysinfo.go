@@ -45,7 +45,8 @@ type Provider struct {
 // config.DefaultReadingInterval.
 func New(sensorEvery, powerEvery time.Duration) *Provider {
 	return &Provider{proc: "/proc", sys: "/sys",
-		sensorEvery: config.ReadingInterval(sensorEvery, 0), powerEvery: config.ReadingInterval(powerEvery, 0)}
+		sensorEvery: config.ReadingInterval(sensorEvery, config.DefaultReadingInterval, 0),
+		powerEvery:  config.ReadingInterval(powerEvery, config.DefaultReadingInterval, 0)}
 }
 
 // Current returns a read-only snapshot shared by concurrent requests. Host

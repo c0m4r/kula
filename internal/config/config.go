@@ -57,9 +57,13 @@ type CollectionConfig struct {
 	// or Interval when that is longer; Load fills it in.
 	DiskTempInterval    time.Duration `yaml:"disk_temp_interval"`
 	PowerSupplyInterval time.Duration `yaml:"power_supply_interval"`
-	Devices             []string      `yaml:"devices"`
-	MountPoints         []string      `yaml:"mountpoints"`
-	Interfaces          []string      `yaml:"interfaces"`
+	// ProcessInterval is how often processes are counted: that opens a file
+	// per process, most of what a sample costs. Like the two above, with
+	// DefaultProcessInterval.
+	ProcessInterval time.Duration `yaml:"process_interval"`
+	Devices         []string      `yaml:"devices"`
+	MountPoints     []string      `yaml:"mountpoints"`
+	Interfaces      []string      `yaml:"interfaces"`
 	// MountsDetection controls how mount points are detected.
 	// Options: "auto" (default), "host", "self"
 	MountsDetection string `yaml:"mounts_detection"`
@@ -72,12 +76,19 @@ type CollectionConfig struct {
 // are read when the config does not say.
 const DefaultReadingInterval = 10 * time.Second
 
-// ReadingInterval resolves a configured reading interval: zero means
-// DefaultReadingInterval, and no reading is taken more often than every
-// collection interval.
-func ReadingInterval(configured, interval time.Duration) time.Duration {
+// DefaultProcessInterval is how often processes are counted when the config
+// does not say.
+const DefaultProcessInterval = 5 * time.Second
+
+// ReadingInterval resolves a configured reading interval: zero means def,
+// rounded down to a multiple of the collection interval, and no reading is
+// taken more often than every collection interval.
+func ReadingInterval(configured, def, interval time.Duration) time.Duration {
 	if configured <= 0 {
-		configured = DefaultReadingInterval
+		configured = def
+		if interval > 0 {
+			configured -= def % interval
+		}
 	}
 	return max(configured, interval)
 }
@@ -993,8 +1004,8 @@ func (c *Config) validateTiers() error {
 	return nil
 }
 
-// validateReadingIntervals fills in the disk temperature and power supply
-// intervals left out and refuses one that is not a multiple of
+// validateReadingIntervals fills in the disk temperature, power supply and
+// process intervals left out and refuses one that is not a multiple of
 // collection.interval, which validateTiers has already checked: a reading
 // lands on a sample, so any other value would space readings unevenly.
 func (c *Config) validateReadingIntervals() error {
@@ -1002,12 +1013,14 @@ func (c *Config) validateReadingIntervals() error {
 	for _, r := range []struct {
 		key   string
 		value *time.Duration
+		def   time.Duration
 	}{
-		{"collection.disk_temp_interval", &c.Collection.DiskTempInterval},
-		{"collection.power_supply_interval", &c.Collection.PowerSupplyInterval},
+		{"collection.disk_temp_interval", &c.Collection.DiskTempInterval, DefaultReadingInterval},
+		{"collection.power_supply_interval", &c.Collection.PowerSupplyInterval, DefaultReadingInterval},
+		{"collection.process_interval", &c.Collection.ProcessInterval, DefaultProcessInterval},
 	} {
 		if *r.value == 0 {
-			*r.value = ReadingInterval(0, interval)
+			*r.value = ReadingInterval(0, r.def, interval)
 			continue
 		}
 		if *r.value < interval || *r.value%interval != 0 {

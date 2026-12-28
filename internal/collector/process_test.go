@@ -3,8 +3,43 @@ package collector
 import (
 	"os"
 	"path/filepath"
+	"strconv"
 	"testing"
+	"time"
+
+	"kula/internal/config"
 )
+
+// Processes are counted at collection.process_interval, even with ticks a
+// little early, and the samples between repeat the last count. A count that
+// failed is not repeated.
+func TestProcessesAtTheirOwnInterval(t *testing.T) {
+	orig := procPath
+	defer func() { procPath = orig }()
+	const stat = "1 (worker) S 1 1 1 0 -1 0 0 0 0 0 0 0 0 0 20 0 1 0 0\n"
+
+	for _, tc := range []struct {
+		configured time.Duration
+		want       []int // the count at each tick, one process more at every tick
+	}{
+		{0, []int{1, 1, 1, 1, 1, 6, 6}}, // the default, 5 s
+		{time.Second, []int{1, 2, 3, 4}},
+		{3 * time.Second, []int{1, 1, 1, 4, 4, 4, 7}},
+	} {
+		procPath = filepath.Join(t.TempDir(), "proc")
+		c := New(config.GlobalConfig{}, config.CollectionConfig{Interval: time.Second, ProcessInterval: tc.configured}, config.ApplicationsConfig{}, "")
+		if got := c.processes(cadenceEpoch.Add(-time.Second)); got != (ProcessStats{}) {
+			t.Fatalf("without a /proc: %+v, want nothing", got)
+		}
+		for tick, want := range tc.want {
+			mustWriteStat(t, procPath, strconv.Itoa(tick+1), stat)
+			now := cadenceEpoch.Add(time.Duration(tick) * (time.Second - time.Millisecond))
+			if got := c.processes(now); got.Total != want || got.Sleeping != want {
+				t.Fatalf("process_interval %v, tick %d: %+v, want %d processes", tc.configured, tick, got, want)
+			}
+		}
+	}
+}
 
 // TestCollectProcessesEdgeCases exercises the readdir + raw-read path on a
 // synthetic /proc: a normal PID, a numeric PID directory whose stat has

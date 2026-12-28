@@ -30,7 +30,7 @@ Lifecycle:
 | [`disk.go`](../../internal/collector/disk.go) | `/proc/diskstats`, `statfs` ([`mount_stats.go`](../../internal/collector/mount_stats.go)), hwmon ([`cadence.go`](../../internal/collector/cadence.go)) | per-device I/O and busy % (`io_ticks`), filesystem usage, disk temps every `disk_temp_interval` (skips virtual/LVM/loop) |
 | [`disk_identity.go`](../../internal/collector/disk_identity.go) | sysfs (`wwid`, `serial`, `uuid`), `kula disks` | persistent disk IDs and stable per-disk series keys |
 | [`system.go`](../../internal/collector/system.go) | hostname, `/proc/uptime`, entropy, `adjtimex`, utmp or systemd-logind sessions | uptime, entropy, clock sync, user count (`-1` when neither source exists) |
-| [`process.go`](../../internal/collector/process.go) | `/proc/<pid>/stat` | running/sleeping/blocked/zombie counts, threads |
+| [`process.go`](../../internal/collector/process.go) | `/proc/<pid>/stat` | running/sleeping/blocked/zombie counts, threads, every `process_interval` |
 | [`self.go`](../../internal/collector/self.go) | `/proc/self/*` | Kula's own CPU%, RSS, open FDs |
 | [`gpu.go`](../../internal/collector/gpu.go) | `/sys/class/drm` discovery | GPU enumeration (NVIDIA/AMD/Intel); GPUs found are kept, a host without one looks again once a minute |
 | [`gpu_nvidia.go`](../../internal/collector/gpu_nvidia.go) | `nvidia.log` (CSV, atomic read; only a regular file, not a link or FIFO, up to 1 MiB) | NVIDIA temp/load/power/VRAM |
@@ -99,6 +99,12 @@ API and WebSocket payloads.
   page (`internal/sysinfo`) reads its sensors and power supplies no more often than these
   intervals either (`Collector.ReadingIntervals`), and not at all while
   `global.show_system_details` is off.
+- **Processes are counted at their own interval, in the tick.** The scan opens one stat file per
+  process (about 7 µs each where this was measured, 70% of a sample with 330 processes), so
+  `Collector.processes` runs it every `collection.process_interval` (default 5 s) and repeats the
+  count in between. It does not go through `cadence.go`: procfs cannot hang on a device, and a
+  scan that outlasted `statfsWait` would leave the first sample with no processes. A failed
+  scan (no processes) is taken again at the next tick.
 - **Application polls run off the collection tick.** `poller.go`'s `poller[T]` runs one poll at
   a time in its own goroutine, and `Collect` reads `Latest()`, which is `nil` once a result is
   older than `pollStale` (three intervals, at least 3 s). nginx and Apache2 use it through

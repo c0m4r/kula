@@ -445,9 +445,10 @@ func TestAnsibleTemplateFollowsExampleConfig(t *testing.T) {
 	}
 }
 
-// Disk temperatures and power supplies are read every 10 s when the config
-// does not say, or every sample when the collection interval is longer; any
-// other value must be a multiple of the collection interval.
+// Disk temperatures and power supplies are read every 10 s and processes
+// counted every 5 s when the config does not say, rounded down to a multiple
+// of the collection interval, or every sample when that is longer; any other
+// value must be a multiple of the collection interval.
 func TestLoadReadingIntervals(t *testing.T) {
 	load := func(t *testing.T, interval, settings string) (*Config, error) {
 		t.Helper()
@@ -462,27 +463,30 @@ func TestLoadReadingIntervals(t *testing.T) {
 	}
 	for _, tc := range []struct {
 		name, interval, settings string
-		disk, psu                time.Duration
+		disk, psu, proc          time.Duration
 	}{
-		{"defaults", "1s", "", 10 * time.Second, 10 * time.Second},
-		{"defaults at 15s", "15s", "", 15 * time.Second, 15 * time.Second},
-		{"every sample", "1s", "  disk_temp_interval: 1s\n  power_supply_interval: 1s\n", time.Second, time.Second},
-		{"longer", "5s", "  disk_temp_interval: 1m\n", time.Minute, 10 * time.Second},
+		{"defaults", "1s", "", 10 * time.Second, 10 * time.Second, 5 * time.Second},
+		{"defaults at 2s", "2s", "", 10 * time.Second, 10 * time.Second, 4 * time.Second},
+		{"defaults at 15s", "15s", "", 15 * time.Second, 15 * time.Second, 15 * time.Second},
+		{"every sample", "1s", "  disk_temp_interval: 1s\n  power_supply_interval: 1s\n  process_interval: 1s\n", time.Second, time.Second, time.Second},
+		{"longer", "5s", "  disk_temp_interval: 1m\n  process_interval: 30s\n", time.Minute, 10 * time.Second, 30 * time.Second},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			cfg, err := load(t, tc.interval, tc.settings)
 			if err != nil {
 				t.Fatal(err)
 			}
-			if cfg.Collection.DiskTempInterval != tc.disk || cfg.Collection.PowerSupplyInterval != tc.psu {
-				t.Fatalf("disk_temp_interval %v, power_supply_interval %v; want %v and %v",
-					cfg.Collection.DiskTempInterval, cfg.Collection.PowerSupplyInterval, tc.disk, tc.psu)
+			got := cfg.Collection
+			if got.DiskTempInterval != tc.disk || got.PowerSupplyInterval != tc.psu || got.ProcessInterval != tc.proc {
+				t.Fatalf("disk_temp_interval %v, power_supply_interval %v, process_interval %v; want %v, %v and %v",
+					got.DiskTempInterval, got.PowerSupplyInterval, got.ProcessInterval, tc.disk, tc.psu, tc.proc)
 			}
 		})
 	}
 	for _, tc := range []struct{ name, interval, settings string }{
 		{"below the interval", "1s", "  disk_temp_interval: 500ms\n"},
 		{"not a multiple", "2s", "  power_supply_interval: 5s\n"},
+		{"processes, not a multiple", "2s", "  process_interval: 5s\n"},
 		{"negative", "1s", "  disk_temp_interval: -10s\n"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

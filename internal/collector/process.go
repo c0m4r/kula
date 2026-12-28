@@ -4,8 +4,11 @@ import (
 	"bytes"
 	"os"
 	"strconv"
+	"time"
 
 	"golang.org/x/sys/unix"
+
+	"kula/internal/config"
 )
 
 // procReadBufSize is large enough to hold any /proc/<pid>/stat record in a
@@ -13,6 +16,22 @@ import (
 // ~50 small space-separated integers, so the record never approaches this
 // size. procfs returns the whole record in one read when the buffer fits.
 const procReadBufSize = 2048
+
+// processes returns the process counts, taken every
+// collection.process_interval and repeated in the samples between: opening
+// every process's stat file is most of what a sample costs. Unlike the
+// readings of cadence it runs in the tick. procfs cannot hang on a device, and
+// a count that came late would leave the first sample with no processes.
+func (c *Collector) processes(now time.Time) ProcessStats {
+	interval := c.collCfg.Interval
+	every := config.ReadingInterval(c.collCfg.ProcessInterval, config.DefaultProcessInterval, interval)
+	// Half a tick early is due, so jitter cannot skip a tick. No processes
+	// means no count yet, or one that failed: that is not repeated.
+	if c.procs.Total == 0 || now.Sub(c.procsAt) >= every-interval/2 {
+		c.procs, c.procsAt = collectProcesses(), now
+	}
+	return c.procs
+}
 
 func collectProcesses() ProcessStats {
 	ps := ProcessStats{}
