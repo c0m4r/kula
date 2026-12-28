@@ -351,10 +351,13 @@ document.addEventListener('DOMContentLoaded', () => {
 
     // Detect language: URL (?lang=) -> Saved -> Browser -> Default (en)
     const urlParams = new URLSearchParams(window.location.search);
-    const urlLang = urlParams.get('lang');
+    // Older links say "zh".
+    const urlLang = urlParams.get('lang')?.replace(/^zh$/, 'zh-Hans');
     const savedLang = localStorage.getItem('kula-lang');
-    const browserLang = navigator.language.split('-')[0];
-    const supportedLangs = ['en', 'ar', 'bn', 'cs', 'de', 'es', 'fr', 'he', 'hi', 'id', 'it', 'ja', 'ko', 'ms', 'nl', 'pl', 'pt', 'ro', 'ru', 'sv', 'th', 'tr', 'uk', 'ur', 'vi', 'zh'];
+    // Chinese goes by script: these regions read Traditional.
+    const browserLang = /^zh-(?:hant|tw|hk|mo)\b/i.test(navigator.language) ? 'zh-Hant'
+        : navigator.language.split('-')[0].replace(/^zh$/, 'zh-Hans');
+    const supportedLangs = ['en', 'ar', 'bn', 'cs', 'de', 'es', 'fr', 'he', 'hi', 'id', 'it', 'ja', 'ko', 'ms', 'nl', 'pl', 'pt', 'ro', 'ru', 'sv', 'th', 'tr', 'uk', 'ur', 'vi', 'zh-Hans', 'zh-Hant'];
 
     let initialLang = 'en';
 

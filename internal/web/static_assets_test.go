@@ -407,7 +407,7 @@ func TestPagesAskOnlyForKnownTranslations(t *testing.T) {
 		regexp.MustCompile(`\b(?:i18n\.t|translate|t)\([^()]*\?\s*'(\w+)'\s*:\s*'(\w+)'\s*\)`),
 	}
 	// The system page looks up "si_" and the name, then the name alone.
-	label := regexp.MustCompile(`\b(?:label|rawLabel)\('(\w+)'`)
+	label := regexp.MustCompile(`\b(?:label|rawLabel|countedLabel)\('(\w+)'`)
 	checked := 0
 	err = fs.WalkDir(staticFS, "static", func(name string, _ fs.DirEntry, err error) error {
 		if err != nil || (path.Ext(name) != ".html" && path.Dir(name) != "static/js/app") {

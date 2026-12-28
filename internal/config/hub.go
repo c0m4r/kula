@@ -160,6 +160,7 @@ func (c *HubConfig) validate() error {
 		return err
 	}
 	c.Web.BasePath = basePath
+	c.Web.Lang.normalize()
 	shared := &Config{Web: c.Server()}
 	for _, check := range []func() error{
 		shared.validateWebLimits, shared.validateWebTLS, shared.normalizeAllowedHosts,

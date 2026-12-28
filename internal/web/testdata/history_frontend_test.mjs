@@ -528,7 +528,7 @@ test('picker times follow the UI language clock and read typed text back', () =>
     assert.match(formatTimeOfDay('16:57:33', 'en'), /^04:57:33\sPM$/u);
     assert.equal(formatTimeOfDay('16:57:33', 'id'), '16.57.33');
     // Every locale's own text, digits and day periods parse back exactly.
-    for (const lang of ['ar', 'bn', 'de', 'en', 'hi', 'id', 'ja', 'ko', 'ms', 'pl', 'ur', 'zh']) {
+    for (const lang of ['ar', 'bn', 'de', 'en', 'hi', 'id', 'ja', 'ko', 'ms', 'pl', 'ur', 'zh-Hans', 'zh-Hant']) {
         for (const time of ['00:00:00', '00:05:09', '12:00:00', '16:57:33', '23:59:59.999']) {
             assert.equal(parseTimeOfDay(formatTimeOfDay(time, lang), lang), time, `${lang} ${time}`);
         }
@@ -568,7 +568,7 @@ test('the picker clock labels its dial and wheels on the UI language clock', () 
     assert.equal(clockFace('ko').periodFirst, true);
     // Day-period words and digits vary with the runtime's locale data, so the
     // labels are compared with the time field's own text, not fixed strings.
-    for (const lang of ['ar', 'bn', 'de', 'en', 'hi', 'id', 'ja', 'ko', 'ms', 'pl', 'ur', 'zh']) {
+    for (const lang of ['ar', 'bn', 'de', 'en', 'hi', 'id', 'ja', 'ko', 'ms', 'pl', 'ur', 'zh-Hans', 'zh-Hant']) {
         const face = clockFace(lang);
         const parts = time => timeOfDayParts(time, lang);
         const text = (time, type) => parts(time).find(part => part.type === type)?.value;

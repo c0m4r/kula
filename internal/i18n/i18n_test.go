@@ -14,6 +14,9 @@ func TestDetectLangFollowsTheLocale(t *testing.T) {
 		{"", "", "pl_PL.UTF-8", "pl"},
 		{"", "de_AT.UTF-8", "pl_PL.UTF-8", "de"},
 		{"fr", "de_AT.UTF-8", "pl_PL.UTF-8", "fr"},
+		{"", "", "zh_CN.UTF-8", "zh-Hans"},
+		{"", "", "zh_TW.UTF-8", "zh-Hant"},
+		{"", "", "zh_HK", "zh-Hant"},
 	} {
 		t.Setenv("LC_ALL", tt.all)
 		t.Setenv("LC_MESSAGES", tt.messages)
@@ -69,7 +72,7 @@ func TestCurrentUITranslationsCoverEveryLocale(t *testing.T) {
 			continue
 		}
 		// Every English string is translated everywhere: a key added to
-		// en.json alone would show English in the other 25 languages.
+		// en.json alone would show English in the other languages.
 		for key := range english {
 			if strings.TrimSpace(translation[key]) == "" {
 				t.Errorf("%s: missing %q, which en.json has", lang, key)

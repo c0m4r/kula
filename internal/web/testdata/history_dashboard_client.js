@@ -400,6 +400,20 @@ await i18n.loadTranslations('pl');
 i18n.applyTranslations();
 document.dispatchEvent(new Event('kula-i18n-changed'));
 check(i18n.t('last_1_h') !== 'Last 1h', 'Fixture did not load the Polish locale');
+// A browser names Traditional Chinese by script or by region.
+const chosenLang = localStorage.getItem('kula_lang');
+localStorage.removeItem('kula_lang');
+for (const [tag, want] of [['zh-TW', 'zh-Hant'], ['zh-HK', 'zh-Hant'], ['zh-Hant-TW', 'zh-Hant'],
+    ['zh-CN', 'zh-Hans'], ['zh-Hans-HK', 'zh-Hans'], ['zh', 'zh-Hans'], ['pt-PT', 'pt'], ['xx', 'en']]) {
+    Object.defineProperty(navigator, 'language', { value: tag, configurable: true });
+    check(i18n.detectLanguage() === want, `A ${tag} browser got ${i18n.detectLanguage()}, not ${want}`);
+}
+// "zh" was saved before there were two, by a browser of either.
+localStorage.setItem('kula_lang', 'zh');
+Object.defineProperty(navigator, 'language', { value: 'zh-TW', configurable: true });
+check(i18n.detectLanguage() === 'zh-Hant', 'A saved "zh" kept a Taiwanese browser on Simplified Chinese');
+delete navigator.language;
+localStorage.setItem('kula_lang', chosenLang);
 check(document.getElementById('sampling-info').title.startsWith(`${i18n.t('tier')} `) &&
     i18n.t('tier') !== 'Tier', 'The sampling tooltip kept the previous language');
 check(document.getElementById('time-range-display').textContent === i18n.t('last_1_h'),

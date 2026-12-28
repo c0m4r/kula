@@ -302,6 +302,13 @@ type LangConfig struct {
 	Force   bool   `yaml:"force"`
 }
 
+// normalize takes "zh", which zh-Hans was called before 0.24.0.
+func (c *LangConfig) normalize() {
+	if c.Default == "zh" {
+		c.Default = "zh-Hans"
+	}
+}
+
 type LogConfig struct {
 	Enabled bool   `yaml:"enabled"`
 	Level   string `yaml:"level"` // "access", "perf", or "debug"
@@ -673,6 +680,7 @@ func load(path string, mustExist bool) (*Config, error) {
 		return nil, err
 	}
 	cfg.Web.BasePath = normalized
+	cfg.Web.Lang.normalize()
 
 	if cfg.Storage.Directory, err = storageDirectory(cfg.Storage.Directory, "kula"); err != nil {
 		return nil, err

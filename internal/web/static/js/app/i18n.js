@@ -7,11 +7,17 @@ import { apiUrl } from './api.js';
 import { readPref, writePref } from './prefs.js';
 import { setDiskIdentityTranslator } from './disk-identity.js';
 
+// Chinese goes by script. A browser asks for Traditional by script or by region,
+// and "zh-Hans-HK" is Simplified.
+const TRADITIONAL_CHINESE = /^zh-(?:hant|tw|hk|mo)\b/i;
+// Both would read ZH in the header.
+const LANG_CODES = { 'zh-Hans': '简中', 'zh-Hant': '繁中' };
+
 export const i18n = {
     currentLang: 'en',
     translations: {},
     englishTranslations: {},
-    supportedLangs: ['ar', 'bn', 'cs', 'de', 'en', 'es', 'fr', 'he', 'hi', 'id', 'it', 'ja', 'ko', 'ms', 'nl', 'pl', 'pt', 'ro', 'ru', 'sv', 'th', 'tr', 'uk', 'ur', 'vi', 'zh'],
+    supportedLangs: ['ar', 'bn', 'cs', 'de', 'en', 'es', 'fr', 'he', 'hi', 'id', 'it', 'ja', 'ko', 'ms', 'nl', 'pl', 'pt', 'ro', 'ru', 'sv', 'th', 'tr', 'uk', 'ur', 'vi', 'zh-Hans', 'zh-Hant'],
 
     async init() {
         // Fetch server config first for language settings
@@ -56,7 +62,9 @@ export const i18n = {
         if (saved && this.supportedLangs.includes(saved)) return saved;
 
         // 2. Check browser language
-        const browserLang = (navigator.language || navigator.userLanguage || 'en').split('-')[0].toLowerCase();
+        const browserTag = navigator.language || navigator.userLanguage || 'en';
+        let browserLang = browserTag.split('-')[0].toLowerCase();
+        if (browserLang === 'zh') browserLang = TRADITIONAL_CHINESE.test(browserTag) ? 'zh-Hant' : 'zh-Hans';
         if (this.supportedLangs.includes(browserLang)) return browserLang;
 
         // 3. Fallback
@@ -120,7 +128,7 @@ export const i18n = {
     updateLangCodeDisplay() {
         const el = document.getElementById('active-lang-code');
         if (el) {
-            el.textContent = this.currentLang.toUpperCase();
+            el.textContent = LANG_CODES[this.currentLang] || this.currentLang.toUpperCase();
         }
     },
 

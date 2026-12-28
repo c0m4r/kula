@@ -60,6 +60,9 @@ function humanize(key) {
 
 const label = key => i18n.translations[`si_${normalizedKey(key)}`] ||
     i18n.translations[normalizedKey(key)] || humanize(key);
+// A noun after a number. German nouns keep their capital there.
+const countedLabel = key => i18n.currentLang === 'de' ? label(key)
+    : label(key).toLocaleLowerCase(i18n.currentLang);
 // Free-form identifiers (kernel sensor names, PCI classes) are never mangled
 // into a fake label: the raw value is shown when nothing is translated.
 const rawLabel = (key, fallback) => i18n.translations[`si_${normalizedKey(key)}`] ||
@@ -452,7 +455,7 @@ function mountedStorage(filesystems) {
         const query = storageQuery.trim().toLocaleLowerCase(i18n.currentLang);
         const matches = sorted.filter(fs => !query || [fs.mount, fs.device, fs.type]
             .some(value => String(value || '').toLocaleLowerCase(i18n.currentLang).includes(query)));
-        count.textContent = `${query ? `${number(matches.length, '', 0)} / ` : ''}${number(sorted.length, '', 0)} ${label('mounts').toLowerCase()}`;
+        count.textContent = `${query ? `${number(matches.length, '', 0)} / ` : ''}${number(sorted.length, '', 0)} ${countedLabel('mounts')}`;
         results.replaceChildren();
         const primary = matches.filter(fs => !runtimeMount(fs));
         const runtime = matches.filter(runtimeMount);
@@ -667,7 +670,9 @@ function devices(data, grid) {
             group.open = opened.includes(group.dataset.key) || Boolean(query) || matches.length <= 6;
             results.append(group);
         }
-        count.textContent = `${query ? `${number(shown, '', 0)} / ` : ''}${number(total, '', 0)} ${label('devices').toLowerCase()}`;
+        // This label is the section title too, so it stands before the number:
+        // many languages need another case or number of the noun after one.
+        count.textContent = `${label('devices')}: ${query ? `${number(shown, '', 0)} / ` : ''}${number(total, '', 0)}`;
         if (!shown) results.append(node('p', 'system-info-empty', label('no_matching_devices')));
     };
     input.addEventListener('input', () => {

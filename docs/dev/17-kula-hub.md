@@ -130,7 +130,7 @@ events.
 `window.KULA_PREF_SCOPE`: a selected network interface means nothing on another host. A new
 preference of that kind goes in its list.
 
-A string of the hub's is `hub_*`, in all 26 files of
+A string of the hub's is `hub_*`, in all 27 files of
 [`internal/hub/locales`](../../internal/hub/locales). `TestLocales` requires every language, the same placeholders,
 and no string the page does not show. Where Kula has the string already, use that one.
 

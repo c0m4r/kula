@@ -14,6 +14,10 @@ Types of changes: Added, Changed, Deprecated, Removed, Fixed, Security
 
 - Processes are counted every 5 s, set with `collection.process_interval`
 
+### Fixed
+
+- i18n: fix language errors in all translations
+
 ## [0.23.0] - 2026-12-25
 
 ### Upgrade notes

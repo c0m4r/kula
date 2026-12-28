@@ -33,7 +33,7 @@
   "hub_password_hint": "Solo si este Kula los pide. El hub los guarda e inicia sesión por ti.",
   "hub_password_kept": "Sin cambios",
   "hub_password_again": "Introduce la contraseña de nuevo: la dirección o el certificado de la instancia ha cambiado.",
-  "hub_http_warning": "Con http:// la contraseña cruza la red sin cifrar.",
+  "hub_http_warning": "Con http://, la contraseña viaja por la red sin cifrar.",
   "hub_error_url": "Esta no es la URL de un Kula. Introduce una como https://192.0.2.10:27960, sin usuario ni contraseña.",
   "hub_cert_compare": "Ninguna autoridad de confianza del hub ha emitido este certificado.",
   "hub_cert_changed": "La instancia presenta un certificado distinto del que aceptaste. Puede que se haya renovado, o que alguien se haga pasar por la instancia.",

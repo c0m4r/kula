@@ -17,7 +17,7 @@ kula/
 │   ├── config/             # YAML config parser + validator
 │   ├── hub/                # kula-hub: instances, their connections, its page and locales
 │   ├── i18n/               # Embedded locale JSON + lookup
-│   │   └── locales/        # 26 locale files (ar, de, en, es, fr, ...)
+│   │   └── locales/        # 27 locale files (ar, de, en, es, fr, ...)
 │   ├── sandbox/            # Landlock LSM enforcement
 │   ├── storage/            # Tiered ring-buffer storage engine
 │   │   └── testdata/       # Fuzz corpus

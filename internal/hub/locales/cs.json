@@ -37,7 +37,7 @@
   "hub_error_url": "Toto není URL adresa Kuly. Zadejte adresu jako https://192.0.2.10:27960, bez uživatelského jména a hesla.",
   "hub_cert_compare": "Tento certifikát nevydala žádná autorita, které hub důvěřuje.",
   "hub_cert_changed": "Instance předkládá jiný certifikát než ten, který jste přijali. Mohl být obnoven, nebo se za instanci někdo vydává.",
-  "hub_cert_check": "Přijměte jej, jen pokud je jeho otisk SHA-256 ten, který Kula při startu zapisuje do svého protokolu:",
+  "hub_cert_check": "Přijměte jej, jen pokud je jeho otisk SHA-256 ten, který Kula při startu zapisuje do svého logu:",
   "hub_cert_accept": "Přijmout tento certifikát",
   "hub_cert_accepted": "Přijatý certifikát (SHA-256)",
   "hub_cert_forget": "Zapomenout",

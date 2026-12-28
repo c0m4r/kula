@@ -17,7 +17,7 @@ Kula reads system metrics every second directly from `/proc` and `/sys`, stores 
 
 - **System:** CPU, GPU, load, memory, swap, network, disks, filesystems, processes, temperatures, battery
 - **Applications:** Docker and Podman containers, nginx, Apache2, PostgreSQL, MySQL / MariaDB, your own custom metrics
-- **Dashboard:** live charts, zoom and pan through history, 26 languages
+- **Dashboard:** live charts, zoom and pan through history, 27 languages
 - **Private:** no cloud, no telemetry, no registration; works in air-gapped networks
 
 ## Quick start

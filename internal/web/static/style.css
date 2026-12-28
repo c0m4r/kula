@@ -3832,6 +3832,7 @@ html.tv-mode.tv-idle * {
     cursor: pointer;
     transition: background 0.15s;
     width: 100%;
+    white-space: nowrap;
 }
 
 .lang-option:hover {

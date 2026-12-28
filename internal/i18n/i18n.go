@@ -14,7 +14,8 @@ var locales embed.FS
 // SupportedLangs matches the list in dashboard i18n.js
 var SupportedLangs = []string{
 	"ar", "bn", "cs", "de", "en", "es", "fr", "he", "hi", "id", "it", "ja", "ko",
-	"ms", "nl", "pl", "pt", "ro", "ru", "sv", "th", "tr", "uk", "ur", "vi", "zh",
+	"ms", "nl", "pl", "pt", "ro", "ru", "sv", "th", "tr", "uk", "ur", "vi",
+	"zh-Hans", "zh-Hant",
 }
 
 type Translator struct {
@@ -92,10 +93,18 @@ func DetectLang() string {
 	}
 
 	// Examples: en_US.UTF-8, pl_PL, fr, etc.
-	parts := strings.Split(lang, ".")
-	base := parts[0]
-	parts = strings.Split(base, "_")
-	return strings.ToLower(parts[0])
+	base, _, _ := strings.Cut(lang, ".")
+	base, region, _ := strings.Cut(base, "_")
+	base = strings.ToLower(base)
+	if base != "zh" {
+		return base
+	}
+	// Chinese goes by script: these regions write Traditional.
+	switch region {
+	case "TW", "HK", "MO":
+		return "zh-Hant"
+	}
+	return "zh-Hans"
 }
 
 // GetRawLocale returns the raw JSON bytes for a specific language.

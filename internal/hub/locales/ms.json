@@ -37,7 +37,7 @@
   "hub_error_url": "Ini bukan URL sebuah Kula. Masukkan yang seperti https://192.0.2.10:27960, tanpa nama pengguna atau kata laluan di dalamnya.",
   "hub_cert_compare": "Tiada pihak berkuasa yang dipercayai hab mengeluarkan sijil ini.",
   "hub_cert_changed": "Tika menunjukkan sijil yang berbeza daripada yang anda terima. Mungkin ia telah diperbaharui, atau seseorang menyamar sebagai tika itu.",
-  "hub_cert_check": "Terima hanya jika cap jari SHA-256nya sama dengan yang ditulis Kula ke lognya semasa bermula:",
+  "hub_cert_check": "Terima hanya jika cap jari SHA-256-nya sama dengan yang ditulis Kula ke lognya semasa bermula:",
   "hub_cert_accept": "Terima sijil ini",
   "hub_cert_accepted": "Sijil yang diterima (SHA-256)",
   "hub_cert_forget": "Lupakan",

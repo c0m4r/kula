@@ -3,7 +3,7 @@
   "hub_edit": "تعديل المثيل",
   "hub_search": "البحث في المثيلات…",
   "hub_sort": "الترتيب حسب",
-  "hub_count": "{online} من {total} متصل",
+  "hub_count": "متصل: {online} من {total}",
   "hub_no_match": "لا يوجد مثيل يطابق البحث.",
   "hub_empty": "لا توجد مثيلات بعد",
   "hub_empty_hint": "أضف عنوان URL لأحد خوادم Kula، مثل http://192.0.2.10:27960، لعرضه هنا.",

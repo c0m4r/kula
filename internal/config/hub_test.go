@@ -79,6 +79,9 @@ func TestHubEnvironment(t *testing.T) {
 	if err != nil || cfg.Storage.Directory != dir || cfg.Web.Port != 8080 || cfg.Web.Listen != "::1" {
 		t.Errorf("got %+v, %v", cfg, err)
 	}
+	if cfg, err := loadHub(t, "web: {lang: {default: zh}}"); err != nil || cfg.Web.Lang.Default != "zh-Hans" {
+		t.Errorf("the old name of zh-Hans: got %+v, %v", cfg, err)
+	}
 	t.Setenv("KULA_HUB_PORT", "http")
 	if _, err := LoadHub(filepath.Join(dir, "none.yaml"), false); err == nil {
 		t.Error("a port that is not a number is taken")

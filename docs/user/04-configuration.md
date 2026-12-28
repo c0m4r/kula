@@ -453,7 +453,8 @@ on a `unix_socket`.
   default_aggregation: avg   # preferred historical operation: avg | min | max
   lang:
     default: en              # ISO code; available: ar bn cs de en es fr he hi id it
-                             # ja ko ms nl pl pt ro ru sv th tr uk ur vi zh
+                             # ja ko ms nl pl pt ro ru sv th tr uk ur vi
+                             # zh-Hans (Simplified) zh-Hant (Traditional)
     force: false             # hide the language selector
   graphs:
     cpu_temp:  { max_mode: "off", max_value: 100 }   # Celsius

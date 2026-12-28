@@ -98,7 +98,7 @@ A rule that names a test fails that test when it is broken. Expect nothing to ca
 
 ### Translations
 
-- Adding, renaming or removing a UI string means editing **all 26** files of
+- Adding, renaming or removing a UI string means editing **all 27** files of
   `internal/i18n/locales/`: each has every key of `en.json`, non-empty, and no other
   (`TestCurrentUITranslationsCoverEveryLocale`).
 

@@ -687,6 +687,8 @@ web:
   enabled: true
   listen: "127.0.0.1"
   port: 9090
+  lang:
+    default: zh
 storage:
   directory: /tmp/kula-test
   tiers:
@@ -711,6 +713,9 @@ tui:
 	}
 	if cfg.Web.Listen != "127.0.0.1" {
 		t.Errorf("Web.Listen = %q, want 127.0.0.1", cfg.Web.Listen)
+	}
+	if cfg.Web.Lang.Default != "zh-Hans" {
+		t.Errorf("Web.Lang.Default = %q, want zh-Hans for its old name", cfg.Web.Lang.Default)
 	}
 	if len(cfg.Storage.Tiers) != 1 {
 		t.Fatalf("Storage.Tiers count = %d, want 1", len(cfg.Storage.Tiers))

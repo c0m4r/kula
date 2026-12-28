@@ -18,7 +18,7 @@ This file is not in `static/`, because everything there is embedded and served.
   may be missing.
 - A preference that concerns one host's devices goes in the list of `storageKey()`
   (`internal/web/static/js/app/prefs.js`).
-- A `hub_*` string goes in all 26 files of `internal/hub/locales/`, and one no page shows is
+- A `hub_*` string goes in all 27 files of `internal/hub/locales/`, and one no page shows is
   refused (`TestLocales`).
 - The hub's example config is its defaults (`TestHubExampleConfigShowsTheDefaults`).
 - By default it never listens beyond loopback without a login (`TestHubIsNotOpenByAccident`).

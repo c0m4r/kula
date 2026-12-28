@@ -340,7 +340,7 @@ data controls are enabled.
 ### Theme & language
 
 - Light / dark / auto theme (set the default with `global.default_theme`).
-- 26 UI languages; selector can be hidden/forced via
+- 27 UI languages; selector can be hidden/forced via
   `web.lang`.
 - Some new history/navigation labels currently fall back to English while translations catch up.
 
