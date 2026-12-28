@@ -893,9 +893,10 @@ const (
 // in authChecks).
 //
 // The two times are one sample each, as the login budget allows no more. Noise
-// only ever adds to one, so an unknown name answered too soon is no accident,
-// but a known one answered late may be: before it says so, the check tries the
-// known name once more and takes the shorter time.
+// only ever adds to one, and on a busy host to several in a row. Before it says
+// that an unknown name is answered too soon, the check tries both once more: it
+// takes the shorter time of the known name, and the longer one of the unknown,
+// which without a hash is short every time.
 func enumerationFinding(s *Scanner) Finding {
 	if !s.authEnabled {
 		// Without auth every login answers the same 404, which would read as
@@ -935,13 +936,15 @@ func enumerationFinding(s *Scanner) Finding {
 	known, unknown := existing.took-idle, missing.took-idle
 	tooSoon := func() bool { return known >= minHashTime && unknown < known/hashTimeRatio }
 	if tooSoon() {
-		again := s.loginRaw(s.username, wrong)
-		if again.err != nil || again.status != existing.status {
-			return finding("AUTH-006", SevInfo, StatusError,
-				fmt.Sprintf("a wrong password yields an identical response for known and unknown usernames, but not in the same time, and the login that should confirm it was not answered alike (%s).", describeResult(again))).
-				withEvidence("%s", hashTimes(known, unknown))
+		again, other := s.loginRaw(s.username, wrong), s.loginRaw("no-such-user-"+randToken(6), wrong)
+		for _, r := range []httpResult{again, other} {
+			if r.err != nil || r.status != existing.status {
+				return finding("AUTH-006", SevInfo, StatusError,
+					fmt.Sprintf("a wrong password yields an identical response for known and unknown usernames, but not in the same time, and a login that should confirm it was not answered alike (%s).", describeResult(r))).
+					withEvidence("%s", hashTimes(known, unknown))
+			}
 		}
-		known = min(known, again.took-idle)
+		known, unknown = min(known, again.took-idle), max(unknown, other.took-idle)
 	}
 	switch {
 	case tooSoon():

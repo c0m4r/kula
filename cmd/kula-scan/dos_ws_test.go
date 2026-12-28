@@ -782,24 +782,25 @@ func TestLoginRateJudgesBothLimiters(t *testing.T) {
 
 // TestLoginTimingTellsNoUsername: AUTH-006 warns when a wrong password for an
 // unknown name is answered without the time a password check takes, and tries
-// the known name once more before it does.
+// both names once more before it does.
 func TestLoginTimingTellsNoUsername(t *testing.T) {
 	const slow = 200 * time.Millisecond
 	for name, c := range map[string]struct {
 		known    []time.Duration // for each login of the known name in turn
-		unknown  time.Duration
+		unknown  []time.Duration // the same of the unknown names
 		want     Status
 		detail   string
 		attempts int64 // 0: a slow moment of the test's machine may add one
 	}{
-		"both hashed":        {[]time.Duration{slow}, slow, StatusPass, "in a similar time", 2},
-		"unknown not hashed": {[]time.Duration{slow, slow}, 0, StatusWarn, "answered much sooner", 3},
-		"known late once":    {[]time.Duration{slow, 0}, 0, StatusPass, "", 3},
-		"fast hash":          {[]time.Duration{0}, 0, StatusPass, "", 0},
+		"both hashed":        {[]time.Duration{slow}, []time.Duration{slow}, StatusPass, "in a similar time", 2},
+		"unknown not hashed": {[]time.Duration{slow, slow}, []time.Duration{0}, StatusWarn, "answered much sooner", 4},
+		"known late once":    {[]time.Duration{slow, 0}, []time.Duration{0}, StatusPass, "", 4},
+		"known late twice":   {[]time.Duration{slow, slow}, []time.Duration{0, slow}, StatusPass, "in a similar time", 4},
+		"fast hash":          {[]time.Duration{0}, []time.Duration{0}, StatusPass, "", 0},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			var logins, known atomic.Int64
+			var logins, known, unknown atomic.Int64
 			ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				if r.Method != http.MethodPost {
 					kmJSONError(w, "method not allowed", http.StatusMethodNotAllowed)
@@ -808,10 +809,11 @@ func TestLoginTimingTellsNoUsername(t *testing.T) {
 				logins.Add(1)
 				var creds struct{ Username string }
 				_ = json.NewDecoder(r.Body).Decode(&creds)
-				wait := c.unknown
+				waits, n := c.unknown, &unknown
 				if creds.Username == mockUser {
-					wait = c.known[min(int(known.Add(1)), len(c.known))-1]
+					waits, n = c.known, &known
 				}
+				wait := waits[min(int(n.Add(1)), len(waits))-1]
 				time.Sleep(wait)
 				kmJSONError(w, "invalid credentials", http.StatusUnauthorized)
 			}))

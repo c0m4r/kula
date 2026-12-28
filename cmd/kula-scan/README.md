@@ -649,10 +649,10 @@ probes that spend attempts run first, so each still reaches the code it tests:
 | Attempts | By |
 |---------:|----|
 | 1 | the scan's login, by the first check that needs a session |
-| 2 | `AUTH-006`: a wrong password for the known and an unknown username (3 when their times are far apart) |
+| ≤ 4 | `AUTH-006`: a wrong password for the known and an unknown username (2 unless their times are far apart) |
 | 1 | `INPUT-AGG`: an 8 KiB body, refused by the 4 KiB cap |
 | ≤ 6 | `FUZZ-BODY`: malformed bodies, stopping at a 429 |
-| **≤ 10** | of 15 |
+| **≤ 12** | of 15 |
 
 Then the two that exhaust the limiters on purpose: `RATE-LOGIN` tries one account until a 429,
 the sixth attempt at the latest, and then a new account each time until a 429, which comes at

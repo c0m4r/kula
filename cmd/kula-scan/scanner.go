@@ -1415,11 +1415,11 @@ func allChecks() []check {
 	// spend attempts run first, so that each still reaches the code it tests:
 	//
 	//	the scan's login, by the first check that needs a session   1
-	//	AUTH-006: a wrong password, known and unknown username       2
-	//	  (a third, when the two took very different times)
+	//	AUTH-006: a wrong password, known and unknown username    <= 4
+	//	  (two, unless they took very different times)
 	//	INPUT-AGG: an 8 KiB body, refused by the 4 KiB cap           1
 	//	FUZZ-BODY: malformed bodies, stopping at a 429            <= 6
-	//	                                                            10 of 15
+	//	                                                         <= 12 of 15
 	//
 	// Then the two that exhaust the limiters on purpose. RATE-LOGIN tries one
 	// account until a 429, the sixth attempt at the latest, and then a new
