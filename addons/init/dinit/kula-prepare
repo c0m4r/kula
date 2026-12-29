@@ -1,0 +1,10 @@
+# Kula - dinit service that prepares what kula needs
+
+# Runtime dir for an optional Unix socket under /run/kula (web.unix_socket).
+# /run is a tmpfs wiped each boot and kula does not create the socket's parent
+# dir itself. Unused in the default TCP setup; harmless if so.
+type = scripted
+command = /usr/bin/install -d -m 0750 -o kula -g kula /run/kula
+
+# See the kula service.
+after: local.target

@@ -10,6 +10,10 @@ Types of changes: Added, Changed, Deprecated, Removed, Fixed, Security
 
 ## [0.24.0] - Unreleased
 
+### Added
+
+- Service files for SysVinit, s6, dinit and GNU Shepherd
+
 ### Changed
 
 - Processes are counted every 5 s, set with `collection.process_interval`

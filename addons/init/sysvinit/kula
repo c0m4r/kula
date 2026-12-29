@@ -1,0 +1,81 @@
+#!/bin/sh
+### BEGIN INIT INFO
+# Provides:          kula
+# Required-Start:    $local_fs $remote_fs
+# Required-Stop:     $local_fs $remote_fs
+# Should-Start:      $network $time
+# Default-Start:     2 3 4 5
+# Default-Stop:      0 1 6
+# Short-Description: Kula real-time monitoring daemon
+### END INIT INFO
+
+PATH=/usr/sbin:/usr/bin:/sbin:/bin
+NAME=kula
+DAEMON=/usr/bin/kula
+PIDFILE=/run/kula.pid
+LOGFILE=/var/log/kula.log
+
+[ -x "$DAEMON" ] || exit 0
+
+. /lib/lsb/init-functions
+
+is_running() {
+    start-stop-daemon --status --pidfile "$PIDFILE" --exec "$DAEMON"
+}
+
+do_start() {
+    is_running && return 0
+
+    # Runtime dir for an optional Unix socket under /run/kula (web.unix_socket).
+    # /run is a tmpfs wiped each boot and kula does not create the socket's
+    # parent dir itself. Unused in the default TCP setup; harmless if so.
+    install -d -m 0750 -o kula -g kula /run/kula || return 1
+
+    # The log holds client addresses: only root reads it.
+    umask 077
+    start-stop-daemon --start --quiet --background \
+        --make-pidfile --pidfile "$PIDFILE" --output "$LOGFILE" \
+        --chuid kula:kula --chdir /var/lib/kula --exec "$DAEMON" \
+        -- --config /etc/kula/config.yaml serve || return 1
+
+    # In the background, a Kula that refuses its config looks started, and
+    # nothing here restarts it.
+    sleep 1
+    is_running
+}
+
+do_stop() {
+    start-stop-daemon --stop --quiet --oknodo --remove-pidfile \
+        --retry TERM/30/KILL/5 --pidfile "$PIDFILE" --exec "$DAEMON"
+}
+
+case "$1" in
+    start)
+        log_daemon_msg "Starting Kula" "$NAME"
+        do_start
+        ret=$?
+        log_end_msg $ret
+        exit $ret
+        ;;
+    stop)
+        log_daemon_msg "Stopping Kula" "$NAME"
+        do_stop
+        ret=$?
+        log_end_msg $ret
+        exit $ret
+        ;;
+    restart|force-reload)
+        log_daemon_msg "Restarting Kula" "$NAME"
+        do_stop && do_start
+        ret=$?
+        log_end_msg $ret
+        exit $ret
+        ;;
+    status)
+        status_of_proc -p "$PIDFILE" "$DAEMON" "$NAME"
+        ;;
+    *)
+        echo "Usage: $0 {start|stop|restart|force-reload|status}" >&2
+        exit 2
+        ;;
+esac

@@ -1,8 +1,8 @@
 # Service Management
 
-Kula ships ready-made init scripts for the three common Linux service managers under
-[`addons/init/`](../../addons/init/). The `.deb` and `.rpm` packages install the systemd unit
-automatically; the steps below are for manual setup or non-systemd systems.
+Kula ships ready-made service files for systemd, OpenRC, SysVinit, runit, s6, dinit and GNU
+Shepherd under [`addons/init/`](../../addons/init/). The `.deb` and `.rpm` packages install the
+systemd unit automatically; the steps below are for manual setup or non-systemd systems.
 
 All of them run Kula as a dedicated unprivileged `kula:kula` user, with config at
 `/etc/kula/config.yaml`, data at `/var/lib/kula`, and an optional Unix-socket runtime dir at
@@ -113,6 +113,94 @@ The `run` script creates `/run/kula`, fixes ownership, and execs Kula as `kula:k
 
 Like OpenRC, runit adds no confinement beyond the `kula` user; only Kula's Landlock sandbox,
 where the kernel has it, goes further.
+
+## SysVinit
+
+For Debian, Devuan and distributions based on them: the script uses `start-stop-daemon` from
+dpkg (1.20.6 or newer) and the LSB functions in `/lib/lsb/init-functions`.
+
+```bash
+sudo cp addons/init/sysvinit/kula /etc/init.d/
+sudo update-rc.d kula defaults
+sudo service kula start
+```
+
+Kula logs to `/var/log/kula.log`, which only root can read
+(see [Log rotation](#log-rotation)). SysVinit does not supervise services: should Kula exit,
+nothing starts it again.
+
+## s6
+
+The service is in the source format of [s6-rc](https://skarnet.org/software/s6-rc/): `kula-srv`
+runs Kula, `kula-log` its logger, and the bundle `kula` is both. On Artix Linux:
+
+```bash
+sudo cp -r addons/init/s6/kula-srv addons/init/s6/kula-log /etc/s6/adminsv/
+sudo touch /etc/s6/adminsv/default/contents.d/kula
+sudo s6-db-reload
+sudo s6-rc -u change kula
+```
+
+Elsewhere, copy both directories to the source directory of your service database, compile it
+with `s6-rc-compile` and switch to it with `s6-rc-update`. Without s6-rc, they work as a plain
+s6 service directory too: `kula-srv` as `kula`, and `kula-log` as `kula/log`.
+
+The logger writes to `/var/log/kula`, which it creates, and rotates the log itself.
+
+## dinit
+
+Needs dinit 0.19 or newer.
+
+```bash
+sudo cp addons/init/dinit/kula addons/init/dinit/kula-prepare /etc/dinit.d/
+sudo dinitctl enable kula
+```
+
+`kula-prepare` creates `/run/kula` before Kula starts. Kula waits for `local.target` and
+`network.target`, where the system has them, as Artix and Chimera Linux do. If yours mounts
+`/var` in a service of another name, add an `after:` line for it to both files. dinit restarts
+Kula 5 s after a failure. Kula logs to `/var/log/kula.log`, which only root can read
+(see [Log rotation](#log-rotation)).
+
+## GNU Shepherd
+
+Needs Shepherd 1.0 or newer.
+
+```bash
+sudo install -D -m 0644 addons/init/shepherd/kula.scm /etc/shepherd/kula.scm
+echo '(load "/etc/shepherd/kula.scm")' | sudo tee -a /etc/shepherd.scm
+sudo herd load root /etc/shepherd/kula.scm
+```
+
+The last command starts Kula without a reboot. Shepherd starts it again 5 s after it exits. Kula
+logs to `/var/log/kula.log`, which Shepherd's own `log-rotation` service rotates if you have it;
+`herd status kula` shows the last lines.
+
+Guix System generates Shepherd's configuration and has no `/usr/bin/kula`: declare a
+`shepherd-service` in the system configuration there, with `kula.scm` as the model.
+
+## Confinement outside systemd
+
+Like OpenRC and runit, SysVinit, s6, dinit and Shepherd add no confinement beyond the `kula`
+user, and no memory limit; only Kula's Landlock sandbox, where the kernel has it, goes further.
+
+## Log rotation
+
+Under SysVinit and dinit nothing rotates `/var/log/kula.log`, and Kula logs every request by
+default (`web.logging`). With logrotate, put this in `/etc/logrotate.d/kula`:
+
+```
+/var/log/kula.log {
+    weekly
+    rotate 4
+    compress
+    missingok
+    notifempty
+    copytruncate
+}
+```
+
+`copytruncate` is needed, as Kula does not reopen its log.
 
 ## Prerequisites (manual setup)
 

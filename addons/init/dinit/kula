@@ -1,0 +1,17 @@
+# Kula - dinit service
+
+type = process
+command = /usr/bin/kula --config /etc/kula/config.yaml serve
+run-as = kula
+working-dir = /var/lib/kula
+logfile = /var/log/kula.log
+
+# Needs dinit 0.19 or newer.
+restart = on-failure
+restart-delay = 5
+
+depends-on: kula-prepare
+# The targets of Artix and Chimera Linux: file systems mounted, network up.
+# "after" only orders, so dinit ignores a target that the system does not have.
+after: local.target
+after: network.target

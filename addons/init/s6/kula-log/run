@@ -1,0 +1,8 @@
+#!/bin/sh
+# Kula - s6-rc log service
+
+# s6-log exits when it cannot use its directory, and Kula would then block on
+# its next log write once the pipe between them fills.
+install -d -m 0750 /var/log/kula
+
+exec s6-log -b n10 s1000000 /var/log/kula

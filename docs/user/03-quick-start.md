@@ -101,8 +101,8 @@ Copy the printed `password_hash` and `password_salt` into the `web.auth` section
 
 ## Run it as a service
 
-Init files for systemd, OpenRC, and runit live under `addons/init/`. See
-[Service Management](15-service-management.md). The `.deb` and `.rpm` packages set this up
+Init files for systemd, OpenRC, SysVinit, runit, s6, dinit and GNU Shepherd live under
+`addons/init/`. See [Service Management](15-service-management.md). The `.deb` and `.rpm` packages set this up
 automatically.
 
 ---

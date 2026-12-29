@@ -52,7 +52,7 @@ kula/
 │   ├── bash-completion/    # Bash completion script
 │   ├── build_snap/         # Snapcraft image for build_snap.sh's Docker builds
 │   ├── docker/             # Dockerfile + compose + push scripts; showcase/ runs every feature
-│   ├── init/               # systemd, OpenRC, runit service files
+│   ├── init/               # Service files: systemd, OpenRC, SysVinit, runit, s6, dinit, Shepherd
 │   ├── man/                # man page (kula.1)
 │   └── packaging/          # Packaging helpers (font/game removal)
 │

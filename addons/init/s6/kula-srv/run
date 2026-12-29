@@ -1,0 +1,9 @@
+#!/bin/sh
+# Kula - s6-rc service
+
+# Runtime dir for an optional Unix socket under /run/kula (web.unix_socket).
+# /run is a tmpfs wiped each boot and kula does not create the socket's parent
+# dir itself. Unused in the default TCP setup; harmless if so.
+install -d -m 0750 -o kula -g kula /run/kula
+
+exec s6-setuidgid kula /usr/bin/kula --config /etc/kula/config.yaml serve 2>&1
